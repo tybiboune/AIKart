@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Kart</title>
+    <link rel="icon" href="data:,">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:ital,wght@0,400;0,600;0,800;1,800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <!-- HUD (visible pendant la course) -->
+    <div id="hud">
+        <div id="item-display" class="hud-panel">
+            <div class="item-slot"><span class="item-icon"></span></div>
+            <span class="item-label">Aucun objet</span>
+        </div>
+        <div id="race-info" class="hud-panel">
+            <div id="lap-counter"></div>
+            <div class="race-time-wrap"><span class="hud-label">TEMPS</span><span id="race-time">0:00.00</span></div>
+            <div class="race-time-wrap"><span class="hud-label">MÉTÉO</span><span id="weather-display">☀️</span></div>
+        </div>
+        <div id="position-display" class="hud-panel"></div>
+        <div id="coin-display" class="hud-panel">🪙 0</div>
+        <div id="mode-display"></div>
+        <div id="speed-display" class="hud-panel">
+            <div class="speed-readout"><span class="speed-value">0</span><span class="speed-unit">km/h</span></div>
+            <div class="speed-bar"><div class="speed-bar-fill"></div></div>
+        </div>
+        <div id="map-container" class="hud-panel">
+            <canvas id="map-canvas"></canvas>
+        </div>
+    </div>
+    <div id="offroad-status"></div>
+    <div id="countdown"></div>
+    <div id="fps-counter"></div>
+    <div id="intro-prompt">
+        <div class="intro-title"></div>
+        <div class="intro-details"></div>
+        <div class="intro-action"><kbd>Espace</kbd> pour lancer la course</div>
+    </div>
+    <div id="banner"></div>
+    <div id="coin-badge"><div class="coin-badge-coins">🪙🪙🪙🪙🪙</div><div class="coin-badge-title">SÉRIE COMPLÈTE !</div><div class="coin-badge-sub">Turbo pièces</div></div>
+    <div id="wrong-way"><span>⚠️</span> SENS INVERSE ! <span>⚠️</span><small>Fais demi-tour</small></div>
+    <div id="loading-screen">
+        <div class="loading-card">
+            <div class="loading-wheel"><div class="loading-spokes"></div></div>
+            <div class="loading-title">Préparation du circuit</div>
+            <div class="loading-step">…</div>
+            <div class="loading-bar"><div class="loading-fill"></div></div>
+        </div>
+    </div>
+
+    <!-- Menu -->
+    <div id="level-select-overlay">
+        <div class="menu-container">
+            <h1 id="level-select-title">AI <span>Kart</span></h1>
+            <p class="subtitle">Choisis un mode, ton kart, puis un circuit !</p>
+            <div class="mode-row">
+                <button class="mode-button" data-mode="race">🏁 Course</button>
+                <button class="mode-button" data-mode="timetrial">⏱️ Contre-la-montre</button>
+                <button class="mode-button" data-mode="elimination">💥 Élimination</button>
+                <button class="mode-button" data-mode="drift">🌀 Dérapage</button>
+            </div>
+            <div id="garage"></div>
+            <div class="level-buttons">
+                <button class="level-button" data-level="1"><span class="lvl-num">1</span><span class="lvl-name">Prairie</span><span class="lvl-laps">3 tours</span></button>
+                <button class="level-button" data-level="2"><span class="lvl-num">2</span><span class="lvl-name">Ovale vallonné</span><span class="lvl-laps">3 tours</span></button>
+                <button class="level-button" data-level="3"><span class="lvl-num">3</span><span class="lvl-name">Les hauteurs</span><span class="lvl-laps">4 tours</span></button>
+                <button class="level-button" data-level="4"><span class="lvl-num">4</span><span class="lvl-name">Coucher de soleil</span><span class="lvl-laps">4 tours</span></button>
+                <button class="level-button" data-level="5"><span class="lvl-num">5</span><span class="lvl-name">Grand Prix</span><span class="lvl-laps">5 tours</span></button>
+                <button class="level-button mountain" data-level="6"><span class="lvl-num">6</span><span class="lvl-name">Col alpin</span><span class="lvl-laps">3 tours · montagne</span></button>
+                <button class="level-button mountain" data-level="7"><span class="lvl-num">7</span><span class="lvl-name">Montagnes russes</span><span class="lvl-laps">3 tours · vallées</span></button>
+                <button class="level-button random" data-level="8"><span class="lvl-num">?</span><span class="lvl-name">Aléatoire</span><span class="lvl-laps">Tracé et météo surprise</span></button>
+                <button class="level-button journey" data-level="8" data-long><span class="lvl-num">∞</span><span class="lvl-name">Grande traversée</span><span class="lvl-laps">1 tour · ville, mer, montagne</span></button>
+                <button class="level-button championship" data-championship><span class="lvl-num">🏆</span><span class="lvl-name">Championnat</span><span class="lvl-laps">8 manches · gagne chacune pour avancer</span></button>
+                <button class="level-button battle" data-battle><span class="lvl-num">⚔️</span><span class="lvl-name">Bataille</span><span class="lvl-laps">Arène · objets · 3 vies</span></button>
+                <button class="level-button daily" data-daily><span class="lvl-num">📅</span><span class="lvl-name">Circuit du jour</span><span class="lvl-laps">Le même pour tous, aujourd'hui</span></button>
+            </div>
+            <button id="championship-restart" class="link-button" style="display: none">↺ Recommencer le championnat</button>
+            <div id="info-overlay">
+                <div class="keys"><kbd>Z</kbd><kbd>↑</kbd> Accélérer</div>
+                <div class="keys"><kbd>S</kbd><kbd>↓</kbd> Freiner / Reculer</div>
+                <div class="keys"><kbd>Q</kbd><kbd>D</kbd><kbd>←</kbd><kbd>→</kbd> Tourner</div>
+                <div class="keys"><kbd>Espace</kbd> Utiliser l'objet (boost, huile, bouclier, missile, aimant, ressort, nuage)</div>
+                <div class="keys"><kbd>Maj</kbd> Dérapage (relâcher : turbo)</div>
+                <div class="keys"><kbd>M</kbd> Couper / remettre le son</div>
+                <div class="keys"><kbd>Molette</kbd> Zoom caméra</div>
+                <div class="keys"><kbd>Échap</kbd><kbd>P</kbd> Quitter la course</div>
+                <div class="keys warn">Ne tombe pas de la piste !</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Quitter la course -->
+    <button id="quit-button" title="Quitter la course (Échap ou P)">✕ Quitter</button>
+    <div id="quit-overlay">
+        <div class="results-card quit-card">
+            <div class="rules-title">Quitter la course ?</div>
+            <div class="rules-tagline">La course est en pause. Elle ne comptera pas.</div>
+            <div class="result-buttons">
+                <button id="quit-cancel" class="secondary">Continuer</button>
+                <button id="quit-confirm" class="danger">Quitter</button>
+            </div>
+            <div class="rules-keys"><kbd>Échap</kbd> / <kbd>P</kbd> continuer · <kbd>Entrée</kbd> quitter</div>
+        </div>
+    </div>
+
+    <!-- Les véhicules en 3D -->
+    <div id="showroom-overlay">
+        <div class="showroom-card">
+            <div class="showroom-view">
+                <button class="showroom-arrow showroom-prev" title="Véhicule précédent (←)">‹</button>
+                <button class="showroom-arrow showroom-next" title="Véhicule suivant (→)">›</button>
+                <div class="showroom-hint">Glisse pour tourner autour · molette pour zoomer</div>
+            </div>
+            <div class="showroom-side">
+                <div class="showroom-tabs"></div>
+                <div class="showroom-title"></div>
+                <div class="showroom-blurb"></div>
+                <div class="showroom-stats"></div>
+                <div class="result-buttons showroom-buttons">
+                    <button class="secondary showroom-bounce" title="Espace">🦘 Faire rebondir</button>
+                    <button class="showroom-choose" title="Entrée">Choisir ce véhicule</button>
+                </div>
+                <button class="link-button showroom-close">Fermer (Échap)</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Règles d'un mode, avant d'y entrer -->
+    <div id="mode-rules-overlay">
+        <div class="results-card rules-card">
+            <div class="rules-icon"></div>
+            <div class="rules-title"></div>
+            <div class="rules-tagline"></div>
+            <ul class="rules-list"></ul>
+            <div class="result-buttons">
+                <button id="rules-back" class="secondary">Retour</button>
+                <button id="rules-go">C'est parti !</button>
+            </div>
+            <div class="rules-keys"><kbd>Entrée</kbd> jouer · <kbd>Échap</kbd> retour</div>
+        </div>
+    </div>
+
+    <!-- Résultats -->
+    <div id="level-results-overlay">
+        <div class="results-card">
+            <div id="result-message"></div>
+            <div class="result-buttons">
+                <button id="menu-button" class="secondary">Menu</button>
+                <button id="retry-button" class="secondary">Rejouer</button>
+                <button id="next-level-button">Niveau suivant</button>
+            </div>
+        </div>
+    </div>
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+    <script type="module" src="src/game.js"></script>
+</body>
+</html>

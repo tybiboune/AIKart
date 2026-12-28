@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Kart</title>
+    <link rel="stylesheet" href="style.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;800&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div id="info-overlay">
+        <strong>Contrôles :</strong><br>
+        Utilisez les Flèches ou ZQSD pour conduire.<br>
+        Haut/Z : Accélérer<br>
+        Bas/S : Freiner / Reculer<br>
+        Gauche/Q : Tourner à Gauche<br>
+        Droite/D : Tourner à Droite<br>
+        Espace : Utiliser Objet<br>
+        Molette Souris : Zoom +/-<br><br> Attention au hors-piste et au décor !
+    </div>
+    <div id="hud">
+        <div id="item-display">Objet: Aucun</div>
+        <div id="lap-counter">Tour: 0/0</div>
+        <div id="position-display">Position: -/-</div>
+        <div id="speed-display">Vitesse: 0.0</div>
+        <div id="map-container">
+            <canvas id="map-canvas"></canvas>
+            <div id="player-dot" class="map-dot player"></div>
+        </div>
+    </div>
+    <div id="offroad-status"></div>
+
+    <div id="level-select-overlay">
+        <div class="menu-container">
+            <h1 id="level-select-title">AI Kart</h1>
+            <p class="subtitle">Select a track and start racing!</p>
+            <div class="level-buttons">
+                <button class="level-button" data-level="1">Niveau 1</button>
+                <button class="level-button" data-level="2">Niveau 2</button>
+                <button class="level-button" data-level="3">Niveau 3</button>
+                <button class="level-button" data-level="4">Niveau 4</button>
+                <button class="level-button" data-level="5">Niveau 5</button>
+                <button class="level-button random" data-level="6">Niveau Aléatoire</button>
+            </div>
+        </div>
+    </div>
+
+     <div id="level-results-overlay">
+         <h2 id="result-message">Résultats</h2>
+         <button id="next-level-button" onclick="startNextLevel()">Niveau Suivant</button> </div>
+
+        <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+    <script type="module" src="src/game.js"></script>
+</body>
+</html>
