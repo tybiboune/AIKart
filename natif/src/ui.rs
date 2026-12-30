@@ -416,7 +416,7 @@ fn orbit(ui: Res<Ui>, race: Option<Res<Race>>, mut view: ResMut<View>, time: Res
     let Some(race) = race else { return };
     view.alone = matches!(ui.screen, Screen::Menu | Screen::Loading);
     if !matches!(ui.screen, Screen::Menu | Screen::Loading) {
-        if script.eye.is_none() && view.fixed.is_some() {
+        if script.eyes.is_empty() && view.fixed.is_some() {
             view.fixed = None;
             view.snap = true;
         }

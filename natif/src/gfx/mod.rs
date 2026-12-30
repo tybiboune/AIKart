@@ -5,14 +5,17 @@ pub mod fx;
 pub mod kart;
 pub mod land;
 pub mod life;
+pub mod masonry;
 pub mod materials;
 pub mod plants;
 pub mod powers;
 pub mod props;
 pub mod road;
 pub mod shape;
+pub mod site;
 pub mod sky;
 pub mod textures;
+pub mod village;
 
 use crate::game::{Level, Race};
 use bevy::light::atmosphere::ScatteringMedium;
@@ -67,6 +70,7 @@ impl Plugin for GraphicsPlugin {
         bevy::shader::load_shader_library!(app, "shaders/common.wesl");
         bevy::asset::embedded_asset!(app, "shaders/ground.wesl");
         bevy::asset::embedded_asset!(app, "shaders/aura.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/building.wesl");
         bevy::asset::embedded_asset!(app, "shaders/road.wesl");
         bevy::asset::embedded_asset!(app, "shaders/clouds.wesl");
         bevy::asset::embedded_asset!(app, "shaders/grass.wesl");
@@ -90,6 +94,7 @@ impl Plugin for GraphicsPlugin {
             .init_resource::<fx::Effects>()
             .add_plugins((
                 MaterialPlugin::<GroundMaterial>::default(),
+                MaterialPlugin::<BuildingMaterial>::default(),
                 MaterialPlugin::<powers::AuraMaterial>::default(),
                 MaterialPlugin::<RoadMaterial>::default(),
                 MaterialPlugin::<GrassMaterial>::default(),
@@ -107,8 +112,8 @@ impl Plugin for GraphicsPlugin {
                 (
                     build_level.run_if(resource_exists_and_changed::<Race>),
                     redress.run_if(resource_exists_and_changed::<Redress>),
-                    (kart::pose, camera::chase, plants::mow, sky::follow_weather, props::animate, powers::animate, life::animate, fx::update).chain(),
-                    (weather_materials::<GroundMaterial>, weather_materials::<RoadMaterial>, weather_materials::<GrassMaterial>, weather_materials::<WaterMaterial>, weather_materials::<FoliageMaterial>),
+                    (kart::pose, camera::chase, plants::mow, sky::follow_weather, props::animate, powers::animate, life::animate, village::animate, fx::update).chain(),
+                    (weather_materials::<GroundMaterial>, weather_materials::<RoadMaterial>, weather_materials::<GrassMaterial>, weather_materials::<WaterMaterial>, weather_materials::<FoliageMaterial>, weather_materials::<BuildingMaterial>),
                 )
                     .chain()
                     .after(crate::game::advance),
@@ -159,7 +164,7 @@ fn build_level(
     mut roads: ResMut<Assets<RoadMaterial>>,
     mut clouds: ResMut<Assets<sky::CloudMaterial>>,
     (mut grass, mut foliage, mut water): (ResMut<Assets<GrassMaterial>>, ResMut<Assets<FoliageMaterial>>, ResMut<Assets<WaterMaterial>>),
-    (mut mediums, script): (ResMut<Assets<ScatteringMedium>>, Res<crate::capture::Script>),
+    (mut mediums, script, mut buildings): (ResMut<Assets<ScatteringMedium>>, Res<crate::capture::Script>, ResMut<Assets<BuildingMaterial>>),
 ) {
     if *built == race.id {
         return;
@@ -168,18 +173,23 @@ fn build_level(
     let start = std::time::Instant::now();
     old.iter().for_each(|e| commands.entity(e).despawn());
     let on = |part: &str| !script.off.iter().any(|o| o == part);
+    let site = site::Site::plan(&race);
+    let masonry = buildings.add(village::building_material(&library));
     land::spawn(&mut commands, &race, &library, &mut meshes, &mut grounds);
     if on("road") {
         road::spawn(&mut commands, &race, &library, &mut meshes, &mut images, &mut roads, &mut grounds, &mut standard);
     }
     if on("plants") {
-        plants::spawn(&mut commands, &race, &library, &mut meshes, &mut images, &mut foliage, &mut grass, &mut water, &mut grounds);
+        plants::spawn(&mut commands, &race, &site, &library, &mut meshes, &mut images, &mut foliage, &mut grass, &mut water, &mut grounds);
     }
     if on("props") {
         props::spawn(&mut commands, &race, &mut meshes, &mut standard);
     }
     if on("karts") {
         kart::spawn(&mut commands, &race, &library, &finishes, &mut meshes, &mut standard);
+    }
+    if on("village") {
+        village::spawn(&mut commands, &race, &site, &mut meshes, &masonry);
     }
     if on("life") {
         life::spawn(&mut commands, &race, &finishes, &mut meshes, &mut standard);

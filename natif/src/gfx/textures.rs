@@ -27,8 +27,12 @@ pub enum Layer {
     Gravel = 5,
     Concrete = 6,
     Snow = 7,
+    Plaster = 8,
+    Masonry = 9,
+    Tiles = 10,
+    Planks = 11,
 }
-const LAYERS: [Layer; 8] = [
+const LAYERS: [Layer; 12] = [
     Layer::Grass,
     Layer::Meadow,
     Layer::Dirt,
@@ -37,6 +41,10 @@ const LAYERS: [Layer; 8] = [
     Layer::Gravel,
     Layer::Concrete,
     Layer::Snow,
+    Layer::Plaster,
+    Layer::Masonry,
+    Layer::Tiles,
+    Layer::Planks,
 ];
 
 /// One texel of a surface. Colours are sRGB values in 0..1.
@@ -373,6 +381,98 @@ fn snow(size: usize) -> Canvas {
     })
 }
 
+// The four layers of the buildings are pale: the colour of each house multiplies them.
+
+fn plaster(size: usize) -> Canvas {
+    Canvas::new(size, |u, v| {
+        let broad = fbm_tiled(u * 4.0, v * 4.0, 4, 141, 5);
+        let trowel = fbm_tiled(u * 22.0, v * 22.0, 22, 144, 4);
+        let grain = fbm_tiled(u * 200.0, v * 200.0, 200, 145, 3);
+        let line = (fbm_tiled(u * 5.0, v * 5.0, 5, 146, 5)).abs();
+        let crack = (1.0 - smoothstep(0.0, 0.006, line)) * smoothstep(0.1, 0.35, fbm_tiled(u * 3.0, v * 3.0, 3, 147, 2));
+        let tone = 0.87 + broad * 0.09 + trowel * 0.05 + grain * 0.03;
+        Texel {
+            color: rgb(tone, tone * 0.99, tone * 0.965) * (1.0 - crack * 0.3),
+            height: (0.55 + trowel * 0.16 + grain * 0.06 - crack * 0.25).clamp(0.0, 1.0),
+            rough: 0.9 + grain * 0.05,
+            ao: 1.0 - crack * 0.4,
+        }
+    })
+}
+
+/// Rubble stones laid in rough courses, pointed with lime
+fn masonry(size: usize) -> Canvas {
+    Canvas::new(size, |u, v| {
+        let wx = fbm_tiled(u * 14.0, v * 14.0, 14, 151, 3) * 0.022;
+        let wy = fbm_tiled(u * 14.0, v * 14.0, 14, 152, 3) * 0.013;
+        let (d1, d2, id) = cells_tiled((u + wx) * 9.0, (v + wy) * 18.0, 9, 153);
+        let edge = d2 - d1;
+        let stone = smoothstep(0.06, 0.2, edge);
+        let grain = fbm_tiled(u * 90.0, v * 90.0, 90, 154, 4);
+        let face = fbm_tiled(u * 24.0, v * 24.0, 24, 155, 4);
+        let tone = (id * 713.0).fract();
+        let warm = (id * 391.0).fract();
+        let block = mix(mix(hex(0x8e8678), hex(0xcfc5b2), tone), hex(0xc2a27c), warm * warm * 0.7);
+        let mortar = mix(hex(0xb8ad9a), hex(0xcabfac), grain * 0.5 + 0.5);
+        Texel {
+            color: mix(mortar * 0.86, block * (0.95 + face * 0.18 + grain * 0.1), stone),
+            height: (0.22 + stone * (0.42 + (id - 0.5) * 0.3) + face * 0.12 * stone + grain * 0.04).clamp(0.0, 1.0),
+            rough: 0.88 + grain * 0.06,
+            ao: 0.5 + smoothstep(0.02, 0.26, edge) * 0.5,
+        }
+    })
+}
+
+/// Curved clay tiles: each row rests on the one below. v runs up the slope.
+fn tiles(size: usize) -> Canvas {
+    const ROWS: f32 = 8.0;
+    const COLUMNS: f32 = 10.0;
+    Canvas::new(size, |u, v| {
+        let row = (v * ROWS).floor();
+        let up = (v * ROWS).fract();
+        let shifted = u * COLUMNS + if row as i32 % 2 == 0 { 0.5 } else { 0.0 };
+        let column = shifted.floor().rem_euclid(COLUMNS);
+        let id = hash3(column as i32, row as i32, 0, 161);
+        let other = hash3(column as i32, row as i32, 1, 162);
+        let across = (shifted.fract() - 0.5) * 2.0 + (other - 0.5) * 0.1;
+        let dome = (1.0 - across * across).max(0.0).sqrt();
+        // The rounded lower lip of the tile
+        let lip = smoothstep(0.0, 0.05, up - (id - 0.5) * 0.06);
+        let grain = fbm_tiled(u * 120.0, v * 120.0, 120, 163, 3);
+        let moss = smoothstep(0.12, 0.5, fbm_tiled(u * 6.0, v * 6.0, 6, 164, 5)) * smoothstep(0.75, 0.2, dome);
+        let under = 1.0 - smoothstep(0.78, 1.0, up);
+        let tone = 0.62 + id * 0.34 + grain * 0.08;
+        let clay = Vec3::new(tone, tone * (0.93 + other * 0.09), tone * (0.88 + other * 0.12));
+        Texel {
+            color: mix(clay, hex(0x6c7050), moss * 0.5) * (0.62 + 0.38 * under) * (0.72 + 0.28 * dome),
+            height: (0.12 + dome * 0.42 + (1.0 - up) * 0.3 * lip + (id - 0.5) * 0.05).clamp(0.0, 1.0),
+            rough: 0.78 + grain * 0.08 + moss * 0.1,
+            ao: (0.4 + 0.6 * smoothstep(0.0, 0.5, dome)) * (0.45 + 0.55 * under),
+        }
+    })
+}
+
+/// Upright boards with their grain, knots and joints
+fn planks(size: usize) -> Canvas {
+    const BOARDS: f32 = 12.0;
+    Canvas::new(size, |u, v| {
+        let board = (u * BOARDS).floor();
+        let across = (u * BOARDS).fract();
+        let id = hash3(board as i32, 0, 0, 171);
+        let slide = (id * 16.0).floor() / 16.0;
+        let fibre = fbm_tiled(u * 96.0, (v + slide) * 6.0, 6, 172, 4);
+        let ring = ((across * 3.0 + fbm_tiled(u * 12.0, (v + slide) * 3.0, 3, 173, 3) * 2.2) * 6.0).sin() * 0.5 + 0.5;
+        let gap = 1.0 - smoothstep(0.015, 0.06, across.min(1.0 - across));
+        let tone = 0.7 + id * 0.24 + fibre * 0.2 - ring * 0.08;
+        Texel {
+            color: Vec3::new(tone, tone * 0.96, tone * 0.9) * (1.0 - gap * 0.75),
+            height: (0.62 + (id - 0.5) * 0.12 + fibre * 0.12 - ring * 0.05 - gap * 0.45).clamp(0.0, 1.0),
+            rough: 0.74 + fibre * 0.12,
+            ao: 1.0 - gap * 0.6,
+        }
+    })
+}
+
 /// How strong the relief of a layer is, in texels of height
 fn relief(layer: Layer) -> f32 {
     match layer {
@@ -384,6 +484,10 @@ fn relief(layer: Layer) -> f32 {
         Layer::Gravel => 15.0,
         Layer::Concrete => 7.0,
         Layer::Snow => 12.0,
+        Layer::Plaster => 9.0,
+        Layer::Masonry => 30.0,
+        Layer::Tiles => 46.0,
+        Layer::Planks => 16.0,
     }
 }
 
@@ -546,6 +650,10 @@ fn ground_arrays() -> (Image, Image) {
             Layer::Gravel => gravel(LAYER_SIZE),
             Layer::Concrete => concrete(LAYER_SIZE),
             Layer::Snow => snow(LAYER_SIZE),
+            Layer::Plaster => plaster(LAYER_SIZE),
+            Layer::Masonry => masonry(LAYER_SIZE),
+            Layer::Tiles => tiles(LAYER_SIZE),
+            Layer::Planks => planks(LAYER_SIZE),
         };
         let (c, s, m) = encode(shade(&canvas, relief(layer)), LAYER_SIZE);
         color.extend(c);

@@ -1,0 +1,219 @@
+// Houses, church, walls, lamps, rolling stock: one material for everything that people have built.
+// colour.rgb: tint, colour.a: what the face is made of. uv: metres on the face (v = height above the foot of a wall).
+// Panes of glass: uv from the centre of the pane, colour.r: which room, colour.g: lit at night, colour.b: stained glass.
+
+import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
+import bevy_pbr::render::mesh_view_bindings::view;
+@if(!PREPASS_PIPELINE)
+import bevy_pbr::render::mesh_view_bindings::globals;
+@if(PREPASS_PIPELINE)
+import bevy_render::globals::Globals;
+import package::gfx::shaders::common::{Climate, hash21, hash22, tangent_normal, soak};
+
+@if(PREPASS_PIPELINE)
+import bevy_pbr::{prepass::io::{VertexOutput, FragmentOutput}, deferred::functions::deferred_output};
+@else
+import bevy_pbr::render::{
+    forward_io::{VertexOutput, FragmentOutput},
+    pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
+};
+
+struct BuildingSettings {
+    climate: Climate,
+    options: vec4<f32>,
+}
+
+@if(PREPASS_PIPELINE)
+@group(0) @binding(1) var<uniform> globals: Globals;
+@group(3) @binding(100) var albedo_maps: texture_2d_array<f32>;
+@group(3) @binding(101) var albedo_sampler: sampler;
+@group(3) @binding(102) var surface_maps: texture_2d_array<f32>;
+@group(3) @binding(103) var noise_map: texture_2d<f32>;
+@group(3) @binding(104) var noise_sampler: sampler;
+@group(3) @binding(105) var<uniform> settings: BuildingSettings;
+
+const PLASTER = 1;
+const STONE = 2;
+const TILES = 3;
+const WOOD = 4;
+const GLASS = 5;
+const METAL = 6;
+const LAMP = 7;
+const LACQUER = 8;
+const TAIL = 9;
+
+/// The room behind a pane: a box seen through the window, whatever the angle
+fn room(pane: vec2<f32>, ray: vec3<f32>, id: f32, stained: f32) -> vec3<f32> {
+    let half = vec2(1.7, 1.25);
+    let depth = 2.6 + id * 1.8;
+    let start = vec3(pane, 0.0);
+    let inv = 1.0 / (sign(ray) * max(abs(ray), vec3(1e-4)));
+    let tx = (sign(ray.x) * half.x - start.x) * inv.x;
+    let ty = (sign(ray.y) * half.y - start.y) * inv.y;
+    let tz = depth * inv.z;
+    let t = min(tx, min(ty, tz));
+    let hit = start + ray * t;
+    let papers = array(vec3(0.62, 0.50, 0.36), vec3(0.50, 0.56, 0.48), vec3(0.66, 0.60, 0.50), vec3(0.52, 0.42, 0.40));
+    let paper = papers[i32(id * 3.99)];
+    var color = paper;
+    if t == ty {
+        color = select(vec3(0.74, 0.72, 0.68), vec3(0.26, 0.15, 0.08) * (0.8 + 0.3 * step(0.5, fract(hit.z * 4.0))), ray.y < 0.0);
+    } else if t == tz {
+        // Back wall: a picture, a cupboard, a door
+        let q = vec2(hit.x - (id - 0.5) * 1.4, hit.y);
+        let picture = step(abs(q.x), 0.42) * step(abs(q.y - 0.35), 0.3);
+        color = mix(color, vec3(0.08, 0.05, 0.03), picture);
+        color = mix(color, hash21(vec2(id * 91.0, floor(q.x * 6.0))) * vec3(0.5, 0.42, 0.34), step(abs(q.x), 0.36) * step(abs(q.y - 0.35), 0.24));
+        let cupboard = step(abs(hit.x + (id - 0.5) * 2.2), 0.5) * step(hit.y, 0.15);
+        color = mix(color, vec3(0.20, 0.11, 0.05), cupboard);
+    }
+    // Light falls off away from the lamp hanging in the middle
+    let lamp = vec3((id - 0.5) * 0.6, 0.55, depth * 0.5);
+    let d = distance(hit, lamp);
+    color *= 0.28 + 1.1 / (0.6 + d * d);
+    // The lampshade itself
+    let along = dot(lamp - start, ray);
+    let off = distance(start + ray * along, lamp);
+    color = mix(color, vec3(5.0, 3.9, 2.4), smoothstep(0.19, 0.15, off) * step(along, t));
+    // Curtains drawn to the sides
+    let open = 0.26 + 0.14 * fract(id * 7.3);
+    let fold = 0.75 + 0.25 * sin(pane.x * 46.0 + sin(pane.y * 3.0));
+    let curtain = smoothstep(open, open + 0.02, abs(pane.x) + pane.y * 0.05);
+    color = mix(color, vec3(0.78, 0.72, 0.60) * fold * 0.75, curtain * step(0.35, fract(id * 13.7)));
+    return color;
+}
+
+@fragment
+fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+    var pbr_input = pbr_input_from_standard_material(in, is_front);
+    let p = in.world_position.xyz;
+    let n = normalize(in.world_normal);
+    let kind = i32(in.color.a + 0.5);
+    let night = settings.climate.wind.w;
+    let wet = settings.climate.ground.x;
+    let tint = in.color.rgb;
+
+    // Frame of the face, from the way the uv run over it
+    let q1 = dpdx(p);
+    let q2 = dpdy(p);
+    let s1 = dpdx(in.uv);
+    let s2 = dpdy(in.uv);
+    let turn = select(-1.0, 1.0, s1.x * s2.y - s2.x * s1.y > 0.0);
+    let t = normalize((q1 * s2.y - q2 * s1.y) * turn + vec3(1e-7));
+    let b = normalize((q2 * s1.x - q1 * s2.x) * turn + vec3(1e-7));
+    let mip = exp2(view.mip_bias);
+
+    let fine = textureSample(noise_map, noise_sampler, (p.xz + p.y * 0.7) / 5.0);
+    let broad = textureSample(noise_map, noise_sampler, (p.xz + p.y * 0.4) / 31.0);
+
+    var layer = 8u;
+    var scale = 0.4;
+    if kind == STONE { layer = 9u; scale = 0.36; }
+    if kind == TILES { layer = 10u; scale = 0.5; }
+    if kind == WOOD { layer = 11u; scale = 0.55; }
+    let uv = in.uv * scale;
+    let texel = textureSampleGrad(albedo_maps, albedo_sampler, uv, layer, s1 * scale * mip, s2 * scale * mip);
+    let surface = textureSampleGrad(surface_maps, albedo_sampler, uv, layer, s1 * scale * mip, s2 * scale * mip);
+
+    var color = tint;
+    var rough = 0.55;
+    var ao = 1.0;
+    var metal = 0.0;
+    var reflectance = 0.42;
+    var tn = vec3(0.0, 0.0, 1.0);
+    var glow = vec3(0.0);
+    var porosity = 0.3;
+    if kind == PLASTER || kind == STONE || kind == TILES || kind == WOOD {
+        color = tint * texel.rgb;
+        rough = surface.b;
+        ao = surface.a;
+        tn = tangent_normal(surface);
+        porosity = 0.8;
+        // Weather: every wall is a little different from one place to the next
+        color *= 0.86 + broad.x * 0.28;
+    }
+    if kind == PLASTER || kind == STONE {
+        // Damp foot, and long streaks of rain
+        let damp = smoothstep(1.1, 0.0, in.uv.y + (fine.x - 0.5) * 0.9);
+        color = mix(color, color * vec3(0.52, 0.50, 0.42), damp * 0.7);
+        let streak = smoothstep(0.52, 0.8, textureSample(noise_map, noise_sampler, vec2(in.uv.x / 2.3, in.uv.y / 40.0)).z);
+        color *= 1.0 - streak * 0.22;
+    }
+    if kind == TILES {
+        color *= 0.8 + fine.y * 0.4;
+    }
+    if kind == METAL { metal = 1.0; rough = 0.42 + fine.z * 0.2; }
+    if kind == LACQUER {
+        rough = 0.2;
+        reflectance = 0.6;
+        // Road dirt thrown on the lower part
+        let dirt = smoothstep(0.9, 0.2, in.uv.y + fine.x * 0.4) * 0.45;
+        color = mix(color, vec3(0.16, 0.13, 0.10), dirt);
+        rough = mix(rough, 0.8, dirt);
+    }
+    if kind == LAMP {
+        glow = tint * mix(0.0, 60.0, night);
+        color = vec3(0.7);
+        rough = 0.3;
+    }
+    if kind == TAIL {
+        glow = tint * mix(900.0, 9.0, night);
+        color = tint * 0.4;
+        rough = 0.25;
+    }
+    if kind == GLASS {
+        let to_eye = normalize(view.world_position - p);
+        // A pane is never quite flat: the reflections of two windows differ
+        let bow = (hash22(vec2(tint.r * 57.0, 3.0)) - 0.5) * 0.03 + in.uv * 0.012;
+        tn = normalize(vec3(bow, 1.0));
+        rough = 0.05;
+        reflectance = 0.62;
+        porosity = 0.0;
+        if tint.b > 0.5 {
+            let cell = floor(in.uv * vec2(7.0, 5.0));
+            let h = hash21(cell + tint.r * 31.0);
+            let lead = smoothstep(0.06, 0.1, min(fract(in.uv.x * 7.0), fract(in.uv.y * 5.0)));
+            let hues = array(vec3(0.55, 0.04, 0.03), vec3(0.04, 0.10, 0.50), vec3(0.62, 0.38, 0.04), vec3(0.05, 0.32, 0.12));
+            color = hues[i32(h * 3.99)] * 0.35 * lead;
+            glow = hues[i32(h * 3.99)] * lead * 4.0 * night * tint.g;
+        } else {
+            let ray = vec3(dot(-to_eye, t), dot(-to_eye, b), dot(-to_eye, -n));
+            let inside = room(in.uv, normalize(ray), tint.r, 0.0);
+            color = inside * 0.10;
+            let warm = mix(vec3(1.0, 0.50, 0.18), vec3(1.0, 0.72, 0.42), fract(tint.r * 5.7));
+            glow = inside * warm * 3.4 * night * tint.g;
+        }
+    }
+
+    color = soak(color, wet * (1.0 - 0.6 * step(n.y, 0.2)), porosity);
+    rough = mix(rough, rough * 0.55, wet * step(0.2, n.y) * porosity);
+
+    // Snow on the roofs, the sills and the ledges
+    let settle = settings.climate.ground.y;
+    if settle > 0.001 && kind != LAMP && kind != GLASS && kind != TAIL {
+        let snow = smoothstep(0.0, 0.3, settle * 1.3 - (1.0 - smoothstep(0.35, 0.75, n.y)) * 1.3 - fine.x * 0.25);
+        let s = textureSampleGrad(albedo_maps, albedo_sampler, p.xz * 0.22, 7u, q1.xz * 0.22, q2.xz * 0.22);
+        color = mix(color, s.rgb, snow);
+        rough = mix(rough, 0.7, snow);
+        metal *= 1.0 - snow;
+        tn = normalize(mix(tn, vec3(0.0, 0.0, 1.0), snow * 0.85));
+        ao = mix(ao, 1.0, snow);
+    }
+
+    pbr_input.material.base_color = vec4(color, 1.0);
+    pbr_input.material.perceptual_roughness = clamp(rough, 0.04, 1.0);
+    pbr_input.material.metallic = metal;
+    pbr_input.material.reflectance = vec3(reflectance);
+    pbr_input.diffuse_occlusion = vec3(ao);
+    pbr_input.specular_occlusion = ao;
+    pbr_input.material.emissive = vec4(glow * view.exposure, 0.0);
+    pbr_input.N = normalize(t * tn.x + b * tn.y + n * tn.z);
+
+@if(PREPASS_PIPELINE)
+    return deferred_output(in, pbr_input);
+@else {
+    var out: FragmentOutput;
+    out.color = main_pass_post_lighting_processing(pbr_input, apply_pbr_lighting(pbr_input));
+    return out;
+}
+}

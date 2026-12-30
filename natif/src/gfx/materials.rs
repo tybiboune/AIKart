@@ -221,3 +221,36 @@ impl Weathered for WaterMaterial {
         &mut self.extension.settings.climate
     }
 }
+
+#[derive(ShaderType, Clone, Copy, Debug)]
+pub struct BuildingSettings {
+    pub climate: Climate,
+    pub options: Vec4,
+}
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct Building {
+    #[texture(100, dimension = "2d_array")]
+    #[sampler(101)]
+    pub albedo: Handle<Image>,
+    #[texture(102, dimension = "2d_array")]
+    pub surface: Handle<Image>,
+    #[texture(103)]
+    #[sampler(104)]
+    pub noise: Handle<Image>,
+    #[uniform(105)]
+    pub settings: BuildingSettings,
+}
+impl MaterialExtension for Building {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://aikart/gfx/shaders/building.wesl".into()
+    }
+    fn deferred_fragment_shader() -> ShaderRef {
+        "embedded://aikart/gfx/shaders/building.wesl".into()
+    }
+}
+pub type BuildingMaterial = ExtendedMaterial<StandardMaterial, Building>;
+impl Weathered for BuildingMaterial {
+    fn climate(&mut self) -> &mut Climate {
+        &mut self.extension.settings.climate
+    }
+}

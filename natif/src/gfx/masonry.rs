@@ -1,0 +1,209 @@
+//! What the houses are built from: walls with real openings, tiled roofs, windows, beams.
+
+use super::shape::Shape;
+use bevy::prelude::*;
+
+/// Materials understood by the shader of the buildings (alpha of the vertex colour)
+pub const PAINT: f32 = 0.0;
+pub const PLASTER: f32 = 1.0;
+pub const STONE: f32 = 2.0;
+pub const TILES: f32 = 3.0;
+pub const WOOD: f32 = 4.0;
+pub const GLASS: f32 = 5.0;
+pub const METAL: f32 = 6.0;
+pub const LAMP: f32 = 7.0;
+pub const LACQUER: f32 = 8.0;
+pub const TAIL: f32 = 9.0;
+
+pub fn hex(c: u32, kind: f32) -> Vec4 {
+    Color::srgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8).to_linear().to_vec3().extend(kind)
+}
+pub fn at(x: f32, y: f32, z: f32) -> Transform {
+    Transform::from_xyz(x, y, z)
+}
+pub fn yaw(a: f32) -> Transform {
+    Transform::from_rotation(Quat::from_rotation_y(a))
+}
+
+/// A hole in a wall: left, bottom, width, height
+#[derive(Clone, Copy)]
+pub struct Opening {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Shape {
+    /// A flat face; corners counter-clockwise, uv in metres
+    pub fn face(&mut self, p: [Vec3; 4], uv: [Vec2; 4], c: Vec4) {
+        let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or(Vec3::Y);
+        let i = [0, 1, 2, 3].map(|k| self.vertex(p[k], n, uv[k], c));
+        self.quad(i[0], i[1], i[2], i[3]);
+    }
+    /// A flat face whose uv are measured from its first corner
+    pub fn board(&mut self, p: [Vec3; 4], c: Vec4) {
+        let u = (p[1] - p[0]).normalize_or(Vec3::X);
+        let n = u.cross(p[2] - p[0]).normalize_or(Vec3::Z);
+        let v = n.cross(u);
+        self.face(p, p.map(|q| Vec2::new((q - p[0]).dot(u), (q - p[0]).dot(v))), c);
+    }
+    pub fn tri(&mut self, p: [Vec3; 3], uv: [Vec2; 3], c: Vec4) {
+        let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or(Vec3::Y);
+        let i = [0, 1, 2].map(|k| self.vertex(p[k], n, uv[k], c));
+        self.triangle(i[0], i[1], i[2]);
+    }
+    /// A box with sharp edges; its boards run along the longest side
+    pub fn beam(&mut self, size: Vec3, t: Transform, c: Vec4) {
+        let h = size / 2.0;
+        for (axis, sign) in [(0, 1.0f32), (0, -1.0), (1, 1.0), (1, -1.0), (2, 1.0), (2, -1.0)] {
+            let mut n = Vec3::ZERO;
+            n[axis] = sign;
+            let (mut a, mut b) = ((axis + 1) % 3, (axis + 2) % 3);
+            // The grain (v) follows the longer of the two sides
+            if size[a] > size[b] {
+                std::mem::swap(&mut a, &mut b);
+            }
+            let (mut u, mut v) = (Vec3::ZERO, Vec3::ZERO);
+            u[a] = 1.0;
+            v[b] = 1.0;
+            if u.cross(v).dot(n) < 0.0 {
+                u = -u;
+            }
+            let (hu, hv) = (h[a], h[b]);
+            let centre = n * h[axis];
+            let p = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0f32)].map(|(i, j)| (centre + u * hu * i + v * hv * j, Vec2::new((i + 1.0) * hu, (j + 1.0) * hv)));
+            let shift = Vec2::new(t.translation.x + t.translation.z, t.translation.y * 0.37);
+            self.face(p.map(|q| t.transform_point(q.0)), p.map(|q| q.1 + shift), c);
+        }
+    }
+    /// A box whose edges are broken, for what is seen close
+    pub fn block(&mut self, size: Vec3, t: Transform, c: Vec4) {
+        let mut s = Shape::rounded_box(size, (size.min_element() * 0.12).min(0.03));
+        for v in &mut s.vertices {
+            let a = v.normal.abs();
+            v.uv = if a.y > a.x && a.y > a.z { Vec2::new(v.pos.x, v.pos.z) } else if a.x > a.z { Vec2::new(v.pos.z, v.pos.y) } else { Vec2::new(v.pos.x, v.pos.y) } + size.xy() * 0.5;
+            v.color = c;
+        }
+        self.add(&s, t);
+    }
+
+    /// A wall `w` wide and `h` high standing on the x axis of `t` and looking along its +z, with its openings
+    /// cut out. Returns nothing behind the holes: windows and doors close them.
+    pub fn wall(&mut self, t: Transform, w: f32, h: f32, foot: f32, holes: &[Opening], thick: f32, c: Vec4) {
+        let mut xs = vec![0.0, w];
+        let mut ys = vec![0.0, h];
+        for o in holes {
+            xs.extend([o.x, o.x + o.w]);
+            ys.extend([o.y, o.y + o.h]);
+        }
+        let tidy = |v: &mut Vec<f32>| {
+            v.sort_by(f32::total_cmp);
+            v.dedup_by(|a, b| (*a - *b).abs() < 1e-3);
+        };
+        tidy(&mut xs);
+        tidy(&mut ys);
+        for y in ys.windows(2) {
+            // Neighbouring cells without a hole are joined
+            let mut from = None;
+            for k in 0..xs.len() {
+                let solid = k + 1 < xs.len() && {
+                    let m = Vec2::new((xs[k] + xs[k + 1]) / 2.0, (y[0] + y[1]) / 2.0);
+                    !holes.iter().any(|o| m.x > o.x && m.x < o.x + o.w && m.y > o.y && m.y < o.y + o.h)
+                };
+                match (solid, from) {
+                    (true, None) => from = Some(xs[k]),
+                    (false, Some(a)) => {
+                        let q = [(a, y[0]), (xs[k], y[0]), (xs[k], y[1]), (a, y[1])];
+                        self.face(q.map(|(x, y)| t.transform_point(Vec3::new(x, y, 0.0))), q.map(|(x, y)| Vec2::new(x, y + foot)), c);
+                        from = None;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for o in holes {
+            let (l, r, b, u) = (o.x, o.x + o.w, o.y, o.y + o.h);
+            let side = |s: &mut Shape, p: [(f32, f32, f32); 4]| s.board(p.map(|(x, y, z)| t.transform_point(Vec3::new(x, y, z))), c * Vec4::new(0.93, 0.93, 0.93, 1.0));
+            side(self, [(l, b, -thick), (l, b, 0.0), (l, u, 0.0), (l, u, -thick)].map(|p| p));
+            side(self, [(r, b, 0.0), (r, b, -thick), (r, u, -thick), (r, u, 0.0)]);
+            side(self, [(l, b, 0.0), (l, b, -thick), (r, b, -thick), (r, b, 0.0)]);
+            side(self, [(l, u, -thick), (l, u, 0.0), (r, u, 0.0), (r, u, -thick)]);
+        }
+    }
+
+    /// Two tiled slopes around a ridge along x, centred on `t`, resting on walls `depth` apart
+    pub fn gable_roof(&mut self, t: Transform, width: f32, depth: f32, height: f32, over: f32, tint: Vec4, timber: Vec4) {
+        let half = depth / 2.0;
+        let slope = Vec2::new(half, height).normalize();
+        let run = Vec2::new(half, height).length() + over;
+        let thick = 0.16;
+        let w = width / 2.0 + over * 0.75;
+        for s in [1.0f32, -1.0] {
+            let ridge = Vec3::new(0.0, height + 0.06, 0.0);
+            let down = Vec3::new(0.0, -slope.y, slope.x * s);
+            let up = Vec3::new(0.0, slope.x, slope.y * s);
+            let (a, b) = (Vec3::X * -w * s, Vec3::X * w * s);
+            let eave = ridge + down * run;
+            let p = |v: Vec3| t.transform_point(v);
+            // Tiles on top, boards underneath, fascias around
+            self.face(
+                [p(eave + a + up * thick), p(eave + b + up * thick), p(ridge + b + up * thick), p(ridge + a + up * thick)],
+                [Vec2::ZERO, Vec2::new(2.0 * w, 0.0), Vec2::new(2.0 * w, run), Vec2::new(0.0, run)],
+                tint,
+            );
+            self.board([p(eave + b), p(eave + a), p(ridge + a), p(ridge + b)], timber);
+            self.board([p(eave + a), p(eave + b), p(eave + b + up * thick), p(eave + a + up * thick)], timber * Vec4::new(0.8, 0.8, 0.8, 1.0));
+            for (x, front) in [(a, false), (b, true)] {
+                let (e, r) = (eave + x, ridge + x);
+                let q = if front { [e, r, r + up * thick, e + up * thick] } else { [r, e, e + up * thick, r + up * thick] };
+                self.board(q.map(p), timber * Vec4::new(0.8, 0.8, 0.8, 1.0));
+            }
+        }
+        // Ridge tiles
+        let count = (2.0 * w / 0.42).ceil() as usize;
+        for k in 0..count {
+            let x = -w + (k as f32 + 0.5) * 2.0 * w / count as f32;
+            let mut cap = Shape::tube(&[Vec3::X * -0.24, Vec3::X * 0.24], |f| 0.13 + f * 0.018, 8).tinted((tint.truncate() * (0.62 + 0.1 * (k % 3) as f32)).extend(PAINT));
+            cap.vertices.iter_mut().for_each(|v| v.uv = Vec2::new(v.pos.x, v.pos.y));
+            self.add(&cap, t * at(x, height + 0.16, 0.0));
+        }
+    }
+
+    /// The triangle of wall under a gable, looking along +z
+    pub fn pediment(&mut self, t: Transform, w: f32, h: f32, foot: f32, c: Vec4) {
+        let q = [Vec2::ZERO, Vec2::new(w, 0.0), Vec2::new(w / 2.0, h)];
+        self.tri(q.map(|p| t.transform_point(p.extend(0.0))), q.map(|p| p + Vec2::Y * foot), c);
+    }
+
+    /// What closes a window opening: frame, panes, sill, and shutters folded back on the wall
+    #[allow(clippy::too_many_arguments)]
+    pub fn window(&mut self, t: Transform, o: Opening, room: f32, lit: bool, frame: Vec4, shutters: Option<Vec4>, sill: Vec4, near: bool) {
+        let c = Vec3::new(o.x + o.w / 2.0, o.y + o.h / 2.0, 0.0);
+        let put = |x: f32, y: f32, z: f32| t * Transform::from_translation(c + Vec3::new(x, y, z));
+        let pane = Vec4::new(room, lit as u32 as f32, 0.0, GLASS);
+        let (w, h) = (o.w / 2.0, o.h / 2.0);
+        let q = [(-w, -h), (w, -h), (w, h), (-w, h)];
+        self.face(q.map(|(x, y)| put(x, y, -0.13).translation), q.map(|(x, y)| Vec2::new(x, y)), pane);
+        self.beam(Vec3::new(o.w + 0.2, 0.09, 0.3), put(0.0, -h - 0.04, 0.0), sill);
+        if near {
+            for s in [-1.0, 1.0] {
+                self.beam(Vec3::new(0.06, o.h, 0.07), put(s * (w - 0.03), 0.0, -0.11), frame);
+                self.beam(Vec3::new(o.w, 0.06, 0.07), put(0.0, s * (h - 0.03), -0.11), frame);
+            }
+            self.beam(Vec3::new(0.05, o.h, 0.06), put(0.0, 0.0, -0.11), frame);
+            self.beam(Vec3::new(o.w, 0.035, 0.05), put(0.0, h * 0.28, -0.11), frame);
+        }
+        if let Some(color) = shutters {
+            for s in [-1.0f32, 1.0] {
+                let leaf = put(s * (w + o.w * 0.26 + 0.02), 0.0, 0.05);
+                self.beam(Vec3::new(o.w * 0.5, o.h, 0.045), leaf, color);
+                if near {
+                    for y in [-0.32, 0.32] {
+                        self.beam(Vec3::new(o.w * 0.46, 0.08, 0.03), leaf * at(0.0, y * o.h, 0.035), color * Vec4::new(0.85, 0.85, 0.85, 1.0));
+                    }
+                }
+            }
+        }
+    }
+}

@@ -22,7 +22,8 @@ pub struct Script {
     pub kart: usize,
     pub distance: f32,
     /// Free camera: position then target
-    pub eye: Option<[f32; 6]>,
+    /// Fixed views, one picture each (`x,y,z,tx,ty,tz/x,y,...`)
+    pub eyes: Vec<[f32; 6]>,
     pub name: String,
     /// Screen of the interface to show: menu, course, pause, resultats, chargement
     pub ui: Option<String>,
@@ -50,7 +51,7 @@ impl Script {
             times: get("--at").map(numbers).unwrap_or(vec![8.0]),
             kart: get("--kart").and_then(|s| s.parse().ok()).unwrap_or(0),
             distance: get("--distance").and_then(|s| s.parse().ok()).unwrap_or(7.5),
-            eye: get("--eye").map(numbers).and_then(|v| v.try_into().ok()),
+            eyes: get("--eye").map(|s| s.split('/').filter_map(|v| numbers(v.into()).try_into().ok()).collect()).unwrap_or_default(),
             ui: get("--ui"),
             power: args.iter().any(|a| a == "--power"),
             battle: args.iter().any(|a| a == "--battle"),
@@ -117,10 +118,11 @@ fn run(
     let race = race.bypass_change_detection();
     view.kart = script.kart;
     view.distance = script.distance;
-    view.fixed = script.eye.map(|e| Transform::from_xyz(e[0], e[1], e[2]).looking_at(Vec3::new(e[3], e[4], e[5]), Vec3::Y));
-    if progress.shot >= script.times.len() {
+    let shots = script.times.len().max(script.eyes.len());
+    view.fixed = script.eyes.get(progress.shot.min(script.eyes.len().max(1) - 1)).map(|e| Transform::from_xyz(e[0], e[1], e[2]).looking_at(Vec3::new(e[3], e[4], e[5]), Vec3::Y));
+    if progress.shot >= shots {
         progress.done += 1;
-        let last = format!("{folder}/{}-{}.png", script.name, script.times.len() - 1);
+        let last = format!("{folder}/{}-{}.png", script.name, shots - 1);
         if std::path::Path::new(&last).exists() && progress.done > 30 || progress.done > 900 {
             exit.write(AppExit::Success);
         }
@@ -143,7 +145,7 @@ fn run(
     // Shaders are compiled during the first frames
     let warm = 0;
     if progress.frames == warm + 1 {
-        let target = script.times[progress.shot];
+        let target = script.times[progress.shot.min(script.times.len() - 1)];
         while race.world.time < target - 1.2 && race.world.clock < 600.0 && race.world.phase != aikart_sim::world::Phase::Finished {
             race.world.step(&Controls::default());
             race.world.events.clear();

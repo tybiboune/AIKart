@@ -250,6 +250,7 @@ fn scatter(rng: &mut Rng, tries: usize, spacing: f32, taken: &mut Vec<(Vec2, f32
 pub fn spawn(
     commands: &mut Commands,
     race: &Race,
+    site: &super::site::Site,
     library: &Library,
     meshes: &mut Assets<Mesh>,
     images: &mut Assets<Image>,
@@ -263,8 +264,8 @@ pub fn spawn(
     let seed = terrain.seed;
     let mountain = track.style == Style::Mountain || track.layout == Layout::Summit;
     let half = track.width() / 2.0;
-    // Nothing grows through the stands
-    let mut taken: Vec<(Vec2, f32)> = super::life::stands(race).iter().flat_map(|s| [-8.0, 0.0, 8.0].map(|x| (s.transform_point(Vec3::new(x, 0.0, -3.0)).xz(), 5.5))).collect();
+    // Nothing grows through the stands and the houses
+    let mut taken: Vec<(Vec2, f32)> = site.clear.clone();
 
     let base = StandardMaterial { double_sided: true, cull_mode: None, alpha_mode: AlphaMode::Mask(0.5), ..default() };
     let leaf = |tint: Vec3, foliage: &mut Assets<FoliageMaterial>| {
@@ -321,7 +322,7 @@ pub fn spawn(
                     .collect()
             })
             .collect();
-        let places = scatter(&mut rng, tries, spacing, &mut taken, |x, z, rng| {
+        let mut places = scatter(&mut rng, tries, spacing, &mut taken, |x, z, rng| {
             let h = ground_at(x, z);
             let n = terrain.normal(x, z);
             if h < WATER_LEVEL + 0.8 || n.y < 0.72 || !clearing(x, z, margin) {
@@ -342,6 +343,9 @@ pub fn spawn(
             })
         });
         total += places.len();
+        if species == Species::Bush {
+            places.extend(site.shrubs.iter().map(|(p, h)| Placed { at: Transform::from_translation(*p).with_scale(Vec3::splat(*h)).with_rotation(Quat::from_rotation_y(p.x * 7.0)) }));
+        }
         let far = if species == Species::Bush { [34.0, 80.0, 240.0] } else { [52.0, 150.0, 4000.0] };
         for (i, p) in places.iter().enumerate() {
             for (d, (wood_mesh, leaf_mesh)) in variants[i % 4].iter().enumerate() {
@@ -385,7 +389,7 @@ pub fn spawn(
     info!("{total} trees and bushes, {} rocks", rocks.len());
 
     // Grass: three densities of the same tile
-    let (heights, growth) = land_maps(track, terrain);
+    let (heights, growth) = land_maps(track, terrain, site);
     let heights = images.add(heights);
     commands.spawn((
         Level,
@@ -419,12 +423,25 @@ pub fn spawn(
 }
 
 /// Heights of the land, and what grows where: r density, g height of the grass, b extra height of embankments / 16
-fn land_maps(track: &Track, terrain: &Terrain) -> (Image, Image) {
+fn land_maps(track: &Track, terrain: &Terrain, site: &super::site::Site) -> (Image, Image) {
     let row = SEGMENTS + 1;
     let half = track.width() / 2.0;
     let size = Extent3d { width: row as u32, height: row as u32, depth_or_array_layers: 1 };
     let heights: Vec<u8> = terrain.heights.iter().flat_map(|h| h.to_le_bytes()).collect();
     const N: usize = 1200;
+    // Where the grass is worn away
+    let mut worn = vec![0u8; N * N];
+    let metre = N as f32 / TERRAIN_SIZE;
+    for (p, r) in &site.bare {
+        let (cx, cz, reach) = ((p.x + TERRAIN_SIZE / 2.0) * metre, (p.y + TERRAIN_SIZE / 2.0) * metre, r * metre);
+        for j in (cz - reach).max(0.0) as usize..=((cz + reach) as usize).min(N - 1) {
+            for i in (cx - reach).max(0.0) as usize..=((cx + reach) as usize).min(N - 1) {
+                if (i as f32 + 0.5 - cx).hypot(j as f32 + 0.5 - cz) <= reach + 0.4 {
+                    worn[j * N + i] = 1;
+                }
+            }
+        }
+    }
     let growth = aikart_sim::terrain::parallel_rows(N, |j| {
         (0..N)
             .flat_map(|i| {
@@ -446,6 +463,12 @@ fn land_maps(track: &Track, terrain: &Terrain) -> (Image, Image) {
                 }
                 if edge < 0.4 || (track.walled(t) && edge < 1.5) {
                     density = 0.0;
+                }
+                if worn[j * N + i] > 0 {
+                    density = 0.0;
+                }
+                for (p, r) in &site.lawn {
+                    tall *= 1.0 - 0.8 * smoothstep(*r, r - 3.0, p.distance(Vec2::new(x, z)));
                 }
                 let b = |v: f32| (v.clamp(0.0, 1.0) * 65535.0) as u16;
                 [b(density), b(tall), b(lift), 65535].into_iter().flat_map(|v| v.to_le_bytes())

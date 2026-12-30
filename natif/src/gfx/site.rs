@@ -1,0 +1,215 @@
+//! Where people live around the circuit: chosen once per level, before anything grows.
+
+use super::life;
+use crate::game::Race;
+use aikart_sim::noise::smoothstep;
+use aikart_sim::rng::Rng;
+use aikart_sim::terrain::WATER_LEVEL;
+use aikart_sim::track::{Style, BANK_REACH, SHOULDER_WIDTH, TERRAIN_SIZE};
+use bevy::prelude::*;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Building {
+    House,
+    Chalet,
+    Church,
+    Barn,
+    Mill,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Plot {
+    pub kind: Building,
+    /// Stands on the ground, its front door towards +z
+    pub at: Transform,
+    pub seed: u32,
+}
+
+#[derive(Default)]
+pub struct Site {
+    pub plots: Vec<Plot>,
+    /// Foot of the street lamps, +z towards the road
+    pub lamps: Vec<Transform>,
+    /// Garden walls: lines on the ground
+    pub walls: Vec<Vec<Vec3>>,
+    /// Places kept clear of trees, and where the grass is cut
+    pub clear: Vec<(Vec2, f32)>,
+    pub bare: Vec<(Vec2, f32)>,
+    /// Mown grass
+    pub lawn: Vec<(Vec2, f32)>,
+    /// Shrubs planted by the inhabitants: foot, height
+    pub shrubs: Vec<(Vec3, f32)>,
+}
+
+impl Site {
+    pub fn plan(race: &Race) -> Site {
+        let (track, terrain) = (&race.world.track, &race.world.terrain);
+        let mut site = Site::default();
+        for s in life::stands(race) {
+            site.clear.extend([-8.0, 0.0, 8.0].map(|x| (s.transform_point(Vec3::new(x, 0.0, -3.0)).xz(), 5.5)));
+        }
+        if track.arena {
+            return site;
+        }
+        let mut rng = Rng::phase(track.spec.seed, "site");
+        let stands = life::stands(race);
+        let mountain = track.style == Style::Mountain;
+        let edge = track.width() / 2.0 + SHOULDER_WIDTH + BANK_REACH;
+        let limit = TERRAIN_SIZE / 2.0 - 60.0;
+        // How far the ground moves under a building
+        let uneven = |p: Vec3, r: f32| {
+            let h: Vec<f32> = [(-r, -r), (r, -r), (r, r), (-r, r), (0.0, 0.0)].iter().map(|(x, z)| terrain.height(p.x + x, p.z + z)).collect();
+            let (lo, hi) = h.iter().fold((f32::MAX, f32::MIN), |a, v| (a.0.min(*v), a.1.max(*v)));
+            (lo, hi - lo)
+        };
+        let fits = |site: &Site, p: Vec3, r: f32, slope: f32, from_road: f32| {
+            let (lo, spread) = uneven(p, r * 0.75);
+            p.x.abs().max(p.z.abs()) < limit
+                && spread < slope
+                && lo > WATER_LEVEL + 0.8
+                && track.closest(p.x, p.z).1 > from_road + r
+                && stands.iter().all(|s| s.translation.distance(p) > 26.0)
+                && site.plots.iter().all(|o| {
+                    let other = if o.kind == Building::Church { 13.0 } else { 6.5 };
+                    o.at.translation.xz().distance(p.xz()) > r + other
+                })
+        };
+        let ground = |p: Vec3| Vec3::new(p.x, terrain.height(p.x, p.z), p.z);
+        let turned = |p: Vec3, front: Vec3| Transform::from_translation(ground(p)).with_rotation(Quat::from_rotation_y(front.x.atan2(front.z)));
+
+        // The hamlet: the stretch of road along which most houses find flat ground
+        let mut best: (f32, Site) = (0.0, Site::default());
+        let slope = if mountain { 5.5 } else { 3.4 };
+        for first in 0..48 {
+            let from = first as f32 / 48.0;
+            let mut trial = Site::default();
+            let mut score = 0.0;
+            let mut pick = Rng::new(track.spec.seed * 977 + first);
+            let mut slot = 0.0;
+            while slot < 150.0 {
+                let t = (from + slot / track.length).rem_euclid(1.0);
+                if track.in_tunnel(t) || track.on_bridge(t) {
+                    slot += 9.0;
+                    continue;
+                }
+                let f = track.frame(t);
+                for side in [1.0f32, -1.0] {
+                    for row in 0..3 {
+                        let away = edge + 6.5 + row as f32 * 19.0 + pick.f() * 3.0;
+                        let p = f.pos + f.left * side * away + f.heading * (pick.centered() * 4.0 + row as f32 * 7.0);
+                        let church = !trial.plots.iter().any(|o| o.kind == Building::Church) && row == 1 && slot > 35.0;
+                        let r = if church { 12.0 } else { 6.5 };
+                        if (row > 0 && !church && pick.chance(0.3)) || !fits(&trial, p, r, slope, edge) {
+                            continue;
+                        }
+                        let kind = if church { Building::Church } else if mountain && pick.chance(0.75) { Building::Chalet } else if row == 2 && pick.chance(0.35) { Building::Barn } else { Building::House };
+                        let facing = -f.left * side + f.heading * pick.centered() * 0.5;
+                        trial.plots.push(Plot { kind, at: turned(p, facing), seed: pick.next_u32() });
+                        score += [1.6, 1.0, 0.7][row] + church as u32 as f32 * 1.5;
+                    }
+                }
+                slot += 19.0;
+            }
+            // Seen from the start as little as from anywhere else, but never on the line itself
+            score *= smoothstep(0.0, 0.06, (from + 75.0 / track.length - 1.0).abs().min(from + 0.03));
+            if score > best.0 {
+                best = (score, trial);
+            }
+        }
+        site.plots = best.1.plots;
+        site.plots.truncate(22);
+
+        // Farms on their own, and a windmill on a height
+        for k in 0..400 {
+            if site.plots.len() > 27 {
+                break;
+            }
+            let p = Vec3::new(rng.centered() * 620.0, 0.0, rng.centered() * 620.0);
+            let (t, d) = track.closest(p.x, p.z);
+            if !(edge + 14.0..120.0).contains(&d) || !fits(&site, p, 9.0, slope, edge + 2.0) {
+                continue;
+            }
+            let front = track.frame(t).pos - p;
+            let mill = !site.plots.iter().any(|o| o.kind == Building::Mill) && (terrain.height(p.x, p.z) > 4.0 || k > 200);
+            let kind = if mill { Building::Mill } else if rng.chance(0.4) { Building::Barn } else if mountain { Building::Chalet } else { Building::House };
+            site.plots.push(Plot { kind, at: turned(p, front.with_y(0.0).normalize_or(Vec3::Z)), seed: rng.next_u32() });
+        }
+
+        // Lamps along the road of the hamlet, on alternate sides, and a low wall in front of the gardens
+        let street = |site: &Site, p: Vec3| site.plots.iter().filter(|o| o.at.translation.distance(p) < 32.0 && o.kind != Building::Mill).count() >= 3;
+        let steps = (track.length / 22.0) as usize;
+        for k in 0..steps {
+            let t = k as f32 / steps as f32;
+            let f = track.frame(t);
+            if track.walled(t) || !street(&site, f.pos) || t < 14.0 / track.length {
+                continue;
+            }
+            let side = if k % 2 == 0 { 1.0 } else { -1.0 };
+            let foot = f.pos + f.left * side * (track.width() / 2.0 + SHOULDER_WIDTH + 0.15) - Vec3::Y * 0.4;
+            let to_road = -f.left * side;
+            site.lamps.push(Transform::from_translation(foot).with_rotation(Quat::from_rotation_y(to_road.x.atan2(to_road.z))));
+        }
+        for side in [1.0f32, -1.0] {
+            let count = (track.length / 1.6) as usize;
+            let mut line: Vec<Vec3> = vec![];
+            for k in 0..=count {
+                let t = k as f32 / count as f32;
+                let f = track.frame(t);
+                let p = f.pos + f.left * side * (edge + 0.9);
+                // A gate in front of each door
+                let near = site.plots.iter().filter(|o| o.kind != Building::Mill && o.kind != Building::Church).map(|o| o.at.translation.xz().distance(p.xz()));
+                let closest = near.fold(f32::MAX, f32::min);
+                let gate = site.plots.iter().any(|o| {
+                    let q = o.at.rotation.inverse() * (p - o.at.translation);
+                    q.x.abs() < 1.3 && q.z > 0.0 && q.z < 22.0
+                });
+                let here = closest < 17.0 && !gate && !track.walled(t) && track.closest(p.x, p.z).1 > edge - 0.5 && terrain.height(p.x, p.z) > WATER_LEVEL + 0.6;
+                if here {
+                    line.push(ground(p));
+                } else if line.len() > 2 {
+                    site.walls.push(std::mem::take(&mut line));
+                } else {
+                    line.clear();
+                }
+            }
+        }
+        for o in &site.plots {
+            let reach: &[(f32, f32, f32)] = match o.kind {
+                Building::Church => &[(0.0, 8.0, 7.0), (0.0, 0.0, 7.0), (0.0, -9.0, 7.0), (0.0, -16.0, 6.0)],
+                _ => &[(-3.0, 0.0, 6.0), (3.0, 0.0, 6.0), (0.0, 6.0, 3.0)],
+            };
+            for (x, z, r) in reach {
+                site.clear.push((o.at.transform_point(Vec3::new(*x, 0.0, *z)).xz(), *r));
+            }
+            if matches!(o.kind, Building::House | Building::Chalet) {
+                site.lawn.push((o.at.transform_point(Vec3::new(0.0, 0.0, 2.5)).xz(), 12.0));
+                let mut pick = Rng::new(o.seed ^ 77);
+                let mut plant = |x: f32, z: f32, h: f32| {
+                    let p = o.at.transform_point(Vec3::new(x, 0.0, z));
+                    if track.closest(p.x, p.z).1 > edge + 1.6 {
+                        site.shrubs.push((ground(p), h));
+                    }
+                };
+                for side in [1.0f32, -1.0] {
+                    for k in 0..3 {
+                        if pick.chance(0.75) {
+                            plant(side * (2.2 + k as f32 * 1.25 + pick.centered() * 0.4), 4.9 + pick.f() * 0.5, pick.range(0.4, 0.75));
+                        }
+                    }
+                    if pick.chance(0.7) {
+                        plant(side * pick.range(4.0, 6.5), pick.range(7.0, 9.0), pick.range(0.7, 1.15));
+                    }
+                }
+            }
+            // The path to the door
+            if !matches!(o.kind, Building::Mill) {
+                for k in 0..9 {
+                    site.bare.push((o.at.transform_point(Vec3::new(0.0, 0.0, 4.0 + k as f32)).xz(), 0.7));
+                }
+            }
+        }
+        for w in &site.walls {
+            site.clear.extend(w.iter().map(|p| (p.xz(), 0.5)));
+        }
+        site
+    }
+}

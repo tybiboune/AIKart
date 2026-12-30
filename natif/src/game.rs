@@ -81,7 +81,7 @@ pub fn daylight(elevation: f32, azimuth: f32, night: bool) -> Daylight {
         elevation: elevation.to_radians(),
         azimuth: azimuth.to_radians(),
         night: night as u32 as f32,
-        ev100: if night { 0.8 } else { 11.0 + 3.2 * height.powf(0.6) },
+        ev100: if night { 1.5 } else { 11.0 + 3.2 * height.powf(0.6) },
     }
 }
 

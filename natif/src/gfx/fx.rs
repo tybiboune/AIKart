@@ -366,6 +366,7 @@ pub fn update(
     mut rains: ResMut<Assets<RainMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut before: Local<Option<Vec3>>,
+    mut chimneys: Query<(&Transform, &mut super::village::Chimney), Without<Camera3d>>,
 ) {
     let Some(race) = race else { return };
     let dt = time.delta_secs().min(0.05);
@@ -376,6 +377,19 @@ pub fn update(
     }
     fx.react(&race, &happened.0);
     fx.wheels(&race, dt);
+    let gust = 0.7 + race.world.weather.sky.storm * 2.5;
+    for (t, mut chimney) in &mut chimneys {
+        let away = t.translation.distance(camera.translation);
+        chimney.owed += dt * 3.2;
+        while chimney.owed >= 1.0 {
+            chimney.owed -= 1.0;
+            if away < 190.0 {
+                let d = fx.dir();
+                let (seed, k) = (fx.rng.f(), fx.rng.range(0.8, 1.2));
+                fx.emit(Puff { pos: t.translation + d * 0.06, vel: Vec3::new(0.5 * gust, 1.5, 0.3 * gust) + d * 0.16, color: Vec4::new(0.62, 0.62, 0.64, 0.24), size: 0.24, grow: 0.62, age: 0.0, life: 6.0 * k, gravity: -0.12, drag: 0.16, seed, glow: false, stretch: 0.0 });
+            }
+        }
+    }
 
     let world = &race.world;
     let mut i = 0;
