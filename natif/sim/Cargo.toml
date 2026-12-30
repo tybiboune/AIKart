@@ -1,0 +1,10 @@
+[package]
+name = "aikart-sim"
+version = "0.1.0"
+edition = "2024"
+description = "AI Kart: game logic without rendering"
+
+[dependencies]
+glam = "0.33.12"
+serde = { version = "1", features = ["derive"] }
+ron = "0.12"

@@ -1,0 +1,230 @@
+//! Everything that is drawn.
+
+pub mod camera;
+pub mod fx;
+pub mod kart;
+pub mod land;
+pub mod life;
+pub mod materials;
+pub mod plants;
+pub mod powers;
+pub mod props;
+pub mod road;
+pub mod shape;
+pub mod sky;
+pub mod textures;
+
+use crate::game::{Level, Race};
+use bevy::light::atmosphere::ScatteringMedium;
+use bevy::light::DirectionalLightShadowMap;
+use bevy::pbr::DefaultOpaqueRendererMethod;
+use bevy::prelude::*;
+use materials::*;
+
+/// Textures shared by the materials
+#[derive(Resource, Clone)]
+pub struct Library {
+    pub albedo: Handle<Image>,
+    pub surface: Handle<Image>,
+    pub noise: Handle<Image>,
+    pub cloud_shape: Handle<Image>,
+    pub cloud_detail: Handle<Image>,
+    pub foliage: Handle<Image>,
+    pub foliage_surface: Handle<Image>,
+    pub bark: Handle<Image>,
+    pub bark_surface: Handle<Image>,
+}
+impl FromWorld for Library {
+    fn from_world(world: &mut World) -> Self {
+        let start = std::time::Instant::now();
+        let set = textures::build_all();
+        info!("textures computed in {:.2} s", start.elapsed().as_secs_f32());
+        let mut images = world.resource_mut::<Assets<Image>>();
+        Self {
+            albedo: images.add(set.albedo),
+            surface: images.add(set.surface),
+            noise: images.add(set.noise),
+            cloud_shape: images.add(set.cloud_shape),
+            cloud_detail: images.add(set.cloud_detail),
+            foliage: images.add(set.foliage),
+            foliage_surface: images.add(set.foliage_surface),
+            bark: images.add(set.bark),
+            bark_surface: images.add(set.bark_surface),
+        }
+    }
+}
+
+/// The weather as the materials see it
+#[derive(Resource, Default)]
+pub struct WorldClimate(pub Climate);
+/// Rain and snow between the eye and the distance: colour (cd/m2) and density (1/m)
+#[derive(Resource, Default)]
+pub struct Haze(pub Vec3, pub f32);
+
+pub struct GraphicsPlugin;
+impl Plugin for GraphicsPlugin {
+    fn build(&self, app: &mut App) {
+        bevy::shader::load_shader_library!(app, "shaders/common.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/ground.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/aura.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/road.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/clouds.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/grass.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/particles.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/rain.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/water.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/foliage.wesl");
+        let shaders = Shaders::default();
+        if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
+            render.insert_resource(shaders.clone()).add_systems(bevy::render::Render, count_shaders.in_set(bevy::render::RenderSystems::Cleanup));
+        }
+        app.insert_resource(shaders);
+        app.insert_resource(DefaultOpaqueRendererMethod::deferred())
+            .insert_resource(ClearColor(Color::BLACK))
+            .insert_resource(GlobalAmbientLight::NONE)
+            .insert_resource(DirectionalLightShadowMap { size: 4096 })
+            .init_resource::<Redress>()
+            .init_resource::<WorldClimate>()
+            .init_resource::<Haze>()
+            .init_resource::<sky::Daylight>()
+            .init_resource::<fx::Effects>()
+            .add_plugins((
+                MaterialPlugin::<GroundMaterial>::default(),
+                MaterialPlugin::<powers::AuraMaterial>::default(),
+                MaterialPlugin::<RoadMaterial>::default(),
+                MaterialPlugin::<GrassMaterial>::default(),
+                MaterialPlugin::<WaterMaterial>::default(),
+                MaterialPlugin::<fx::ParticleMaterial>::default(),
+                MaterialPlugin::<fx::RainMaterial>::default(),
+                MaterialPlugin::<FoliageMaterial>::default(),
+                MaterialPlugin::<sky::CloudMaterial>::default(),
+            ))
+            .add_systems(Update, sky::clear_sky.run_if(|s: Res<crate::capture::Script>| s.off.iter().any(|o| o == "clouds")))
+            .add_systems(Update, spare_reflections)
+            .add_systems(Startup, (prepare, camera::spawn, fx::setup).chain())
+            .add_systems(
+                Update,
+                (
+                    build_level.run_if(resource_exists_and_changed::<Race>),
+                    redress.run_if(resource_exists_and_changed::<Redress>),
+                    (kart::pose, camera::chase, plants::mow, sky::follow_weather, props::animate, powers::animate, life::animate, fx::update).chain(),
+                    (weather_materials::<GroundMaterial>, weather_materials::<RoadMaterial>, weather_materials::<GrassMaterial>, weather_materials::<WaterMaterial>, weather_materials::<FoliageMaterial>),
+                )
+                    .chain()
+                    .after(crate::game::advance),
+            );
+    }
+}
+
+/// The player changed vehicle or colour
+#[derive(Resource, Default)]
+pub struct Redress(pub bool);
+
+fn redress(
+    mut commands: Commands,
+    mut wanted: ResMut<Redress>,
+    race: Res<Race>,
+    library: Res<Library>,
+    finishes: Res<kart::Finishes>,
+    old: Query<Entity, With<kart::KartRoot>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut standard: ResMut<Assets<StandardMaterial>>,
+) {
+    if std::mem::take(&mut wanted.0) {
+        old.iter().for_each(|e| commands.entity(e).despawn());
+        kart::spawn(&mut commands, &race, &library, &finishes, &mut meshes, &mut standard);
+    }
+}
+
+fn prepare(world: &mut World) {
+    world.init_resource::<Library>();
+    world.init_resource::<kart::Finishes>();
+    world.init_resource::<props::Arsenal>();
+    world.init_resource::<powers::Powers>();
+}
+
+/// Builds the scenery when a new race replaces the previous one
+#[allow(clippy::too_many_arguments)]
+fn build_level(
+    mut commands: Commands,
+    race: Res<Race>,
+    library: Res<Library>,
+    finishes: Res<kart::Finishes>,
+    old: Query<Entity, With<Level>>,
+    mut built: Local<u32>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
+    mut standard: ResMut<Assets<StandardMaterial>>,
+    mut grounds: ResMut<Assets<GroundMaterial>>,
+    mut roads: ResMut<Assets<RoadMaterial>>,
+    mut clouds: ResMut<Assets<sky::CloudMaterial>>,
+    (mut grass, mut foliage, mut water): (ResMut<Assets<GrassMaterial>>, ResMut<Assets<FoliageMaterial>>, ResMut<Assets<WaterMaterial>>),
+    (mut mediums, script): (ResMut<Assets<ScatteringMedium>>, Res<crate::capture::Script>),
+) {
+    if *built == race.id {
+        return;
+    }
+    *built = race.id;
+    let start = std::time::Instant::now();
+    old.iter().for_each(|e| commands.entity(e).despawn());
+    let on = |part: &str| !script.off.iter().any(|o| o == part);
+    land::spawn(&mut commands, &race, &library, &mut meshes, &mut grounds);
+    if on("road") {
+        road::spawn(&mut commands, &race, &library, &mut meshes, &mut images, &mut roads, &mut grounds, &mut standard);
+    }
+    if on("plants") {
+        plants::spawn(&mut commands, &race, &library, &mut meshes, &mut images, &mut foliage, &mut grass, &mut water, &mut grounds);
+    }
+    if on("props") {
+        props::spawn(&mut commands, &race, &mut meshes, &mut standard);
+    }
+    if on("karts") {
+        kart::spawn(&mut commands, &race, &library, &finishes, &mut meshes, &mut standard);
+    }
+    if on("life") {
+        life::spawn(&mut commands, &race, &finishes, &mut meshes, &mut standard);
+    }
+    sky::spawn(&mut commands, &race, &library, &mut mediums, &mut meshes, &mut clouds);
+    info!("level built in {:.2} s", start.elapsed().as_secs_f32());
+}
+
+/// How many shaders are still being compiled, and how many there are. Until the first number has stayed
+/// at zero, parts of the picture are missing: the loading screen waits for it.
+#[derive(Resource, Clone, Default)]
+pub struct Shaders(std::sync::Arc<(std::sync::atomic::AtomicUsize, std::sync::atomic::AtomicUsize)>);
+impl Shaders {
+    pub fn waiting(&self) -> usize {
+        self.0.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    pub fn total(&self) -> usize {
+        self.0.1.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+fn count_shaders(cache: Res<bevy::render::render_resource::PipelineCache>, shaders: Res<Shaders>) {
+    let order = std::sync::atomic::Ordering::Relaxed;
+    shaders.0.0.store(cache.waiting_pipelines().count(), order);
+    shaders.0.1.store(cache.pipelines().count(), order);
+}
+
+/// The engine looks for reflections in every pixel, even in grass and sky where it then throws the
+/// result away. Its shader is corrected once loaded, so that those pixels cost nothing.
+fn spare_reflections(mut shaders: ResMut<Assets<Shader>>, mut done: Local<bool>) {
+    if *done {
+        return;
+    }
+    const FROM: &str = "let ssr_specular = evaluate_ssr(R_stochastic, world_position, raymarch_jitter);";
+    const TO: &str = "var ssr_specular = vec4(0.0, 0.0, 0.0, 1.0);\n    if (fade > 0.001) { ssr_specular = evaluate_ssr(R_stochastic, world_position, raymarch_jitter); }";
+    let Some((id, path, text)) = shaders.iter().find_map(|(id, s)| match &s.source {
+        bevy::shader::Source::Wesl(text) if s.path.ends_with("bevy_pbr/ssr.wesl") => Some((id, s.path.clone(), text.to_string())),
+        _ => None,
+    }) else {
+        return;
+    };
+    *done = true;
+    if text.contains(FROM) {
+        let _ = shaders.insert(id, Shader::from_wesl(text.replace(FROM, TO), path));
+        info!("reflections: useless pixels are skipped");
+    } else {
+        warn!("reflections: the shader of the engine has changed, it is used as it is");
+    }
+}

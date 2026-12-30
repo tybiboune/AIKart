@@ -1,0 +1,484 @@
+//! Particles, tyre marks, rain and snow.
+
+use super::shape::Shape;
+use super::sky::Daylight;
+use super::Library;
+use crate::game::{Happened, Race};
+use aikart_sim::rng::Rng;
+use aikart_sim::world::{Event, Phase};
+use bevy::asset::RenderAssetUsages;
+use bevy::camera::visibility::NoFrustumCulling;
+use bevy::light::{NotShadowCaster, NotShadowReceiver};
+use bevy::mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology};
+use bevy::pbr::{ExtendedMaterial, MaterialExtension, MaterialPipeline, MaterialPipelineKey};
+use bevy::prelude::*;
+use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError};
+use bevy::shader::ShaderRef;
+
+#[derive(ShaderType, Clone, Copy, Debug)]
+pub struct ParticleSettings {
+    options: Vec4,
+}
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct Particle {
+    #[texture(100)]
+    #[sampler(101)]
+    noise: Handle<Image>,
+    #[uniform(102)]
+    settings: ParticleSettings,
+}
+impl MaterialExtension for Particle {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://aikart/gfx/shaders/particles.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+}
+pub type ParticleMaterial = ExtendedMaterial<StandardMaterial, Particle>;
+
+#[derive(ShaderType, Clone, Copy, Debug, Default)]
+pub struct RainSettings {
+    fall: Vec4,
+    wind: Vec4,
+    speed: Vec4,
+}
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct RainMaterial {
+    #[uniform(0, visibility(vertex, fragment))]
+    settings: RainSettings,
+}
+impl Material for RainMaterial {
+    fn vertex_shader() -> ShaderRef {
+        "embedded://aikart/gfx/shaders/rain.wesl".into()
+    }
+    fn fragment_shader() -> ShaderRef {
+        "embedded://aikart/gfx/shaders/rain.wesl".into()
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Premultiplied
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, _: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+        descriptor.primitive.cull_mode = None;
+        Ok(())
+    }
+}
+
+/// One puff or one spark
+#[derive(Clone, Copy)]
+struct Puff {
+    pos: Vec3,
+    vel: Vec3,
+    color: Vec4,
+    size: f32,
+    grow: f32,
+    age: f32,
+    life: f32,
+    gravity: f32,
+    drag: f32,
+    seed: f32,
+    glow: bool,
+    /// Sparks are stretched along their path
+    stretch: f32,
+}
+
+/// One track of rubber on the road: a point every few centimetres
+#[derive(Clone, Copy)]
+struct Mark {
+    pos: Vec3,
+    side: Vec3,
+    strength: f32,
+    joined: bool,
+}
+
+#[derive(Resource)]
+pub struct Effects {
+    puffs: Vec<Puff>,
+    marks: Vec<Mark>,
+    next_mark: usize,
+    last: Vec<Option<Vec3>>,
+    owed: Vec<f32>,
+    rng: Rng,
+    changed: bool,
+}
+impl Default for Effects {
+    fn default() -> Self {
+        Self { puffs: vec![], marks: vec![], next_mark: 0, last: vec![], owed: vec![], rng: Rng::new(77), changed: false }
+    }
+}
+const MARKS: usize = 6000;
+const PUFFS: usize = 2600;
+
+#[derive(Component)]
+pub(crate) struct Smoke;
+#[derive(Component)]
+pub(crate) struct Glow;
+#[derive(Component)]
+pub(crate) struct Rubber;
+#[derive(Component)]
+pub(crate) struct Rain;
+
+fn empty() -> Mesh {
+    let n = 4;
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0f32; 3]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 1.0, 0.0]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0f32; 2]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, vec![[0.0f32; 2]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[0.0f32; 4]; n])
+        .with_inserted_indices(Indices::U32(vec![0, 1, 2]))
+}
+
+pub fn setup(
+    mut commands: Commands,
+    library: Res<Library>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut particles: ResMut<Assets<ParticleMaterial>>,
+    mut standard: ResMut<Assets<StandardMaterial>>,
+    mut rains: ResMut<Assets<RainMaterial>>,
+) {
+    let mut material = |glow: f32| {
+        particles.add(ParticleMaterial {
+            base: StandardMaterial { alpha_mode: AlphaMode::Premultiplied, double_sided: true, cull_mode: None, ..default() },
+            extension: Particle { noise: library.noise.clone(), settings: ParticleSettings { options: Vec4::new(glow, 0.0, 0.0, 0.0) } },
+        })
+    };
+    let still = (NoFrustumCulling, NotShadowCaster);
+    commands.spawn((Smoke, Mesh3d(meshes.add(empty())), MeshMaterial3d(material(0.0)), still.clone(), Transform::default()));
+    commands.spawn((Glow, Mesh3d(meshes.add(empty())), MeshMaterial3d(material(1.0)), still.clone(), NotShadowReceiver, Transform::default()));
+    let rubber = standard.add(StandardMaterial {
+        base_color: Color::srgb(0.02, 0.02, 0.022),
+        alpha_mode: AlphaMode::Blend,
+        perceptual_roughness: 0.62,
+        reflectance: 0.3,
+        depth_bias: 40.0,
+        ..default()
+    });
+    commands.spawn((Rubber, Mesh3d(meshes.add(empty())), MeshMaterial3d(rubber), still.clone(), Transform::default()));
+
+    let mut rng = Rng::new(9);
+    let mut drops = Shape::default();
+    for _ in 0..16_000 {
+        let random = Vec4::new(rng.f(), rng.f(), rng.f(), rng.f());
+        let ids = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| drops.vertex(Vec3::new(x, y, 0.0), Vec3::Y, Vec2::ZERO, random));
+        drops.quad(ids[0], ids[1], ids[2], ids[3]);
+    }
+    commands.spawn((Rain, Mesh3d(meshes.add(drops.mesh())), MeshMaterial3d(rains.add(RainMaterial { settings: default() })), still, Visibility::Hidden));
+}
+
+impl Effects {
+    fn emit(&mut self, p: Puff) {
+        if self.puffs.len() < PUFFS {
+            self.puffs.push(p);
+        }
+    }
+    fn dir(&mut self) -> Vec3 {
+        Vec3::new(self.rng.centered(), self.rng.centered(), self.rng.centered()) * 2.0
+    }
+    fn smoke(&mut self, pos: Vec3, vel: Vec3, color: Vec4, size: f32, life: f32) {
+        let d = self.dir();
+        let (seed, k) = (self.rng.f(), self.rng.range(0.75, 1.25));
+        self.emit(Puff { pos: pos + d * 0.08, vel: vel + d * 0.5, color, size: size * k, grow: size * 1.9, age: 0.0, life: life * k, gravity: -0.5, drag: 1.8, seed, glow: false, stretch: 0.0 });
+    }
+    fn spark(&mut self, pos: Vec3, vel: Vec3, color: Vec3, size: f32, life: f32, stretch: f32) {
+        let k = self.rng.range(0.6, 1.3);
+        self.emit(Puff { pos, vel, color: color.extend(1.0), size, grow: 0.0, age: 0.0, life: life * k, gravity: if stretch > 0.0 { 9.0 } else { 0.0 }, drag: 0.6, seed: 0.0, glow: true, stretch });
+    }
+    fn burst(&mut self, pos: Vec3, vel: Vec3, count: usize, speed: f32, color: Vec3, size: f32) {
+        for _ in 0..count {
+            let d = self.dir();
+            self.spark(pos, vel + (d + Vec3::Y * 0.5) * speed, color, size, 0.5, 0.03);
+        }
+    }
+
+    fn react(&mut self, race: &Race, events: &[Event]) {
+        let world = &race.world;
+        let gold = Vec3::new(1.0, 0.62, 0.16) * 60_000.0;
+        for e in events {
+            match e {
+                Event::Scrape { point, away, vel, strength } => {
+                    for _ in 0..(1.0 + strength * 3.0) as usize {
+                        let d = self.dir();
+                        self.spark(*point, *vel * 0.5 + *away * 2.5 + d * 2.2 + Vec3::Y * 1.2, gold * 1.6, 0.02, 0.45, 0.045);
+                    }
+                }
+                Event::Bump { point, strength, .. } => self.burst(*point, Vec3::ZERO, (4.0 + strength * 14.0) as usize, 3.5, gold * 1.4, 0.022),
+                Event::BoxTaken { pos, .. } => {
+                    self.burst(*pos, Vec3::ZERO, 26, 4.5, Vec3::new(0.62, 0.25, 1.0) * 55_000.0, 0.035);
+                    self.burst(*pos, Vec3::ZERO, 14, 3.0, Vec3::new(0.3, 0.6, 1.0) * 55_000.0, 0.03);
+                }
+                Event::Coin { pos, .. } => self.burst(*pos, Vec3::Y, 9, 2.0, gold, 0.024),
+                Event::CoinLoss { pos, .. } => self.burst(*pos + Vec3::Y, Vec3::Y * 2.0, 14, 3.0, gold, 0.03),
+                Event::Land { kart, strength } => {
+                    let k = &world.karts[*kart];
+                    for _ in 0..(3.0 + strength * 12.0) as usize {
+                        let d = self.dir() * Vec3::new(2.4, 0.4, 2.4);
+                        self.smoke(k.body.pos + d * 0.3, k.body.vel * 0.3 + d, Vec4::new(0.5, 0.46, 0.4, 0.35), 0.35, 0.9);
+                    }
+                }
+                Event::Explosion { pos } => {
+                    self.burst(*pos, Vec3::Y * 2.0, 60, 9.0, Vec3::new(1.0, 0.42, 0.08) * 90_000.0, 0.05);
+                    for k in 0..34 {
+                        let d = self.dir();
+                        if k % 2 == 0 {
+                            self.spark(*pos + d * 0.5, d * 3.0 + Vec3::Y * 1.5, Vec3::new(1.0, 0.36, 0.06) * 22_000.0, 0.9, 0.35, 0.0);
+                        }
+                        self.smoke(*pos + d * 0.6, d * 3.4 + Vec3::Y * 2.2, Vec4::new(0.09, 0.085, 0.08, 0.75), 0.8, 2.2);
+                    }
+                }
+                Event::ShieldBreak { kart } => self.burst(world.karts[*kart].body.pos + Vec3::Y * 0.7, world.karts[*kart].body.vel * 0.6, 30, 5.0, Vec3::new(0.25, 0.7, 1.0) * 60_000.0, 0.035),
+                Event::MiniTurbo { kart } | Event::Boost { kart } | Event::Pad { kart } => {
+                    let k = &world.karts[*kart];
+                    let back = k.body.rot * Vec3::NEG_Z;
+                    self.burst(k.body.pos + back * 1.5 + Vec3::Y * 0.4, k.body.vel * 0.7, 18, 3.0, Vec3::new(1.0, 0.5, 0.1) * 70_000.0, 0.03);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Smoke, dust, spray and marks that the wheels produce continuously
+    fn wheels(&mut self, race: &Race, dt: f32) {
+        let world = &race.world;
+        let n = world.karts.len();
+        self.last.resize(n * 2, None);
+        self.owed.resize(n, 0.0);
+        let (wet, snow) = (world.weather.wet, world.weather.snow_cover);
+        for i in 0..n {
+            let k = &world.karts[i];
+            let b = &k.body;
+            if k.out || b.falling || k.respawn > 0.0 {
+                self.last[i * 2] = None;
+                self.last[i * 2 + 1] = None;
+                continue;
+            }
+            let pose = race.pose(i);
+            let rot = pose.rot * b.tilt;
+            let (left, back, up) = (rot * Vec3::X, rot * Vec3::NEG_Z, rot * Vec3::Y);
+            let speed = b.vel.length();
+            let pace = (speed / 26.0).min(1.4);
+            let grounded = !b.airborne;
+            let track = if b.vehicle == aikart_sim::vehicle::VehicleKind::Buggy { 1.15 } else { 0.84 };
+            self.owed[i] += dt * 60.0;
+            let rounds = self.owed[i].floor().min(4.0);
+            self.owed[i] -= self.owed[i].floor();
+            for side in 0..2 {
+                let s = if side == 0 { 1.0 } else { -1.0 };
+                let contact = pose.pos + left * s * track + back * 1.0 + up * 0.02;
+                let sliding = grounded && b.slide > 0.25 && !b.off_road;
+                // Marks
+                let slot = i * 2 + side;
+                if sliding {
+                    let moved = self.last[slot].map(|l| l.distance(contact));
+                    if moved.is_none_or(|d| d > 0.22) {
+                        let joined = moved.is_some_and(|d| d < 2.5);
+                        let mark = Mark { pos: contact + up * 0.012, side: left * 0.14, strength: ((b.slide - 0.2) * 1.1).min(0.8) * (1.0 - wet * 0.7) * (1.0 - snow * 0.6), joined };
+                        if self.marks.len() < MARKS { self.marks.push(mark) } else { self.marks[self.next_mark] = mark }
+                        self.next_mark = (self.next_mark + 1) % MARKS;
+                        self.last[slot] = Some(contact);
+                        self.changed = true;
+                    }
+                } else {
+                    self.last[slot] = None;
+                }
+                for _ in 0..rounds as usize {
+                    if grounded && b.slide > 0.35 && !b.off_road && wet < 0.4 && self.rng.chance(b.slide * 0.75) {
+                        self.smoke(contact + up * 0.12, b.vel * 0.22 + up * 0.6, Vec4::new(0.72, 0.72, 0.74, 0.2 + b.slide * 0.22), 0.3, 1.15);
+                    }
+                    if grounded && b.off_road && self.rng.chance(pace * 0.8) {
+                        let dust = if snow > 0.3 { Vec4::new(0.85, 0.88, 0.94, 0.4) } else { Vec4::new(0.36, 0.29, 0.19, 0.34 * (1.0 - wet * 0.8)) };
+                        self.smoke(contact + up * 0.15, b.vel * 0.3 + up * 1.0, dust, 0.42, 1.25);
+                    }
+                    if grounded && (wet > 0.25 || b.puddle > 0.2) && self.rng.chance(pace * (0.35 + b.puddle)) {
+                        let throw = up * (1.4 + b.puddle * 2.2) * pace + left * s * b.puddle * 2.4;
+                        self.smoke(contact + up * 0.18, b.vel * 0.42 + throw, Vec4::new(0.72, 0.77, 0.82, 0.13 + b.puddle * 0.3), 0.34, 0.75);
+                    }
+                    // Drift sparks: their colour tells the level of the coming turbo
+                    if b.drift != 0.0 && grounded && b.drift_level > 0 && self.rng.chance(0.7) {
+                        let color = [Vec3::new(0.2, 0.55, 1.0), Vec3::new(1.0, 0.45, 0.06), Vec3::new(0.85, 0.2, 1.0)][(b.drift_level - 1).min(2)] * 80_000.0;
+                        let d = self.dir();
+                        self.spark(contact + up * 0.05, b.vel * 0.55 + back * 2.0 + left * s * 1.4 + up * 1.6 + d * 1.1, color, 0.022, 0.32, 0.04);
+                    }
+                }
+            }
+            if k.boosting() {
+                for s in [0.36, -0.36] {
+                    for _ in 0..(rounds as usize).min(2) {
+                        let d = self.dir();
+                        let pos = pose.pos + rot * Vec3::new(s, 0.66, -1.72);
+                        self.spark(pos + d * 0.03, b.vel + back * 7.0 + d * 0.5, Vec3::new(1.0, 0.38, 0.07) * 30_000.0, 0.15, 0.1, 0.0);
+                        self.spark(pos, b.vel + back * 5.0, Vec3::new(0.25, 0.45, 1.0) * 45_000.0, 0.085, 0.06, 0.0);
+                    }
+                }
+            }
+        }
+        // Fireworks for a win
+        if world.phase == Phase::Finished && world.final_rank == Some(1) && self.rng.chance(dt * 2.2) {
+            let ahead = race.pose(0).rot * Vec3::Z;
+            let d = self.dir();
+            let at = race.pose(0).pos + ahead * self.rng.range(45.0, 80.0) + Vec3::new(d.x * 34.0, self.rng.range(20.0, 38.0), d.z * 20.0);
+            let tint = [Vec3::new(1.0, 0.2, 0.3), Vec3::new(1.0, 0.7, 0.15), Vec3::new(0.25, 0.6, 1.0), Vec3::new(0.6, 0.25, 1.0), Vec3::new(0.3, 1.0, 0.4)][self.rng.below(5)];
+            for _ in 0..110 {
+                let d = self.dir().normalize_or(Vec3::Y);
+                let speed = self.rng.range(11.0, 14.0);
+                self.emit(Puff { pos: at, vel: d * speed, color: (tint * 70_000.0).extend(1.0), size: 0.13, grow: 0.0, age: 0.0, life: 1.9, gravity: 3.0, drag: 0.9, seed: 0.0, glow: true, stretch: 0.09 });
+            }
+        }
+        for c in &world.items.clouds {
+            let vel = world.karts[c.target].body.vel;
+            for _ in 0..2 {
+                let d = self.dir() * Vec3::new(0.75, 0.2, 0.75);
+                self.emit(Puff { pos: c.pos + d, vel: vel * 1.02 + d * 0.3, color: Vec4::new(0.085, 0.09, 0.115, 0.5), size: 0.5, grow: 0.5, age: 0.0, life: 0.55, gravity: 0.0, drag: 0.0, seed: d.x + 0.5, glow: false, stretch: 0.0 });
+                let e = self.dir() * Vec3::new(0.8, 0.0, 0.8);
+                self.spark(c.pos + e - Vec3::Y * 0.25, vel - Vec3::Y * 5.0, Vec3::new(0.55, 0.75, 1.0) * 5000.0, 0.012, 0.22, 0.05);
+            }
+        }
+        for m in &world.items.missiles {
+            let at = m.prev.lerp(m.pos, race.blend) - m.vel.normalize_or_zero() * 0.6;
+            self.smoke(at, m.vel * 0.05, Vec4::new(0.6, 0.6, 0.6, 0.4), 0.2, 0.9);
+            self.spark(at, m.vel * 0.8, Vec3::new(1.0, 0.45, 0.1) * 35_000.0, 0.16, 0.08, 0.0);
+        }
+    }
+}
+
+#[allow(clippy::type_complexity)]
+pub fn update(
+    race: Option<Res<Race>>,
+    happened: Res<Happened>,
+    time: Res<Time>,
+    daylight: Res<Daylight>,
+    mut fx: ResMut<Effects>,
+    mut built: Local<u32>,
+    camera: Single<&Transform, With<Camera3d>>,
+    smoke: Single<&Mesh3d, (With<Smoke>, Without<Glow>, Without<Rubber>)>,
+    glow: Single<&Mesh3d, (With<Glow>, Without<Rubber>)>,
+    rubber: Single<&Mesh3d, With<Rubber>>,
+    mut rain: Single<(&mut Visibility, &MeshMaterial3d<RainMaterial>), With<Rain>>,
+    mut rains: ResMut<Assets<RainMaterial>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut before: Local<Option<Vec3>>,
+) {
+    let Some(race) = race else { return };
+    let dt = time.delta_secs().min(0.05);
+    let fx = &mut *fx;
+    if *built != race.id {
+        *built = race.id;
+        *fx = Effects { changed: true, ..default() };
+    }
+    fx.react(&race, &happened.0);
+    fx.wheels(&race, dt);
+
+    let world = &race.world;
+    let mut i = 0;
+    while i < fx.puffs.len() {
+        let p = &mut fx.puffs[i];
+        p.age += dt;
+        if p.age >= p.life {
+            fx.puffs.swap_remove(i);
+            continue;
+        }
+        p.vel.y -= p.gravity * dt;
+        p.vel *= (-p.drag * dt).exp();
+        p.pos += p.vel * dt;
+        p.size += p.grow * dt * (1.0 - p.age / p.life);
+        i += 1;
+    }
+    let eye = camera.translation;
+    let (right, up) = (camera.right().as_vec3(), camera.up().as_vec3());
+    fx.puffs.sort_unstable_by(|a, b| b.pos.distance_squared(eye).total_cmp(&a.pos.distance_squared(eye)));
+    for (glowing, handle) in [(false, &smoke.0), (true, &glow.0)] {
+        let mut s = Sheets::default();
+        for p in fx.puffs.iter().filter(|p| p.glow == glowing) {
+            let f = p.age / p.life;
+            let fade = if glowing { 1.0 - f * f } else { (f * 7.0).min(1.0) * (1.0 - f) };
+            let color = [p.color.x, p.color.y, p.color.z, p.color.w * fade];
+            let (a, b) = if p.stretch > 0.0 {
+                let along = p.vel * p.stretch;
+                let across = along.cross(eye - p.pos).normalize_or(right) * p.size;
+                (across, along * 0.5 + along.normalize_or(up) * p.size)
+            } else {
+                (right * p.size, up * p.size)
+            };
+            s.quad([p.pos - a - b, p.pos + a - b, p.pos + a + b, p.pos - a + b], [color; 4], [p.seed, f]);
+        }
+        if let Some(mesh) = meshes.get_mut(handle) {
+            s.write(mesh.into_inner());
+        }
+    }
+    if fx.changed {
+        fx.changed = false;
+        let mut s = Sheets::default();
+        for i in 1..fx.marks.len() {
+            let m = fx.marks[i];
+            if !m.joined {
+                continue;
+            }
+            // The previous point of the same wheel is a few places back
+            let Some(l) = (i.saturating_sub(16)..i).rev().map(|j| fx.marks[j]).find(|l| l.pos.distance_squared(m.pos) < 2.0 && l.side.dot(m.side) > 0.0 && (l.pos - m.pos).dot(m.side).abs() < 0.03) else { continue };
+            let c = |k: f32| [1.0, 1.0, 1.0, k];
+            s.quad([l.pos - l.side, l.pos + l.side, m.pos + m.side, m.pos - m.side], [c(l.strength), c(l.strength), c(m.strength), c(m.strength)], [0.0, 0.0]);
+        }
+        if let Some(mesh) = meshes.get_mut(&rubber.0) {
+            s.write(mesh.into_inner());
+        }
+    }
+
+    // Rain or snow around the camera, but not under a tunnel
+    let sky = &world.weather.sky;
+    let (t, d) = world.track.closest(eye.x, eye.z);
+    let sheltered = world.track.in_tunnel(t) && d < world.track.width();
+    let fall = if sheltered { 0.0 } else { sky.rain.max(sky.snow) };
+    let speed = before.map_or(Vec3::ZERO, |b| (eye - b) / time.delta_secs().max(0.001));
+    *before = Some(eye);
+    rain.0.set_if_neq(if fall > 0.01 { Visibility::Visible } else { Visibility::Hidden });
+    if fall > 0.01 {
+        if let Some(m) = rains.get_mut(&rain.1 .0) {
+            let bright = if daylight.night > 0.5 { 0.4 } else { 5200.0 };
+            m.into_inner().settings = RainSettings {
+                fall: Vec4::new(fall, (sky.snow > sky.rain * 0.5) as u32 as f32, 26.0, bright),
+                wind: Vec4::new(2.6, 0.0, 1.9, 0.0) * (0.6 + sky.storm * 2.0),
+                speed: if speed.length() < 80.0 { speed.extend(0.0) } else { Vec4::ZERO },
+            };
+        }
+    }
+}
+
+#[derive(Default)]
+struct Sheets {
+    pos: Vec<[f32; 3]>,
+    uv: Vec<[f32; 2]>,
+    data: Vec<[f32; 2]>,
+    color: Vec<[f32; 4]>,
+    index: Vec<u32>,
+}
+impl Sheets {
+    fn quad(&mut self, p: [Vec3; 4], c: [[f32; 4]; 4], data: [f32; 2]) {
+        let b = self.pos.len() as u32;
+        self.pos.extend(p.map(|p| p.to_array()));
+        self.uv.extend([[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]]);
+        self.data.extend([data; 4]);
+        self.color.extend(c);
+        self.index.extend([b, b + 1, b + 2, b, b + 2, b + 3]);
+    }
+    fn write(mut self, mesh: &mut Mesh) {
+        if self.pos.is_empty() {
+            self.quad([Vec3::NEG_Y * 1000.0; 4], [[0.0; 4]; 4], [0.0; 2]);
+        }
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 1.0, 0.0]; self.pos.len()]);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.pos);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, self.uv);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, self.data);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, self.color);
+        mesh.insert_indices(Indices::U32(self.index));
+    }
+}
+

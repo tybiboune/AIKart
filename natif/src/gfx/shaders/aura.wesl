@@ -1,0 +1,46 @@
+// Things made of light: shield bubble, magnet waves, ghost of the best lap.
+
+import bevy_pbr::render::mesh_view_bindings::{view, globals};
+import bevy_pbr::render::forward_io::VertexOutput;
+
+struct AuraSettings {
+    /// rgb: light (cd/m2), a: how much it hides what is behind
+    color: vec4<f32>,
+    /// x: 0 bubble, 1 hologram, 2 plain light; y: strength 0..1
+    options: vec4<f32>,
+}
+@group(3) @binding(0) var<uniform> settings: AuraSettings;
+
+/// Distance to the edge of the cell in a honeycomb
+fn honeycomb(p: vec2<f32>) -> f32 {
+    let s = vec2(1.0, 1.7320508);
+    let a = (fract(p / s) - 0.5) * s;
+    let b = (fract(p / s + 0.5) - 0.5) * s;
+    let q = abs(select(b, a, dot(a, a) < dot(b, b)));
+    return 0.5 - max(dot(q, s * 0.5), q.x);
+}
+
+@fragment
+fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    let to_eye = normalize(view.world_position - in.world_position.xyz);
+    let n = normalize(in.world_normal);
+    let facing = abs(dot(n, to_eye));
+    let rim = pow(1.0 - facing, 2.6);
+    let time = globals.time;
+    var light = 1.0;
+    var cover = settings.color.a;
+    if settings.options.x < 0.5 {
+        // Cells that light up as a wave runs over the bubble
+        let place = vec2(atan2(n.x, n.z) * 3.2, n.y * 5.0);
+        let edge = 1.0 - smoothstep(0.02, 0.09, honeycomb(place * 1.4));
+        let wave = pow(0.5 + 0.5 * sin(n.y * 5.0 - time * 5.0), 6.0);
+        light = rim * 1.5 + edge * (0.05 + 0.35 * wave) * (0.4 + rim) + 0.02;
+        cover = cover * (rim + edge * 0.15);
+    } else if settings.options.x < 1.5 {
+        let lines = 0.72 + 0.28 * sin(in.world_position.y * 70.0 - time * 9.0);
+        light = (0.10 + rim * 0.95) * lines;
+        cover = cover * (0.35 + rim * 0.65);
+    }
+    let k = settings.options.y;
+    return vec4(settings.color.rgb * light * view.exposure * k, cover * k);
+}

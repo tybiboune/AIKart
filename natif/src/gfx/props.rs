@@ -1,0 +1,281 @@
+//! What lies on the road: coins, item boxes, boost pads, ramps, and the items thrown during the race.
+
+use super::shape::Shape;
+use crate::game::{Level, Race};
+use aikart_sim::features::{PAD, RAMP};
+use bevy::light::NotShadowCaster;
+use bevy::material::OpaqueRendererMethod;
+use bevy::prelude::*;
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
+
+#[derive(Component)]
+pub(crate) struct CoinMark(usize);
+#[derive(Component)]
+pub(crate) struct BoxMark(usize);
+#[derive(Component)]
+pub(crate) struct Chevron(f32);
+#[derive(Component, Clone, Copy, PartialEq)]
+pub(crate) enum Thrown {
+    Slick(usize),
+    Missile(usize),
+}
+
+fn grey(v: f32) -> Vec4 {
+    Vec4::new(v, v, v, 1.0)
+}
+
+/// A coin with a raised rim and a star struck on each face
+fn coin() -> Shape {
+    let r = 0.42;
+    let profile = [(-0.05, 0.0), (-0.05, r * 0.8), (-0.075, r * 0.84), (-0.075, r * 0.96), (-0.055, r), (0.055, r), (0.075, r * 0.96), (0.075, r * 0.84), (0.05, r * 0.8), (0.05, 0.0)];
+    let mut s = Shape::lathe_x(&profile, 40).smooth(0.5);
+    for side in [1.0f32, -1.0] {
+        let mut star = Shape::default();
+        let n = Vec3::X * side;
+        let top = star.vertex(Vec3::X * side * 0.085, n, Vec2::ZERO, Vec4::ONE);
+        let rim: Vec<u32> = (0..10)
+            .map(|k| {
+                let a = k as f32 / 10.0 * TAU * side;
+                let d = if k % 2 == 0 { r * 0.62 } else { r * 0.27 };
+                star.vertex(Vec3::new(side * 0.052, a.cos() * d, a.sin() * d), n, Vec2::ZERO, Vec4::ONE)
+            })
+            .collect();
+        for k in 0..10 {
+            star.triangle(top, rim[k], rim[(k + 1) % 10]);
+        }
+        s.add(&star.smooth(0.15), Transform::IDENTITY);
+    }
+    s
+}
+
+/// The question mark that floats in a box
+fn question() -> Shape {
+    let arc: Vec<Vec3> = (0..=18)
+        .map(|k| {
+            let a = PI * 1.02 - k as f32 / 18.0 * PI * 1.42;
+            Vec3::new(a.cos() * 0.15, 0.13 + a.sin() * 0.15, 0.0)
+        })
+        .chain([Vec3::new(0.0, -0.06, 0.0), Vec3::new(0.0, -0.13, 0.0)])
+        .collect();
+    let mut s = Shape::tube(&arc, |_| 0.042, 12);
+    s.add(&Shape::sphere(0.05, 16), Transform::from_xyz(0.0, -0.25, 0.0));
+    s
+}
+
+pub fn spawn(commands: &mut Commands, race: &Race, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) {
+    let (track, features) = (&race.world.track, &race.world.features);
+    // What stands out in full sun would blind at night
+    let g = 1.0 - race.daylight.night * 0.9975;
+    let gold = materials.add(StandardMaterial { base_color: Color::srgb(1.0, 0.73, 0.24), metallic: 1.0, perceptual_roughness: 0.2, emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(260.0, 150.0, 22.0) * g, ..default() });
+    let coin = meshes.add(coin().mesh());
+    for (i, c) in features.coins.iter().enumerate() {
+        commands.spawn((Level, CoinMark(i), Mesh3d(coin.clone()), MeshMaterial3d(gold.clone()), Transform::from_translation(c.pos)));
+    }
+
+    // Item boxes: a glass cube in a frame of light, around a question mark
+    let glass = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.32, 0.55, 1.0, 0.24),
+        alpha_mode: AlphaMode::Blend,
+        perceptual_roughness: 0.05,
+        reflectance: 0.8,
+        double_sided: true,
+        cull_mode: None,
+        emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(180.0, 320.0, 900.0) * g,
+        ..default()
+    });
+    let light = materials.add(StandardMaterial { base_color: Color::srgb(0.75, 0.45, 1.0), emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(9000.0, 2600.0, 16000.0) * g, perceptual_roughness: 0.3, ..default() });
+    let mark = materials.add(StandardMaterial { base_color: Color::WHITE, emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(15000.0, 12000.0, 4800.0) * g, perceptual_roughness: 0.3, ..default() });
+    let cube = meshes.add(Shape::rounded_box(Vec3::splat(0.96), 0.1).mesh());
+    let mut frame = Shape::default();
+    for axis in 0..3 {
+        for (a, b) in [(1.0f32, 1.0f32), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+            let (a, b) = (a * 0.46, b * 0.46);
+            let edge = |c: f32| match axis {
+                0 => Vec3::new(c, a, b),
+                1 => Vec3::new(a, c, b),
+                _ => Vec3::new(a, b, c),
+            };
+            frame.add(&Shape::tube(&[edge(-0.44), edge(0.44)], |_| 0.032, 8), Transform::IDENTITY);
+        }
+    }
+    let (frame, question) = (meshes.add(frame.mesh()), meshes.add(question().mesh()));
+    for (i, b) in features.boxes.iter().enumerate() {
+        commands.spawn((Level, BoxMark(i), Transform::from_translation(b.pos), Visibility::default())).with_children(|p| {
+            p.spawn((Mesh3d(cube.clone()), MeshMaterial3d(glass.clone()), NotShadowCaster));
+            p.spawn((Mesh3d(frame.clone()), MeshMaterial3d(light.clone())));
+            p.spawn((Mesh3d(question.clone()), MeshMaterial3d(mark.clone()), Transform::from_scale(Vec3::splat(1.15))));
+        });
+    }
+
+    // Boost pads: a dark plate set in the road, with chevrons that light up one after the other
+    let plate = materials.add(StandardMaterial { base_color: Color::srgb(0.05, 0.055, 0.065), metallic: 0.7, perceptual_roughness: 0.32, ..default() });
+    let (w, l) = (PAD.0, PAD.1);
+    let on_road = |t: f32, lateral: f32, lift: f32| {
+        let f = track.frame(t);
+        let up = f.tangent.cross(f.left).normalize();
+        let turn = Quat::from_mat3(&Mat3::from_cols(up.cross(f.tangent), up, f.tangent));
+        Transform::from_translation(f.pos + f.left * lateral + up * lift).with_rotation(turn)
+    };
+    for pad in &features.pads {
+        let middle = on_road(pad.t + l * 0.5 / track.length, pad.lateral, 0.0);
+        commands.spawn((Level, Mesh3d(meshes.add(Shape::rounded_box(Vec3::new(w, 0.07, l), 0.03).mesh())), MeshMaterial3d(plate.clone()), middle));
+        for k in 0..3 {
+            let mut arrow = Shape::default();
+            for s in [1.0f32, -1.0] {
+                arrow.add(&Shape::rounded_box(Vec3::new(w * 0.44, 0.03, l * 0.13), 0.012), Transform::from_xyz(s * w * 0.19, 0.0, 0.0).with_rotation(Quat::from_rotation_y(s * 0.55)));
+            }
+            let own = materials.add(StandardMaterial { emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, base_color: Color::srgb(1.0, 0.55, 0.1), ..default() });
+            let at = middle * Transform::from_xyz(0.0, 0.045, l * (k as f32 * 0.29 - 0.27));
+            commands.spawn((Level, Chevron(k as f32), Mesh3d(meshes.add(arrow.mesh())), MeshMaterial3d(own), at, NotShadowCaster));
+        }
+    }
+
+    // Jump ramps: a wedge painted with hazard stripes, on a metal frame
+    let paint = materials.add(StandardMaterial { perceptual_roughness: 0.42, clearcoat: 0.6, clearcoat_perceptual_roughness: 0.2, ..default() });
+    let (w, l, h) = RAMP;
+    let mut ramp = Shape::default();
+    let slope = (h / l).atan();
+    let bands = 9;
+    for k in 0..bands {
+        let f = (k as f32 + 0.5) / bands as f32;
+        let color = if k % 2 == 0 { Vec4::new(0.95, 0.47, 0.03, 1.0) } else { grey(0.75) };
+        let board = Shape::rounded_box(Vec3::new(w, 0.05, l / bands as f32 / slope.cos() + 0.004), 0.008).tinted(color);
+        ramp.add(&board, Transform::from_xyz(0.0, h * f - 0.02, l * f).with_rotation(Quat::from_rotation_x(-slope)));
+    }
+    for s in [1.0f32, -1.0] {
+        for k in 1..=4 {
+            let f = k as f32 / 4.0;
+            let post = [Vec3::new(s * (w / 2.0 - 0.08), -0.1, l * f - 0.06), Vec3::new(s * (w / 2.0 - 0.08), h * f - 0.06, l * f - 0.06)];
+            ramp.add(&Shape::tube(&post, |_| 0.045, 8).tinted(grey(0.16)), Transform::IDENTITY);
+        }
+    }
+    ramp.add(&Shape::rounded_box(Vec3::new(w, h, 0.05), 0.01).tinted(grey(0.07)), Transform::from_xyz(0.0, h / 2.0 - 0.05, l - 0.16));
+    let ramp = meshes.add(ramp.mesh());
+    for r in &features.ramps {
+        commands.spawn((Level, Mesh3d(ramp.clone()), MeshMaterial3d(paint.clone()), on_road(r.t, r.lateral, 0.0)));
+    }
+}
+
+/// Shared models of the thrown items
+#[derive(Resource)]
+pub struct Arsenal {
+    slick: Handle<Mesh>,
+    oil: Handle<StandardMaterial>,
+    missile: Handle<Mesh>,
+    shell: Handle<StandardMaterial>,
+}
+impl FromWorld for Arsenal {
+    fn from_world(world: &mut World) -> Self {
+        // Puddle of oil: a flat drop with an irregular edge
+        let mut slick = Shape::default();
+        let centre = slick.vertex(Vec3::Y * 0.03, Vec3::Y, Vec2::ZERO, Vec4::ONE);
+        let edge = |k: usize, f: f32| {
+            let a = k as f32 / 40.0 * TAU;
+            let r = 1.05 + (a * 3.0).sin() * 0.13 + (a * 5.0 + 1.0).sin() * 0.09;
+            Vec3::new(a.sin() * r * f, 0.03 * (1.0 - f.powi(6)), a.cos() * r * f)
+        };
+        let rings: Vec<Vec<u32>> = [0.6, 0.88, 1.0].iter().map(|f| (0..40).map(|k| slick.vertex(edge(k, *f), Vec3::Y, Vec2::ZERO, Vec4::ONE)).collect()).collect();
+        for k in 0..40 {
+            let n = (k + 1) % 40;
+            slick.triangle(centre, rings[0][k], rings[0][n]);
+            for r in 0..2 {
+                slick.quad(rings[r][k], rings[r + 1][k], rings[r + 1][n], rings[r][n]);
+            }
+        }
+        let body = [(-0.5, 0.0), (-0.5, 0.1), (-0.42, 0.13), (0.25, 0.13), (0.42, 0.1), (0.56, 0.045), (0.62, 0.0)];
+        let mut missile = Shape::lathe_x(&body, 24).smooth(0.7).moved(Transform::from_rotation(Quat::from_rotation_y(-FRAC_PI_2))).tinted(Vec4::new(0.8, 0.05, 0.03, 1.0));
+        for k in 0..4 {
+            missile.add(
+                &Shape::rounded_box(Vec3::new(0.02, 0.17, 0.2), 0.008).tinted(grey(0.75)),
+                Transform::from_rotation(Quat::from_rotation_z(k as f32 * FRAC_PI_2 + 0.785)) * Transform::from_xyz(0.0, 0.2, -0.38),
+            );
+        }
+        let mut meshes = world.resource_mut::<Assets<Mesh>>();
+        let (slick, missile) = (meshes.add(slick.smooth(1.0).mesh()), meshes.add(missile.mesh()));
+        let mut materials = world.resource_mut::<Assets<StandardMaterial>>();
+        Self {
+            slick,
+            missile,
+            oil: materials.add(StandardMaterial { base_color: Color::srgb(0.035, 0.03, 0.045), perceptual_roughness: 0.07, reflectance: 0.8, clearcoat: 1.0, clearcoat_perceptual_roughness: 0.02, ..default() }),
+            shell: materials.add(StandardMaterial { perceptual_roughness: 0.3, clearcoat: 1.0, clearcoat_perceptual_roughness: 0.08, ..default() }),
+        }
+    }
+}
+
+#[allow(clippy::type_complexity)]
+pub fn animate(
+    mut commands: Commands,
+    race: Option<Res<Race>>,
+    arsenal: Res<Arsenal>,
+    time: Res<Time>,
+    mut coins: Query<(&CoinMark, &mut Transform, &mut Visibility), (Without<BoxMark>, Without<Thrown>)>,
+    mut boxes: Query<(&BoxMark, &mut Transform, &mut Visibility), (Without<CoinMark>, Without<Thrown>)>,
+    chevrons: Query<(&Chevron, &MeshMaterial3d<StandardMaterial>)>,
+    mut thrown: Query<(Entity, &Thrown, &mut Transform), (Without<CoinMark>, Without<BoxMark>)>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let Some(race) = race else { return };
+    let (features, items) = (&race.world.features, &race.world.items);
+    let now = time.elapsed_secs();
+    let show = |on: bool| if on { Visibility::Inherited } else { Visibility::Hidden };
+    for (mark, mut at, mut visible) in &mut coins {
+        let c = &features.coins[mark.0];
+        visible.set_if_neq(show(c.timer <= 0.0));
+        let turn = now * 2.8 + mark.0 as f32 * 0.35;
+        at.rotation = Quat::from_rotation_y(turn);
+        at.translation = c.pos + Vec3::Y * (turn * 0.9).sin() * 0.06;
+    }
+    for (mark, mut at, mut visible) in &mut boxes {
+        let b = &features.boxes[mark.0];
+        visible.set_if_neq(show(b.timer <= 0.0));
+        let turn = now * 0.9 + b.phase;
+        at.rotation = Quat::from_euler(EulerRot::YXZ, turn, (turn * 0.7).sin() * 0.28, (turn * 0.6).cos() * 0.22);
+        at.translation = b.pos + Vec3::Y * (now * 1.8 + b.phase).sin() * 0.09;
+    }
+    for (chevron, material) in &chevrons {
+        if let Some(m) = materials.get_mut(&material.0) {
+            let glow = (1.0 - (now * 1.7 - chevron.0 * 0.22).rem_euclid(1.0)).powi(3) * 15_000.0 + 900.0;
+            let glow = glow * (1.0 - race.daylight.night * 0.9975);
+            m.into_inner().emissive = LinearRgba::rgb(glow, glow * 0.34, glow * 0.03);
+        }
+    }
+    let mut seen = vec![];
+    for (entity, kind, mut at) in &mut thrown {
+        let place = match *kind {
+            Thrown::Slick(i) => items.slicks.get(i).map(|s| slick_place(s)),
+            Thrown::Missile(i) => items.missiles.get(i).map(|m| missile_place(m, race.blend)),
+        };
+        match place {
+            Some(p) => {
+                *at = p;
+                seen.push(*kind);
+            }
+            None => commands.entity(entity).despawn(),
+        }
+    }
+    for (i, s) in items.slicks.iter().enumerate() {
+        if !seen.contains(&Thrown::Slick(i)) {
+            commands.spawn((Level, Thrown::Slick(i), Mesh3d(arsenal.slick.clone()), MeshMaterial3d(arsenal.oil.clone()), slick_place(s), NotShadowCaster));
+        }
+    }
+    for (i, m) in items.missiles.iter().enumerate() {
+        if !seen.contains(&Thrown::Missile(i)) {
+            commands.spawn((Level, Thrown::Missile(i), Mesh3d(arsenal.missile.clone()), MeshMaterial3d(arsenal.shell.clone()), missile_place(m, race.blend)));
+        }
+    }
+}
+
+fn slick_place(s: &aikart_sim::items::Slick) -> Transform {
+    let grown = 1.0 - (-s.age * 7.0).exp();
+    Transform::from_translation(s.pos + s.normal * 0.02)
+        .with_rotation(Quat::from_rotation_arc(Vec3::Y, s.normal) * Quat::from_rotation_y(s.yaw))
+        .with_scale(Vec3::new(grown, 1.0, grown))
+}
+fn missile_place(m: &aikart_sim::items::Missile, blend: f32) -> Transform {
+    let mut at = Transform::from_translation(m.prev.lerp(m.pos, blend));
+    if m.vel.length_squared() > 0.01 {
+        at.look_to(-m.vel.normalize(), Vec3::Y);
+    }
+    at.rotate_local_z(m.age * 6.0);
+    at
+}

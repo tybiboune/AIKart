@@ -1,0 +1,64 @@
+//! AI Kart, native edition for PC.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod audio;
+mod capture;
+mod game;
+mod gfx;
+mod ui;
+
+use bevy::prelude::*;
+use bevy::render::settings::{PowerPreference, RenderCreation, WgpuSettings};
+use bevy::render::RenderPlugin;
+use bevy::window::{PresentMode, WindowMode, WindowResolution};
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if let [_, option, path] = &args[..] {
+        if option == "--son" {
+            audio::demo(path).expect("sound file");
+            return;
+        }
+    }
+    let script = capture::Script::from_args();
+    let capturing = script.folder.is_some();
+    if let Some(folder) = &script.folder {
+        std::fs::create_dir_all(folder).expect("capture folder");
+        // Old pictures of the same name would be taken for new ones
+        for k in 0..script.times.len() {
+            let _ = std::fs::remove_file(format!("{folder}/{}-{k}.png", script.name));
+        }
+    }
+    let window = Window {
+        title: "AI Kart".into(),
+        resolution: WindowResolution::new(1920, 1080).with_scale_factor_override(1.0),
+        present_mode: if capturing { PresentMode::AutoNoVsync } else { PresentMode::AutoVsync },
+        mode: if capturing { WindowMode::Windowed } else { WindowMode::BorderlessFullscreen(MonitorSelection::Primary) },
+        ..default()
+    };
+    let render = RenderPlugin {
+        render_creation: RenderCreation::Automatic(Box::new(WgpuSettings { power_preference: PowerPreference::HighPerformance, ..default() })),
+        ..default()
+    };
+    let mut app = App::new();
+    app.add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }).set(render))
+        .init_resource::<game::View>()
+        .init_resource::<game::PlayerInput>()
+        .init_resource::<game::Happened>()
+        .init_resource::<game::Paused>()
+        .insert_resource(script)
+        .add_plugins((gfx::GraphicsPlugin, ui::UiPlugin))
+        .add_systems(Startup, first_race)
+        .add_systems(PreUpdate, game::read_keys.after(bevy::input::InputSystems))
+        .add_systems(Update, game::advance);
+    if capturing {
+        app.add_plugins(capture::CapturePlugin);
+    } else {
+        app.add_plugins(audio::SoundPlugin);
+    }
+    app.run();
+}
+
+fn first_race(mut commands: Commands, script: Res<capture::Script>) {
+    commands.insert_resource(script.race(1));
+}

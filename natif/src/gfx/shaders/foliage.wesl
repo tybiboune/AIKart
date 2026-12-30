@@ -1,0 +1,156 @@
+// Leaves and branches: the card is lit like the round crown it belongs to, sways with the wind,
+// and lets the light through. colour.r: how freely the vertex moves, colour.g: shade inside the crown,
+// colour.b: phase, colour.a: bark (0) or leaf (1)
+
+import bevy_pbr::render::mesh_view_bindings::view;
+@if(!PREPASS_PIPELINE)
+import bevy_pbr::render::mesh_view_bindings::globals;
+@if(PREPASS_PIPELINE)
+import bevy_render::globals::Globals;
+import bevy_pbr::render::mesh_functions;
+import bevy_pbr::render::view_transformations::position_world_to_clip;
+import bevy_pbr::render::{pbr_types, pbr_functions};
+import bevy_pbr::render::mesh_bindings::mesh;
+import package::gfx::shaders::common::{Climate, hash21, tangent_normal};
+
+@if(PREPASS_PIPELINE)
+import bevy_pbr::{prepass::io::{Vertex, VertexOutput, decompress_vertex}, deferred::functions::deferred_output};
+@if(PREPASS_PIPELINE && PREPASS_FRAGMENT)
+import bevy_pbr::prepass::io::FragmentOutput;
+@if(!PREPASS_PIPELINE)
+import bevy_pbr::render::{
+    forward_io::{Vertex, VertexOutput, FragmentOutput, decompress_vertex},
+    pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
+};
+
+struct FoliageSettings {
+    climate: Climate,
+    /// rgb: tint, w: 1 for the bark texture
+    tint: vec4<f32>,
+}
+@if(PREPASS_PIPELINE)
+@group(0) @binding(1) var<uniform> globals: Globals;
+@group(3) @binding(100) var color_map: texture_2d<f32>;
+@group(3) @binding(101) var color_sampler: sampler;
+@group(3) @binding(102) var surface_map: texture_2d<f32>;
+@group(3) @binding(103) var<uniform> settings: FoliageSettings;
+
+fn sway(world: vec3<f32>, origin: vec3<f32>, data: vec4<f32>, time: f32) -> vec3<f32> {
+    let wind = settings.climate.wind.xy;
+    let force = length(wind);
+    let along = wind / max(force, 0.001);
+    let height = max(world.y - origin.y, 0.0);
+    let phase = origin.x * 0.13 + origin.z * 0.17;
+    // The whole tree leans and swings, the branches bob, the leaves flutter
+    let trunk = (sin(time * 0.9 + phase) * 0.5 + sin(time * 1.7 + phase * 2.3) * 0.25 + 0.5) * force * 0.0016 * height * height;
+    let branch = sin(time * 2.1 + data.b * 6.28 + phase) * 0.055 * force * data.r;
+    let flutter = sin(time * 7.3 + data.b * 47.0 + world.x * 3.0) * 0.022 * force * data.r * data.a;
+    return world + vec3(along.x * trunk + flutter, branch - trunk * 0.08, along.y * trunk + flutter * 0.7);
+}
+
+@vertex
+fn vertex(vertex_in: Vertex) -> VertexOutput {
+    let v = decompress_vertex(vertex_in, vertex_in.instance_index);
+    var out: VertexOutput;
+    let world_from_local = mesh_functions::get_world_from_local(vertex_in.instance_index);
+    let origin = world_from_local[3].xyz;
+    let still = mesh_functions::mesh_position_local_to_world(world_from_local, vec4(v.position, 1.0)).xyz;
+    let world = sway(still, origin, v.color, globals.time);
+    out.world_position = vec4(world, 1.0);
+    out.position = position_world_to_clip(world);
+    out.uv = v.uv;
+    out.color = v.color;
+@if(!PREPASS_PIPELINE)
+    out.world_normal = mesh_functions::mesh_normal_local_to_world(v.normal, vertex_in.instance_index);
+@if(PREPASS_PIPELINE && NORMAL_PREPASS_OR_DEFERRED_PREPASS)
+    out.world_normal = mesh_functions::mesh_normal_local_to_world(v.normal, vertex_in.instance_index);
+@if(PREPASS_PIPELINE && UNCLIPPED_DEPTH_ORTHO_EMULATION) {
+    out.unclipped_depth = out.position.z;
+    out.position.z = min(out.position.z, 1.0);
+}
+@if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS)
+    out.previous_world_position = vec4(sway(still, origin, v.color, globals.time - globals.delta_time), 1.0);
+@if(VERTEX_OUTPUT_INSTANCE_INDEX)
+    out.instance_index = vertex_in.instance_index;
+@if(VISIBILITY_RANGE_DITHER)
+    out.visibility_range_dither = mesh_functions::get_visibility_range_dither_level(vertex_in.instance_index, world_from_local[3]);
+    return out;
+}
+
+@if(!PREPASS_PIPELINE || PREPASS_FRAGMENT)
+@fragment
+fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+@if(VISIBILITY_RANGE_DITHER)
+    pbr_functions::visibility_range_dither(in.position, in.visibility_range_dither);
+    let texel = textureSampleBias(color_map, color_sampler, in.uv, view.mip_bias - 0.4);
+    if settings.tint.w < 0.5 && texel.a < 0.5 { discard; }
+
+@if(PREPASS_PIPELINE && !DEFERRED_PREPASS) {
+    var out: FragmentOutput;
+@if(NORMAL_PREPASS)
+    out.normal = vec4(in.world_normal * 0.5 + 0.5, 1.0);
+@if(UNCLIPPED_DEPTH_ORTHO_EMULATION)
+    out.frag_depth = in.unclipped_depth;
+    return out;
+}
+@if(!PREPASS_PIPELINE || DEFERRED_PREPASS) {
+    let surface = textureSample(surface_map, color_sampler, in.uv);
+    let climate = settings.climate;
+    var pbr_input = pbr_types::pbr_input_new();
+    pbr_input.flags = mesh[in.instance_index].flags;
+    pbr_input.frag_coord = in.position;
+    pbr_input.world_position = in.world_position;
+    pbr_input.is_orthographic = view.clip_from_view[3].w == 1.0;
+    pbr_input.V = pbr_functions::calculate_view(in.world_position, pbr_input.is_orthographic);
+    var n = normalize(in.world_normal);
+    // Relief of the leaf, in a frame built from the derivatives
+    let q1 = dpdx(in.world_position.xyz);
+    let q2 = dpdy(in.world_position.xyz);
+    let st1 = dpdx(in.uv);
+    let st2 = dpdy(in.uv);
+    let t = normalize(q1 * st2.y - q2 * st1.y + vec3(0.00001));
+    let b = normalize(cross(n, t));
+    let tn = tangent_normal(surface);
+    n = normalize(t * tn.x * 0.8 + b * tn.y * 0.8 + n * tn.z);
+
+    // A card seen from behind its normal would mirror the whole sky: turn it back to the eye
+    n = normalize(n + pbr_input.V * max(0.25 - dot(n, pbr_input.V), 0.0));
+
+    // Each tree its own shade
+    let origin = mesh_functions::get_world_from_local(in.instance_index)[3].xyz;
+    let own = hash21(floor(origin.xz * 3.0));
+    let warm = hash21(floor(origin.zx * 5.0) + 9.0);
+    var color = texel.rgb * settings.tint.rgb * (0.78 + own * 0.42);
+    if settings.tint.w < 0.5 {
+        color *= mix(vec3(1.0), vec3(1.28, 1.05, 0.62), warm * warm * 0.7);
+        color *= mix(0.55, 1.12, in.color.g);
+    }
+    let snow = climate.ground.y * smoothstep(0.25, 0.75, n.y + tn.x * 0.15) * mix(0.55, 1.0, in.color.g);
+    color = mix(color, vec3(0.78, 0.82, 0.88), snow);
+    let wet = climate.ground.x;
+    pbr_input.world_normal = normalize(in.world_normal);
+    pbr_input.N = n;
+    pbr_input.material.base_color = vec4(color * (1.0 - wet * 0.28), 1.0);
+    pbr_input.material.perceptual_roughness = mix(surface.b, surface.b * 0.62, wet * (1.0 - snow));
+    pbr_input.material.reflectance = vec3(0.22);
+    pbr_input.material.flags = pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE | pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
+    pbr_input.diffuse_occlusion = vec3(surface.a * mix(0.4, 1.0, in.color.g));
+    pbr_input.specular_occlusion = surface.a * mix(0.25, 1.0, in.color.g);
+@if(PREPASS_PIPELINE)
+    return deferred_output(in, pbr_input);
+@else {
+    var out: FragmentOutput;
+    out.color = main_pass_post_lighting_processing(pbr_input, apply_pbr_lighting(pbr_input));
+    return out;
+}
+}
+}
+
+// Shadows only need the outline of the leaves
+@if(PREPASS_PIPELINE && !PREPASS_FRAGMENT)
+@fragment
+fn fragment(in: VertexOutput) {
+@if(VISIBILITY_RANGE_DITHER)
+    pbr_functions::visibility_range_dither(in.position, in.visibility_range_dither);
+    if settings.tint.w < 0.5 && textureSample(color_map, color_sampler, in.uv).a < 0.5 { discard; }
+}

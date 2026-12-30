@@ -1,0 +1,165 @@
+// Volumetric clouds, marched on a dome behind the scenery and lit through by the sun.
+
+import bevy_pbr::render::mesh_view_bindings::{view, globals, lights};
+import bevy_pbr::render::forward_io::VertexOutput;
+
+struct CloudSettings {
+    /// x: cover 0..1, y: density, z: altitude of the base, w: thickness
+    layer: vec4<f32>,
+    /// xy: drift in metres, z: darkness of the base in a storm, w: lightning
+    drift: vec4<f32>,
+    /// rgb: light of the sky on the clouds (cd/m2), w: high haze (cirrus)
+    ambient: vec4<f32>,
+    /// rgb: colour of the sun at the clouds' altitude, w: number of steps
+    sun: vec4<f32>,
+    /// x: night 0..1, y: overcast 0..1
+    night: vec4<f32>,
+}
+
+@group(3) @binding(0) var shape_map: texture_3d<f32>;
+@group(3) @binding(1) var shape_sampler: sampler;
+@group(3) @binding(2) var detail_map: texture_3d<f32>;
+@group(3) @binding(3) var noise_map: texture_2d<f32>;
+@group(3) @binding(4) var<uniform> settings: CloudSettings;
+
+const PLANET: f32 = 6360000.0;
+
+/// Distance to a sphere of a given altitude around the planet, from near the ground
+fn shell(dir: vec3<f32>, altitude: f32) -> f32 {
+    let b = PLANET * dir.y;
+    let c = -(2.0 * PLANET * altitude + altitude * altitude);
+    return -b + sqrt(max(b * b - c, 0.0));
+}
+
+fn density(p: vec3<f32>, height: f32, detailed: bool) -> f32 {
+    let drift = settings.drift.xy;
+    let q = vec3(p.x + drift.x, p.y, p.z + drift.y);
+    let map = textureSampleLevel(noise_map, shape_sampler, q.xz / 21000.0, 0.0);
+    let local = smoothstep(0.32, 0.68, map.x * 0.7 + map.y * 0.3);
+    let cover = settings.layer.x * mix(0.62, 1.25, local);
+    // Flat base, rounded top
+    let profile = smoothstep(0.0, 0.1, height) * smoothstep(1.0, 0.35, height);
+    let large = textureSampleLevel(shape_map, shape_sampler, q / 6100.0, 0.0).r;
+    let billow = textureSampleLevel(shape_map, shape_sampler, q.zyx / 1900.0, 0.0).r;
+    let base = large * 0.72 + billow * 0.28;
+    var d = saturate((base * profile - (1.0 - cover)) / max(cover, 0.05));
+    if d <= 0.0 { return 0.0; }
+    if detailed {
+        let e = textureSampleLevel(detail_map, shape_sampler, q / 900.0 + vec3(0.0, globals.time * 0.004, 0.0), 0.0).r;
+        let f = textureSampleLevel(detail_map, shape_sampler, q.yzx / 270.0, 0.0).r;
+        // The base is torn into wisps, the top keeps its round billows
+        let torn = mix(e * 0.65 + f * 0.35, 1.0 - (e * 0.65 + f * 0.35), smoothstep(0.25, 0.0, height) * 0.6);
+        d = saturate(d - (1.0 - torn) * 0.62 * (1.0 - d * 0.75));
+    }
+    return smoothstep(0.0, 0.55, d) * settings.layer.y;
+}
+
+fn henyey(c: f32, g: f32) -> f32 {
+    let k = 1.0 + g * g - 2.0 * g * c;
+    return (1.0 - g * g) / (12.566371 * k * sqrt(k));
+}
+
+/// Stars: at most one per cell of the sky, a few bright ones, slightly coloured and twinkling
+fn stars(dir: vec3<f32>) -> vec3<f32> {
+    var sum = vec3(0.0);
+    for (var k = 0; k < 2; k++) {
+        let q = dir * (150.0 + f32(k) * 130.0);
+        let cell = floor(q);
+        let a = fract(sin(dot(cell, vec3(127.1, 311.7, 74.7))) * 43758.547);
+        let b = fract(sin(dot(cell, vec3(269.5, 183.3, 246.1))) * 28001.83);
+        let c = fract(sin(dot(cell, vec3(113.5, 271.9, 124.6))) * 15731.74);
+        if a < 0.86 { continue; }
+        let away = length(fract(q) - 0.25 - vec3(b, c, fract(a * 71.0)) * 0.5);
+        let size = 0.2 + 0.1 * pow(c, 6.0);
+        let twinkle = 0.75 + 0.25 * sin(globals.time * (2.0 + b * 4.0) + c * 40.0);
+        sum += mix(vec3(1.0, 0.82, 0.66), vec3(0.7, 0.83, 1.0), b) * smoothstep(size, size * 0.25, away) * (0.25 + 5.0 * pow(c, 8.0)) * twinkle;
+    }
+    return sum;
+}
+
+@fragment
+fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    let dir = normalize(in.world_position.xyz - view.world_position);
+    if dir.y < 0.004 { discard; }
+    let base = settings.layer.z;
+    let thick = settings.layer.w;
+    let t0 = shell(dir, base);
+    let t1 = shell(dir, base + thick);
+    let sun = lights.directional_lights[0].direction_to_light;
+    let c = dot(dir, sun);
+
+    // Interleaved noise that turns every frame: the temporal filter averages it out
+    let pixel = in.position.xy + 5.588238 * f32(globals.frame_count % 64u);
+    let jitter = fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+
+    let steps = i32(settings.sun.w);
+    let span = min(t1 - t0, 14000.0);
+    let dt = span / f32(steps);
+    var t = t0 + dt * jitter;
+    var transmittance = 1.0;
+    var light = vec3(0.0);
+    var weighted = 0.0;
+    var weight = 0.0;
+    let phase = mix(henyey(c, 0.72), henyey(c, -0.2), 0.42);
+    if t0 < 60000.0 {
+        for (var i = 0; i < steps; i++) {
+            let p = dir * t;
+            let up = length(p + vec3(0.0, PLANET, 0.0)) - PLANET;
+            let h = saturate((up - base) / thick);
+            let d = density(p, h, true);
+            if d > 0.001 {
+                // Light left after crossing the cloud towards the sun
+                var depth = 0.0;
+                var reach = 60.0;
+                for (var k = 0; k < 4; k++) {
+                    let q = p + sun * reach;
+                    let hq = saturate((length(q + vec3(0.0, PLANET, 0.0)) - PLANET - base) / thick);
+                    depth += density(q, hq, false) * reach * 0.9;
+                    reach *= 2.1;
+                }
+                // Several orders of scattering, each softer and going deeper
+                var scatter = 0.0;
+                var a = 1.0;
+                var e = 1.0;
+                for (var k = 0; k < 3; k++) {
+                    scatter += a * exp(-depth * e) * mix(0.0796, phase, e);
+                    a *= 0.62;
+                    e *= 0.32;
+                }
+                let powder = 1.0 - exp(-depth * 1.6 - d * 90.0);
+                let sunlit = settings.sun.rgb * scatter * mix(1.0, powder, 0.5) * 3.1;
+                let sky = settings.ambient.rgb * mix(0.42, 1.0, h) * (1.0 - settings.drift.z * 0.55 * (1.0 - h));
+                let glow = vec3(0.75, 0.82, 1.0) * settings.drift.w * (1.0 - h * 0.5);
+                let through = exp(-d * dt);
+                let captured = transmittance * (1.0 - through);
+                light += (sunlit + sky + glow) * captured;
+                weighted += t * captured;
+                weight += captured;
+                transmittance *= through;
+                if transmittance < 0.015 { break; }
+            }
+            t += dt;
+        }
+    }
+    // High ice clouds: thin streaks
+    let tc = shell(dir, 9000.0);
+    let pc = (dir * tc).xz + settings.drift.xy * 0.6;
+    let streak = textureSampleLevel(noise_map, shape_sampler, vec2(pc.x / 46000.0, pc.y / 15000.0), 0.0);
+    let wisps = textureSampleLevel(noise_map, shape_sampler, pc / 9000.0, 1.0);
+    let cirrus = smoothstep(0.5, 0.85, streak.x * 0.75 + wisps.y * 0.3) * settings.ambient.w * smoothstep(0.02, 0.2, dir.y);
+    let ice = (settings.sun.rgb * (0.06 + henyey(c, 0.7) * 0.5) + settings.ambient.rgb * 0.5) * cirrus * transmittance;
+
+    var alpha = 1.0 - transmittance;
+    // The air in front of distant clouds takes them back into the haze
+    let distance = select(t0, weighted / max(weight, 0.0001), weight > 0.0);
+    let haze = exp(-distance / 32000.0) * smoothstep(0.004, 0.05, dir.y);
+    light = (light + ice) * haze;
+    alpha = saturate((alpha + cirrus * 0.35 * transmittance)) * haze;
+    // Covered sky: an even veil closes the gaps between the clouds
+    let veil = settings.night.y * 0.94 * (1.0 - alpha);
+    let shade = 0.8 + 0.35 * textureSampleLevel(noise_map, shape_sampler, pc / 30000.0, 0.0).x;
+    light += settings.ambient.rgb * mix(1.15, 0.7, settings.drift.z) * shade * veil;
+    alpha += veil;
+    light += stars(dir) * settings.night.x * (1.0 - alpha) * smoothstep(0.02, 0.25, dir.y);
+    return vec4(light * view.exposure, alpha);
+}

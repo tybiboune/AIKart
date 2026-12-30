@@ -1,0 +1,14 @@
+//! The game's logic, without any rendering: deterministic, fixed step, testable alone.
+pub mod ai;
+pub mod curve;
+pub mod features;
+pub mod items;
+pub mod noise;
+pub mod physics;
+pub mod profile;
+pub mod rng;
+pub mod terrain;
+pub mod track;
+pub mod vehicle;
+pub mod weather;
+pub mod world;

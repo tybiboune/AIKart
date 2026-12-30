@@ -1,0 +1,223 @@
+//! Sun, atmosphere, clouds and air: everything that follows the weather and the hour.
+
+use super::materials::Climate;
+use super::{Haze, Library, WorldClimate};
+use crate::game::{Level, Race};
+use aikart_sim::noise::{lerp, smoothstep};
+use bevy::camera::visibility::NoFrustumCulling;
+use bevy::light::atmosphere::ScatteringMedium;
+use bevy::light::{
+    light_consts::lux, Atmosphere, CascadeShadowConfigBuilder, FogVolume, NotShadowCaster, NotShadowReceiver, SunDisk, VolumetricLight,
+};
+use bevy::mesh::MeshVertexBufferLayoutRef;
+use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
+use bevy::prelude::*;
+use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError};
+use bevy::shader::ShaderRef;
+
+#[derive(ShaderType, Clone, Copy, Debug, Default)]
+pub struct CloudSettings {
+    pub layer: Vec4,
+    pub drift: Vec4,
+    pub ambient: Vec4,
+    pub sun: Vec4,
+    pub night: Vec4,
+}
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct CloudMaterial {
+    #[texture(0, dimension = "3d")]
+    #[sampler(1)]
+    pub shape: Handle<Image>,
+    #[texture(2, dimension = "3d")]
+    pub detail: Handle<Image>,
+    #[texture(3)]
+    pub noise: Handle<Image>,
+    #[uniform(4)]
+    pub settings: CloudSettings,
+}
+impl Material for CloudMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://aikart/gfx/shaders/clouds.wesl".into()
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Premultiplied
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn specialize(
+        _: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _: &MeshVertexBufferLayoutRef,
+        _: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        descriptor.primitive.cull_mode = None;
+        Ok(())
+    }
+}
+
+#[derive(Component)]
+pub struct Sun;
+#[derive(Component)]
+pub struct CloudDome;
+#[derive(Component)]
+pub struct Air;
+
+/// What the hour and the weather give at a moment
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct Daylight {
+    pub elevation: f32,
+    pub azimuth: f32,
+    pub night: f32,
+    /// Exposure at which the scene is well lit
+    pub ev100: f32,
+}
+impl Default for Daylight {
+    fn default() -> Self {
+        Self { elevation: 0.5, azimuth: 2.6, night: 0.0, ev100: 13.0 }
+    }
+}
+impl Daylight {
+    pub fn to_sun(self) -> Vec3 {
+        let (se, ce) = self.elevation.sin_cos();
+        let (sa, ca) = self.azimuth.sin_cos();
+        Vec3::new(sa * ce, se, ca * ce)
+    }
+}
+
+pub fn spawn(
+    commands: &mut Commands,
+    race: &Race,
+    library: &Library,
+    mediums: &mut Assets<ScatteringMedium>,
+    meshes: &mut Assets<Mesh>,
+    clouds: &mut Assets<CloudMaterial>,
+) {
+    let daylight = race.daylight;
+    commands.insert_resource(daylight);
+    commands.spawn((Level, Atmosphere::earth(mediums.add(ScatteringMedium::earth(256, 256)))));
+    commands.spawn((
+        Level,
+        Sun,
+        DirectionalLight {
+            illuminance: lux::RAW_SUNLIGHT,
+            shadow_maps_enabled: true,
+            contact_shadows_enabled: true,
+            soft_shadow_size: Some(24.0),
+            shadow_depth_bias: 0.03,
+            shadow_normal_bias: 1.2,
+            ..default()
+        },
+        CascadeShadowConfigBuilder {
+            num_cascades: 4,
+            minimum_distance: 0.3,
+            first_cascade_far_bound: 14.0,
+            maximum_distance: 420.0,
+            overlap_proportion: 0.18,
+        }
+        .build(),
+        Transform::default().looking_to(-daylight.to_sun(), Vec3::Y),
+        SunDisk::EARTH,
+        VolumetricLight,
+    ));
+    commands.spawn((
+        Level,
+        CloudDome,
+        Mesh3d(meshes.add(Sphere::new(1.0).mesh().uv(48, 24))),
+        MeshMaterial3d(clouds.add(CloudMaterial {
+            shape: library.cloud_shape.clone(),
+            detail: library.cloud_detail.clone(),
+            noise: library.noise.clone(),
+            settings: default(),
+        })),
+        Transform::from_scale(Vec3::splat(18_000.0)),
+        NoFrustumCulling,
+        NotShadowCaster,
+        NotShadowReceiver,
+    ));
+    commands.spawn((
+        Level,
+        Air,
+        FogVolume { density_factor: 0.0, scattering: 0.6, absorption: 0.05, ..default() },
+        Transform::from_scale(Vec3::new(900.0, 60.0, 900.0)),
+    ));
+}
+
+/// Light that crosses the air for a given height of the sun, per colour (thin at noon, red at dusk)
+fn sun_colour(elevation: f32) -> Vec3 {
+    let air = 1.0 / (elevation.sin().max(0.0) + 0.15 * (elevation.to_degrees().max(-2.0) + 3.885).powf(-1.253));
+    (Vec3::new(0.045, 0.108, 0.265) * -air.min(38.0)).exp()
+}
+
+/// Hides the clouds, for tests
+pub fn clear_sky(mut dome: Query<&mut Visibility, With<CloudDome>>) {
+    dome.iter_mut().for_each(|mut v| *v = Visibility::Hidden);
+}
+
+pub fn follow_weather(
+    race: Option<Res<Race>>,
+    daylight: Res<Daylight>,
+    mut climate: ResMut<WorldClimate>,
+    mut clouds: ResMut<Assets<CloudMaterial>>,
+    mut sun: Single<(&mut DirectionalLight, &mut Transform), With<Sun>>,
+    mut air: Single<(&mut FogVolume, &mut Transform), (With<Air>, Without<Sun>, Without<CloudDome>)>,
+    mut dome: Single<&mut Transform, (With<CloudDome>, Without<Sun>, Without<Air>)>,
+    camera: Single<&GlobalTransform, With<Camera3d>>,
+    mut drift: Local<Vec2>,
+    time: Res<Time>,
+    mut ambient: ResMut<GlobalAmbientLight>,
+    mut haze: ResMut<Haze>,
+) {
+    let Some(race) = race else { return };
+    let w = &race.world.weather;
+    let s = &w.sky;
+    let wind = 1.0 + s.storm * 2.2 + s.rain * 0.6;
+    let blow = Vec2::from_angle(0.7) * wind;
+    *drift += blow * time.delta_secs() * 14.0;
+    climate.0 = Climate {
+        ground: Vec4::new(w.wet, w.snow_cover, w.puddles(), s.rain * (1.0 - s.snow)),
+        wind: Vec4::new(blow.x, blow.y, time.elapsed_secs(), daylight.night),
+    };
+
+    let overcast = smoothstep(0.55, 1.0, s.cloud);
+    let through = lerp(1.0, 0.045, overcast);
+    // By night the same light plays the moon
+    let strength = lerp(1.0, 4.5e-5, daylight.night);
+    sun.0.illuminance = lux::RAW_SUNLIGHT * through * strength;
+    sun.0.color = if daylight.night > 0.5 { Color::srgb(0.72, 0.82, 1.0) } else { Color::WHITE };
+    // Under a covered sky the light comes from everywhere; by night the stars leave a faint glow
+    let covered = overcast * daylight.elevation.sin().max(0.05).powf(0.7) * lerp(1.0, 0.45, s.storm);
+    ambient.brightness = lerp(covered * 5200.0, 1.0, daylight.night);
+    ambient.color = if daylight.night > 0.5 { Color::srgb(0.55, 0.68, 1.0) } else { Color::srgb(0.88, 0.94, 1.0) };
+    *sun.1 = Transform::default().looking_to(-daylight.to_sun(), Vec3::Y);
+
+    let colour = sun_colour(daylight.elevation);
+    let radiance = colour * lux::RAW_SUNLIGHT * strength;
+    let height = daylight.elevation.sin().max(0.02);
+    let clear = Vec3::new(0.42, 0.56, 0.82) * radiance * height.powf(0.55) * 0.085;
+    // A covered sky is grey whatever the colour of the sun above it
+    let grey = Vec3::new(0.9, 0.97, 1.06) * height.powf(0.7) * 2100.0 * lerp(1.0, strength, daylight.night);
+    let sky = clear.lerp(grey, overcast);
+    for (_, material) in clouds.iter_mut() {
+        material.settings = CloudSettings {
+            layer: Vec4::new(lerp(0.3, 0.86, s.cloud) + overcast * 0.12, 0.0075 + s.storm * 0.006, 1500.0 - s.rain * 500.0, 1900.0 + s.storm * 1800.0),
+            drift: Vec4::new(drift.x, drift.y, s.rain.max(s.storm), w.flash * 9000.0),
+            ambient: sky.extend(0.75 * (1.0 - overcast)),
+            sun: (radiance.lerp(Vec3::splat(radiance.element_sum() / 3.0) * 0.09, overcast) * lerp(1.0, 0.45, daylight.night)).extend(56.0),
+            night: Vec4::new(daylight.night, overcast, 0.0, 0.0),
+        };
+    }
+    dome.translation = camera.translation();
+
+    let (fog, at) = &mut *air;
+    // Under a covered sky no ray of light shows in the air: a plain haze is enough, and costs nothing
+    *haze = Haze(grey * lerp(1.0, 0.5, s.storm), overcast * (s.fog * 0.0026 + s.rain * 0.0014 + s.snow * 0.0026));
+    let thick = (s.fog * 0.03 + s.rain * 0.004 + s.snow * 0.006) * (1.0 - smoothstep(0.3, 0.7, overcast));
+    let low = smoothstep(0.35, 0.12, daylight.elevation) * (1.0 - daylight.night) * (1.0 - overcast) * 0.0035;
+    fog.density_factor = thick + low;
+    let away = if thick + low > 0.0006 { 0.0 } else { -50_000.0 };
+    at.translation = camera.translation() * Vec3::new(1.0, 0.0, 1.0) + Vec3::Y * 20.0 + Vec3::Y * away;
+}

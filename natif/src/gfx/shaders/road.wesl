@@ -1,0 +1,215 @@
+// The road: asphalt, worn paint, kerbs, rubber, repairs and puddles.
+// uv.x: 0 (right edge) to 1 (left edge); uv.y: metres from the start line.
+// colour.r: under cover (tunnel), colour.g: curvature of the bend (signed, 0.5 = straight)
+
+import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
+import bevy_pbr::render::mesh_view_bindings::view;
+@if(!PREPASS_PIPELINE)
+import bevy_pbr::render::mesh_view_bindings::globals;
+@if(PREPASS_PIPELINE)
+import bevy_render::globals::Globals;
+import package::gfx::shaders::common::{Climate, hash21, hash22, tangent_normal, ripples, soak};
+
+@if(PREPASS_PIPELINE)
+import bevy_pbr::{prepass::io::{VertexOutput, FragmentOutput}, deferred::functions::deferred_output};
+@else
+import bevy_pbr::render::{
+    forward_io::{VertexOutput, FragmentOutput},
+    pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
+};
+
+struct RoadSettings {
+    climate: Climate,
+    /// x: width, y: length, z: 1 for an arena, w: share of the width taken by a kerb
+    shape: vec4<f32>,
+    /// rgb: light bouncing between the walls of a tunnel (cd/m2)
+    bounce: vec4<f32>,
+}
+
+@if(PREPASS_PIPELINE)
+@group(0) @binding(1) var<uniform> globals: Globals;
+@group(3) @binding(100) var albedo_maps: texture_2d_array<f32>;
+@group(3) @binding(101) var albedo_sampler: sampler;
+@group(3) @binding(102) var surface_maps: texture_2d_array<f32>;
+@group(3) @binding(103) var noise_map: texture_2d<f32>;
+@group(3) @binding(104) var noise_sampler: sampler;
+@group(3) @binding(105) var<uniform> settings: RoadSettings;
+@group(3) @binding(106) var puddle_map: texture_2d<f32>;
+@group(3) @binding(107) var puddle_sampler: sampler;
+
+/// Antialiased band: 1 inside [a, b]
+fn band(x: f32, a: f32, b: f32, w: f32) -> f32 {
+    return smoothstep(a - w, a + w, x) * (1.0 - smoothstep(b - w, b + w, x));
+}
+
+@fragment
+fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+    var pbr_input = pbr_input_from_standard_material(in, is_front);
+    let p = in.world_position.xyz;
+    let n = normalize(in.world_normal);
+    let width = settings.shape.x;
+    let len = settings.shape.y;
+    let arena = settings.shape.z;
+    let across = (in.uv.x - 0.5) * width;   // metres left of the centre line
+    let along = in.uv.y;
+    let distance = length(view.world_position - p);
+    let wx = max(fwidth(across), 0.002) * 0.75;
+    let wy = max(fwidth(along), 0.002) * 0.75;
+
+    let fine = textureSample(noise_map, noise_sampler, p.xz / 9.0);
+    let broad = textureSample(noise_map, noise_sampler, p.xz / 71.0);
+    let grain = textureSample(noise_map, noise_sampler, p.xz / 1.7);
+
+    let suv = p.xz * 0.5;
+    var asphalt = textureSample(albedo_maps, albedo_sampler, suv, 4u);
+    var surface = textureSample(surface_maps, albedo_sampler, suv, 4u);
+    // Bitumen is a warm grey: it answers the blue of the sky instead of doubling it
+    var color = asphalt.rgb * mix(vec3(1.09, 1.0, 0.86), vec3(0.95, 1.0, 1.1), in.color.b) * (0.82 + broad.x * 0.4);
+    var rough = surface.b;
+    var ao = surface.a;
+    var tn = tangent_normal(surface);
+    var relief = asphalt.a;
+
+    // Repairs: rectangles of fresher asphalt with a sealed joint
+    let patch_cell = vec2(floor(along / 13.0), floor(in.uv.x * 2.0));
+    let ph = hash22(patch_cell + 5.3);
+    if ph.x > 0.72 && arena < 0.5 {
+        let size = vec2(2.2 + ph.y * 4.0, 1.1 + ph.y * 0.8);
+        let local = abs(vec2(along - (patch_cell.x + 0.5) * 13.0, across - (patch_cell.y - 0.5) * width * 0.5)) - size * 0.5;
+        let d = max(local.x, local.y);
+        color = mix(color, color * 0.66, smoothstep(0.02, -0.02, d));
+        color = mix(color, vec3(0.012), smoothstep(0.035, 0.015, abs(d)) * 0.8);
+        rough = mix(rough, 0.55, smoothstep(0.035, 0.015, abs(d)));
+    }
+    // Cracks, sealed with bitumen here and there
+    let crack_line = abs(broad.y - 0.5 + (fine.x - 0.5) * 0.1);
+    let crack = smoothstep(0.0032, 0.0010, crack_line) * smoothstep(0.5, 0.62, broad.z);
+    color *= 1.0 - crack * 0.75;
+    ao *= 1.0 - crack * 0.4;
+
+    // Rubber laid along the racing line: it cuts the bends on the inside
+    let bend = in.color.g * 2.0 - 1.0;
+    let line_at = bend * width * 0.27;
+    let lane = across - line_at;
+    let tracks = exp(-pow((abs(lane) - 0.86) / 0.3, 2.0)) * 0.55 + exp(-pow(lane / 1.7, 2.0)) * 0.45;
+    let rubber = tracks * (0.5 + abs(bend) * 0.7) * (0.75 + fine.z * 0.5);
+    color = mix(color, vec3(0.017, 0.017, 0.019), clamp(rubber * 0.62, 0.0, 0.85));
+    rough = mix(rough, 0.6, clamp(rubber, 0.0, 1.0) * 0.6);
+
+    // Dust and gravel swept to the sides
+    let edge = width * 0.5 - abs(across);
+    let dust = smoothstep(1.5, 0.3, edge) * smoothstep(0.35, 0.75, fine.y) * (1.0 - in.color.r);
+    color = mix(color, vec3(0.21, 0.17, 0.115), dust * 0.42);
+
+    // ---- Paint ----
+    let kerb = settings.shape.w * width;
+    let wear = smoothstep(0.28, 0.6, relief * 0.55 + fine.x * 0.35 + grain.z * 0.25 - rubber * 0.18);
+    var paint = 0.0;
+    // Edge lines, just inside the kerbs
+    paint = max(paint, band(edge, kerb + 0.10, kerb + 0.24, wx));
+    if arena < 0.5 {
+        // Dashed centre line
+        let dash = band(fract(along / 7.0) * 7.0, 0.0, 3.0, wy);
+        paint = max(paint, band(abs(across), -1.0, 0.065, wx) * dash);
+        // Grid: brackets behind the start line, staggered left and right
+        let back = len - along;
+        if back < 40.0 {
+            for (var row = 0; row < 8; row++) {
+                let s = select(-1.0, 1.0, row % 2 == 0);
+                let y = back - 5.0 - f32(row) * 4.0;
+                let x = across - s * 1.8;
+                let front = band(y, -0.08, 0.08, wy) * band(abs(x), -1.0, 1.05, wx);
+                let sides = band(abs(x), 0.95, 1.05, wx) * band(y, -0.08, 1.1, wy);
+                paint = max(paint, max(front, sides));
+            }
+        }
+    }
+    let paint_color = vec3(0.74, 0.74, 0.70);
+    color = mix(color, paint_color * (0.8 + grain.x * 0.3), paint * wear * 0.94);
+    rough = mix(rough, 0.5, paint * wear);
+    tn = normalize(vec3(tn.xy * (1.0 - paint * wear * 0.6), tn.z));
+
+    // Start line: two rows of chequers across the road
+    let start = min(along, len - along);
+    if start < 1.4 {
+        let c = vec2(floor((across + 100.0) / 0.5), floor((along + select(0.0, 100.0 - len, along > len * 0.5) + 100.0) / 0.5));
+        let check = (c.x + c.y) - 2.0 * floor((c.x + c.y) * 0.5);
+        let on = band(start, -1.0, 1.0, wy) * step(kerb, edge);
+        color = mix(color, mix(vec3(0.02), vec3(0.8), check), on * mix(wear, 1.0, 0.5));
+        rough = mix(rough, 0.45, on);
+    }
+
+    // Kerbs: red and white blocks of concrete, scuffed by the tyres
+    let on_kerb = smoothstep(kerb + wx, kerb - wx, edge) * (1.0 - in.color.r * 0.0);
+    if on_kerb > 0.0 {
+        let block = along / 1.6;
+        let which = smoothstep(-0.02, 0.02, sin(block * 3.14159265)) ;
+        let joint = smoothstep(0.03, 0.01, abs(fract(block + 0.5) - 0.5) * 1.6);
+        var k = mix(vec3(0.56, 0.030, 0.022), vec3(0.76, 0.75, 0.72), which);
+        let scuff = smoothstep(0.45, 0.8, fine.z * 0.6 + grain.y * 0.5);
+        k = mix(k, vec3(0.05), scuff * 0.42) * (0.85 + grain.x * 0.25);
+        k *= 1.0 - joint * 0.55;
+        color = mix(color, k, on_kerb);
+        rough = mix(rough, 0.52 + scuff * 0.2, on_kerb);
+        ao = mix(ao, 1.0 - joint * 0.4, on_kerb);
+        // Ribs across the kerb
+        let rib = cos(along * 6.2831853 / 0.4);
+        tn = normalize(mix(tn, vec3(grain.x * 0.08 - 0.04, 0.0, 1.0), on_kerb));
+        tn = normalize(tn + vec3(0.0, rib * 0.10 * on_kerb * smoothstep(60.0, 20.0, distance), 0.0));
+    }
+
+    // ---- Water ----
+    let cover = in.color.r;
+    let climate = settings.climate;
+    let wet = climate.ground.x * (1.0 - cover * 0.92);
+    let depth_map = textureSample(puddle_map, puddle_sampler, vec2(1.0 - in.uv.x, along / len)).r;
+    let level = climate.ground.z * (1.0 - cover);
+    // A puddle fills from its deepest point; stones and ribs break its shore
+    let film = smoothstep(0.0, 0.16, depth_map * level * 1.5 - 0.10 - relief * 0.12 - on_kerb * 0.5 + (fine.x - 0.5) * 0.12);
+    color = soak(color, wet, mix(0.95, 0.35, max(paint * wear, on_kerb)));
+    rough = mix(rough, mix(0.34, 0.2, 1.0 - relief), wet * 0.85);
+    tn = normalize(vec3(tn.xy * (1.0 - wet * 0.45), tn.z));
+    color = mix(color, color * 0.55, film);
+    rough = mix(rough, 0.035, film);
+    ao = mix(ao, 1.0, film);
+    var rings = vec2(0.0);
+    if climate.ground.w > 0.01 && distance < 45.0 {
+        rings = ripples(p.xz * 2.6, globals.time) * climate.ground.w * smoothstep(45.0, 25.0, distance) * 0.3;
+    }
+    let swell = (textureSample(noise_map, noise_sampler, p.xz / 3.1 + globals.time * 0.02).xy - 0.5) * 0.02;
+    tn = normalize(mix(tn, vec3(rings + swell, 1.0), film));
+    tn = normalize(tn + vec3(rings * 0.3 * wet * (1.0 - film), 0.0));
+
+    // Snow: cleared by the tyres on the driving line
+    let snow_level = climate.ground.y * (1.0 - cover);
+    if snow_level > 0.001 {
+        let kept = 1.0 - tracks * 0.75;
+        let snow = smoothstep(0.1, 0.5, snow_level * kept * 1.3 - relief * 0.25 - fine.x * 0.35 + smoothstep(1.6, 0.4, edge) * 0.25);
+        let s = textureSample(albedo_maps, albedo_sampler, p.xz * 0.22, 7u);
+        let ss = textureSample(surface_maps, albedo_sampler, p.xz * 0.22, 7u);
+        color = mix(color, s.rgb * (0.9 + fine.y * 0.1), snow);
+        rough = mix(rough, ss.b, snow);
+        tn = normalize(mix(tn, tangent_normal(ss), snow));
+    }
+
+    pbr_input.material.base_color = vec4(color, 1.0);
+    pbr_input.material.perceptual_roughness = clamp(rough, 0.03, 1.0);
+    pbr_input.material.metallic = 0.0;
+    pbr_input.material.reflectance = vec3(mix(0.42, 0.5, wet));
+    // Deep in a tunnel the lamps and the walls replace the sky
+    let deep = in.color.b;
+    pbr_input.diffuse_occlusion = vec3(ao * (1.0 - deep));
+    pbr_input.specular_occlusion = 1.0 - deep;
+    // The packed surface has no room for the line above: without this the sky would shine in the tunnel
+    pbr_input.material.reflectance *= 1.0 - deep;
+    pbr_input.material.emissive = vec4((color * ao * 1.5 + 0.03) * settings.bounce.rgb * deep * view.exposure, 0.0);
+    pbr_input.N = normalize(vec3(n.x + tn.x, n.y * tn.z, n.z + tn.y));
+
+@if(PREPASS_PIPELINE)
+    return deferred_output(in, pbr_input);
+@else {
+    var out: FragmentOutput;
+    out.color = main_pass_post_lighting_processing(pbr_input, apply_pbr_lighting(pbr_input));
+    return out;
+}
+}
