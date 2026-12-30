@@ -45,6 +45,17 @@ pub fn spawn(commands: &mut Commands, race: &Race, library: &Library, meshes: &m
             commands.spawn((Level, Mesh3d(meshes.add(tile(terrain, tx * TILE, tz * TILE))), MeshMaterial3d(land.clone())));
         }
     }
+    let rocks = super::rock::cliffs(track, terrain);
+    info!("rock: {} pieces, {} points", rocks.len(), rocks.iter().map(|s| s.vertices.len()).sum::<usize>());
+    for s in rocks {
+        // From afar the land beneath is enough
+        commands.spawn((
+            Level,
+            Mesh3d(meshes.add(s.mesh())),
+            MeshMaterial3d(land.clone()),
+            bevy::camera::visibility::VisibilityRange { start_margin: 0.0..0.0, end_margin: 150.0..172.0, use_aabb: true },
+        ));
+    }
     let bank = materials.add(ground_material(
         library,
         [Layer::Grass, Layer::Meadow, Layer::Gravel, Layer::Dirt],
@@ -55,13 +66,15 @@ pub fn spawn(commands: &mut Commands, race: &Race, library: &Library, meshes: &m
     for mesh in embankments(track, terrain) {
         commands.spawn((Level, Mesh3d(meshes.add(mesh)), MeshMaterial3d(bank.clone())));
     }
-    let far = materials.add(ground_material(
+    let mut far = ground_material(
         library,
         [Layer::Grass, Layer::Meadow, Layer::Rock, Layer::Snow],
         [0.05, 0.04, 0.012, 0.03],
         1.0,
         1.0,
-    ));
+    );
+    far.extension.settings.options.z = 1.0;
+    let far = materials.add(far);
     for mesh in horizon(terrain, track.land.as_ref()) {
         commands.spawn((Level, Mesh3d(meshes.add(mesh)), MeshMaterial3d(far.clone()), bevy::light::NotShadowCaster));
     }
@@ -105,7 +118,7 @@ fn embankments(track: &Track, terrain: &Terrain) -> Vec<Mesh> {
         for k in 0..=steps {
             let t = wrap(k as f32 / steps as f32);
             let shoulder = track.shoulder(t);
-            if shoulder <= 0.0 {
+            if shoulder <= 0.0 || track.on_street(t) {
                 previous = None;
                 continue;
             }
@@ -173,13 +186,13 @@ fn ridges(x: f32, z: f32, seed: i32) -> f32 {
     // The crests wander instead of following the grid of the noise
     let wx = x + fbm(x / 1900.0, z / 1900.0, seed + 11, 3) * 900.0;
     let wz = z + fbm(x / 1900.0, z / 1900.0, seed + 12, 3) * 900.0;
-    let (mut sum, mut weight, mut amplitude, mut scale) = (0.0, 1.0f32, 0.5, 1.0 / 2600.0);
+    let (mut sum, mut weight, mut amplitude, mut scale) = (0.0, 1.0f32, 0.5, 1.0 / 3500.0);
     for octave in 0..7 {
         let crest = (1.0 - fbm(wx * scale, wz * scale, seed + 20 + octave, 1).abs() * 1.7).max(0.0);
         let crest = crest * crest * weight;
         sum += crest * amplitude;
         weight = (crest * 1.9).clamp(0.0, 1.0);
-        amplitude *= 0.5;
+        amplitude *= 0.44;
         scale *= 2.07;
     }
     sum
@@ -191,8 +204,8 @@ pub fn horizon_height(seed: i32, size: f32, land: Option<&Crossing>, x: f32, z: 
     let r = x.hypot(z);
     let hills = (fbm(x / 420.0, z / 420.0, seed + 201, 5) * 0.5 + 0.5).powf(1.5) * 120.0;
     let range = smoothstep(-0.3, 0.4, fbm(x / 3600.0, z / 3600.0, seed + 203, 2));
-    let foot = smoothstep(1500.0, 6800.0, r);
-    let mountains = if foot > 0.0 { ridges(x, z, seed + 202).powf(1.05) * 1350.0 * foot * lerp(0.35, 1.0, range) } else { 0.0 };
+    let foot = smoothstep(1300.0, 5400.0, r);
+    let mountains = if foot > 0.0 { ridges(x, z, seed + 202).powf(1.12) * 2300.0 * foot * lerp(0.35, 1.0, range) } else { 0.0 };
     match land {
         // An island has the open sea on one side
         Some(land) => land.outer(x, z) + (smoothstep(0.0, 700.0, d) * hills + mountains) * land.inland(x, z),
@@ -202,8 +215,8 @@ pub fn horizon_height(seed: i32, size: f32, land: Option<&Crossing>, x: f32, z: 
 
 /// Rings of quads widening from the edge of the terrain to the horizon, cut into sectors
 fn horizon(terrain: &Terrain, land: Option<&Crossing>) -> Vec<Mesh> {
-    const RINGS: usize = 200;
-    const SIDE: usize = 256; // points per side of the square
+    const RINGS: usize = 280;
+    const SIDE: usize = 320; // points per side of the square
     const SECTORS: usize = 16;
     let seed = terrain.seed;
     let around = SIDE * 4;

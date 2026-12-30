@@ -60,6 +60,60 @@ fn sample_layer(layer: u32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, pick: f
     return out;
 }
 
+struct Distant {
+    color: vec3<f32>,
+    normal: vec3<f32>,
+}
+
+/// Height added to the distant relief by what the mesh is too coarse for: spurs, gullies, ledges
+fn spurs(q: vec2<f32>, level: f32) -> f32 {
+    let a = textureSampleLevel(noise_map, noise_sampler, q / 2100.0, max(level - 1.0, 0.0));
+    let w = q + (a.xy - 0.5) * 260.0;
+    let b = textureSampleLevel(noise_map, noise_sampler, w / 760.0, level);
+    let c = textureSampleLevel(noise_map, noise_sampler, w / 270.0, level + 1.0);
+    let ridge = 1.0 - abs(b.x * 2.0 - 1.0) * 1.8;
+    let small = 1.0 - abs(c.y * 2.0 - 1.0) * 1.8;
+    return ridge * 62.0 + small * (0.4 + 0.6 * saturate(ridge)) * 26.0;
+}
+
+/// The mountains as they show from kilometres away: forest, pastures, bare rock, snow that stays in the gullies
+fn mountains(p: vec3<f32>, n: vec3<f32>, distance: f32, broad: vec4<f32>) -> Distant {
+    let level = clamp(log2(distance / 900.0), 0.0, 5.0);
+    let step_ = 7.0 + distance * 0.0022;
+    let steep = 1.0 - n.y;
+    let force = smoothstep(60.0, 420.0, p.y) * smoothstep(0.02, 0.16, steep);
+    let h = spurs(p.xz, level);
+    let dx = (spurs(p.xz + vec2(step_, 0.0), level) - h) / step_;
+    let dz = (spurs(p.xz + vec2(0.0, step_), level) - h) / step_;
+    var out: Distant;
+    out.normal = normalize(n - vec3(dx, 0.0, dz) * mix(0.18, 0.95, force));
+    let slope = 1.0 - out.normal.y;
+    let patches = textureSampleLevel(noise_map, noise_sampler, p.xz / 640.0, level);
+    let grain = textureSampleLevel(noise_map, noise_sampler, p.xz / 95.0, max(level - 1.0, 0.0));
+    let height = p.y + (h - 40.0) * force;
+
+    // Trees by their mass: dark, broken by clearings, thinning towards their upper limit
+    let pasture = mix(vec3(0.115, 0.165, 0.040), vec3(0.185, 0.205, 0.065), patches.y);
+    let forest = vec3(0.022, 0.042, 0.020) * (0.6 + grain.x * 0.9);
+    let limit = 330.0 + (patches.z - 0.5) * 260.0;
+    let wooded = smoothstep(0.44, 0.52, patches.x + grain.y * 0.22 - 0.06 + slope * 0.35) * smoothstep(limit + 40.0, limit - 40.0, height);
+    var color = mix(pasture, forest, wooded);
+    // Alpine grass, brown and thin, then rock where it is steep or high
+    color = mix(color, vec3(0.17, 0.155, 0.075), smoothstep(limit - 30.0, limit + 160.0, height) * 0.7);
+    let beds = textureSampleLevel(noise_map, noise_sampler, vec2(height / 210.0, (p.x + p.z) / 1900.0), level * 0.6);
+    let stone = mix(vec3(0.10, 0.105, 0.12), vec3(0.30, 0.285, 0.27), beds.x * 0.6 + grain.z * 0.4);
+    let bare = smoothstep(0.26, 0.44, slope + smoothstep(limit, limit + 420.0, height) * 0.16 + (grain.x - 0.5) * 0.12);
+    color = mix(color, stone, bare);
+    // Snow: lower on the slopes that turn away from the sun, never on the walls
+    let line = height + (patches.y - 0.5) * 210.0 - out.normal.z * 110.0;
+    let hold = smoothstep(0.60, 0.50, slope - smoothstep(560.0, 1100.0, line) * 0.12 + (grain.y - 0.5) * 0.22 + (beds.x - 0.5) * 0.16);
+    let snow = smoothstep(560.0, 700.0, line) * hold;
+    color = mix(color, vec3(0.80, 0.84, 0.90), snow);
+    // Kilometres of air turn everything towards the blue
+    out.color = mix(color, vec3(0.30, 0.42, 0.62), (1.0 - exp(-distance / 11000.0)) * mix(0.85, 0.4, snow));
+    return out;
+}
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
@@ -69,11 +123,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let mip = exp2(view.mip_bias);
 
     // Projection: from above, or from the side that faces the surface on steep parts
+    // The three projections melt into each other: which one a pixel takes is drawn at random, by its slope
     let an = abs(n);
+    let share = pow(an, vec3(7.0)) * vec3(1.0, 0.75, 1.0);
+    let draw = fract(52.9829189 * fract(dot(in.position.xy, vec2(0.06711056, 0.00583715))) + f32(globals.frame_count % 32u) * 0.61803399) * (share.x + share.y + share.z);
     var uv = p.xz;
     var side = 0u;
-    if an.y < 0.62 {
-        if an.x > an.z { uv = p.zy; side = 1u; } else { uv = p.xy; side = 2u; }
+    if draw > share.y {
+        if draw < share.y + share.x { uv = p.zy; side = 1u; } else { uv = p.xy; side = 2u; }
     }
     let dx = dpdx(p) * mip;
     let dy = dpdy(p) * mip;
@@ -87,6 +144,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let pick = textureSample(noise_map, noise_sampler, uv / 61.0).x;
 
     // Edges between grounds are broken up by the noise, then by the relief of each layer
+    // Colours that do not add up to one: the light lost at the bottom of a crack
+    let open = min(in.color.r + in.color.g + in.color.b + in.color.a, 1.0);
     let raw = in.color / max(in.color.r + in.color.g + in.color.b + in.color.a, 0.001);
     var weights = raw * (0.55 + vec4(fine.x, 1.0 - fine.x, fine.y, fine.z) * 0.9);
 
@@ -134,6 +193,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var albedo = color.rgb * mix(vec3(0.86 + broad.z * 0.28), meadow_tint(fine, broad), vegetation);
     var rough = surface.b;
     var ao = surface.a;
+    if settings.layers.w == 3u && raw.w > 0.02 {
+        // Rock is not one grey: warm beds, cold beds, dark streaks where the water runs, lichen
+        let beds = textureSample(noise_map, noise_sampler, vec2((p.y + fine.x * 6.0) / 23.0, (p.x + p.z) / 190.0));
+        let runs = textureSample(noise_map, noise_sampler, vec2((p.x - p.z) / 11.0, p.y / 120.0));
+        var tint = mix(vec3(0.94, 0.97, 1.03), vec3(1.26, 1.10, 0.86), smoothstep(0.35, 0.7, beds.x));
+        tint *= mix(0.86, 1.16, beds.y);
+        tint *= 1.0 - 0.42 * smoothstep(0.56, 0.78, runs.z) * smoothstep(0.85, 0.5, n.y);
+        albedo *= mix(vec3(1.0), tint, raw.w);
+    }
     var tn = tangent_normal(surface);
     tn = normalize(vec3(tn.xy * mix(1.0, 0.45, smoothstep(30.0, 160.0, distance)), tn.z));
 
@@ -152,6 +220,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     tn = normalize(mix(tn, vec3(rings, 1.0), pool));
 
+    var bend = vec3(0.0);
+    albedo *= mix(0.42, 1.0, open);
+    ao *= open;
     // Snow settles on what faces the sky, first in the hollows
     let settle = climate.ground.y * settings.options.y;
     var snow = 0.0;
@@ -164,14 +235,26 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         tn = normalize(mix(tn, tangent_normal(s.surface), snow));
     }
 
+    if settings.options.z > 0.5 {
+        let far = mountains(p, n, distance, broad);
+        let blend = smoothstep(350.0, 1100.0, distance);
+        albedo = mix(albedo, far.color, blend);
+        bend = far.normal - n;
+        bend *= blend;
+        ao = mix(ao, 1.0, blend);
+        rough = mix(rough, 0.95, blend);
+        tn = normalize(mix(tn, vec3(0.0, 0.0, 1.0), blend));
+    }
+
     // Tangent frames of the three projections
-    var world_n = n;
+    let m = normalize(n + bend);
+    var world_n = m;
     if side == 0u {
-        world_n = normalize(vec3(n.x + tn.x, n.y * tn.z, n.z + tn.y));
+        world_n = normalize(vec3(m.x + tn.x, m.y * tn.z, m.z + tn.y));
     } else if side == 1u {
-        world_n = normalize(vec3(n.x * tn.z, n.y + tn.y, n.z + tn.x));
+        world_n = normalize(vec3(m.x * tn.z, m.y + tn.y, m.z + tn.x));
     } else {
-        world_n = normalize(vec3(n.x + tn.x, n.y + tn.y, n.z * tn.z));
+        world_n = normalize(vec3(m.x + tn.x, m.y + tn.y, m.z * tn.z));
     }
 
     pbr_input.material.base_color = vec4(albedo, 1.0);
@@ -185,7 +268,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.specular_occlusion = 1.0 - deep;
     // The packed surface has no room for the line above: without this the sky would shine in the tunnel
     pbr_input.material.reflectance *= 1.0 - deep;
-    pbr_input.material.emissive = vec4(albedo * ao * vec3(1.0, 0.9, 0.77) * settings.options.w * deep * view.exposure, 0.0);
+    pbr_input.material.emissive = vec4(albedo * ao * vec3(0.88, 0.90, 0.88) * settings.options.w * deep * view.exposure, 0.0);
     pbr_input.N = world_n;
 
 @if(PREPASS_PIPELINE)

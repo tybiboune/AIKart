@@ -37,6 +37,7 @@ pub fn spawn(
                 climate: default(),
                 shape: Vec4::new(track.width(), track.length, track.arena as u32 as f32, KERB_FRACTION),
                 bounce: bounce(race).extend(0.0),
+                glints: [Vec4::ZERO; super::materials::GLINTS * 2],
             },
             puddles: images.add(puddle_image(track)),
         },
@@ -45,7 +46,7 @@ pub fn spawn(
         commands.spawn((Level, Mesh3d(meshes.add(mesh)), MeshMaterial3d(material.clone())));
     }
 
-    let mut concrete = ground_material(library, [Layer::Concrete, Layer::Concrete, Layer::Rock, Layer::Dirt], [0.25, 0.25, 0.2, 0.3], 0.0, 1.0);
+    let mut concrete = ground_material(library, [Layer::Masonry, Layer::Masonry, Layer::Concrete, Layer::Dirt], [0.34, 0.34, 0.25, 0.3], 0.0, 1.0);
     concrete.extension.settings.options.w = bounce(race).x;
     let concrete = grounds.add(concrete);
     let earth = grounds.add(ground_material(library, [Layer::Grass, Layer::Meadow, Layer::Dirt, Layer::Rock], [0.34, 0.27, 0.3, 0.13], 1.0, 1.0));
@@ -276,6 +277,37 @@ fn tunnel_meshes(track: &Track, start: f32, len: f32) -> (Mesh, Mesh, Mesh) {
         points
     })
     .smooth(0.8);
+    // Arches of dressed stone that carry the vault, every few metres, and a plinth along the walls
+    let metres = len * track.length;
+    let ribs = (metres / 9.0).round().max(1.0) as usize;
+    for k in 0..=ribs {
+        let middle = (metres * k as f32 / ribs as f32).clamp(0.6, metres - 0.6);
+        let half = 0.42;
+        let section = [(-half, 0.0f32), (-half + 0.06, 0.2), (half - 0.06, 0.2), (half, 0.0)];
+        let deep = enclosed(track, wrap(start + middle / track.length));
+        let stone = Vec4::new((1.0 - deep) * 0.2, deep, 5.0, 0.0);
+        let points: Vec<&(f32, f32)> = inner.iter().filter(|p| p.1 > 0.12).collect();
+        let mut rib = Shape::default();
+        let rows: Vec<Vec<u32>> = section
+            .iter()
+            .map(|(along, proud)| {
+                let f = track.frame(wrap(start + (middle + along) / track.length));
+                points
+                    .iter()
+                    .map(|(x, y)| {
+                        let to = Vec2::new(-x, TUNNEL_CENTRE - y).normalize_or(Vec2::NEG_Y) * (proud - 0.02);
+                        rib.vertex(f.pos + f.left * (x + to.x) + Vec3::Y * (y + to.y), Vec3::Y, Vec2::ZERO, stone)
+                    })
+                    .collect()
+            })
+            .collect();
+        for r in 0..rows.len() - 1 {
+            for i in 0..points.len() - 1 {
+                rib.quad(rows[r][i], rows[r + 1][i], rows[r + 1][i + 1], rows[r][i + 1]);
+            }
+        }
+        lining.add(&rib.smooth(0.4), Transform::IDENTITY);
+    }
     // Portals: a thick frame at each end, standing proud of the mound
     for (t, dir) in [(start, -1.0f32), (start + len, 1.0)] {
         let f = track.frame(wrap(t));

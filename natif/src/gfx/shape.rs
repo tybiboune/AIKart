@@ -1,7 +1,7 @@
 //! Mesh construction: a growing list of vertices with the primitives the game is modelled with.
 
 use bevy::asset::RenderAssetUsages;
-use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::mesh::{AttributeQuantization, Indices, MeshCompressionArgs, PrimitiveTopology};
 use bevy::prelude::*;
 use std::f32::consts::{PI, TAU};
 
@@ -140,7 +140,9 @@ impl Shape {
             mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, self.vertices.iter().map(|v| v.color.to_array()).collect::<Vec<_>>());
         }
         mesh.insert_indices(Indices::U32(self.indices));
-        mesh
+        // Half the memory of the colours and, for small meshes, of the triangles
+        let lighter = MeshCompressionArgs { compress_indices: true, quantize_attributes: vec![(Mesh::ATTRIBUTE_COLOR.id, AttributeQuantization::Float16)].into(), ..MeshCompressionArgs::none() };
+        mesh.compressed_mesh(&lighter).unwrap_or_else(|failed| failed.0)
     }
 
     // ---- Primitives ----

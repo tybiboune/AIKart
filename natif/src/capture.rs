@@ -36,6 +36,8 @@ pub struct Script {
     pub battle: bool,
     /// Time trial instead of a race
     pub trial: bool,
+    /// Settings of the picture to compare, one shot each (`curve,darker,saturation,contrast,warmth,air,filter,fill/...`)
+    pub looks: Vec<[f32; 8]>,
     /// Effects to switch off, to find a fault or to measure what each one costs
     pub off: Vec<String>,
 }
@@ -53,8 +55,9 @@ impl Script {
             elevation: get("--sun").and_then(|s| s.parse().ok()),
             times: get("--at").map(numbers).unwrap_or(vec![8.0]),
             kart: get("--kart").and_then(|s| s.parse().ok()).unwrap_or(0),
-            distance: get("--distance").and_then(|s| s.parse().ok()).unwrap_or(7.5),
+            distance: get("--distance").and_then(|s| s.parse().ok()).unwrap_or(5.4),
             eyes: get("--eye").map(|s| s.split('/').filter_map(|v| numbers(v.into()).try_into().ok()).collect()).unwrap_or_default(),
+            looks: get("--look").map(|s| s.split('/').filter_map(|v| numbers(v.into()).try_into().ok()).collect()).unwrap_or_default(),
             ui: get("--ui"),
             when: get("--when"),
             power: args.iter().any(|a| a == "--power"),
@@ -141,14 +144,25 @@ fn autopilot(world: &mut aikart_sim::world::World) {
     }
 }
 
-fn is_moment(script: &Script, b: &aikart_sim::physics::Body) -> bool {
+fn is_moment(script: &Script, world: &aikart_sim::world::World) -> bool {
+    let b = &world.karts[script.kart].body;
     match script.when.as_deref() {
+        Some("eclair") => world.weather.flash > 0.45 && (0..6).all(|k| !world.track.in_tunnel(aikart_sim::track::wrap(b.t + k as f32 * 25.0 / world.track.length))),
+        Some("rue") => along_street(world, b.t).is_some_and(|f| (0.2..0.3).contains(&f)),
+        Some("paroi") => world.track.cliff(b.t).0 >= 1.0 && world.track.cliff(aikart_sim::track::wrap(b.t + 45.0 / world.track.length)).0 >= 1.0,
+        Some("rue3") => along_street(world, b.t).is_some_and(|f| (0.08..0.15).contains(&f)),
+        Some("rue2") => along_street(world, b.t).is_some_and(|f| (0.5..0.6).contains(&f)),
         Some("derapage") => b.drift != 0.0 && b.drift_level >= 1 && !b.airborne,
         Some("figure") => (0.15..0.4).contains(&b.trick),
         Some("turbo") => (0.2..0.5).contains(&b.mini_turbo) && b.drift == 0.0,
         Some("aspiration") => b.draft > 0.75,
         _ => true,
     }
+}
+
+/// How far along a street this place of the circuit is, 0..1
+fn along_street(world: &aikart_sim::world::World, t: f32) -> Option<f32> {
+    world.track.streets.iter().map(|s| aikart_sim::track::wrap(t - s.start) / s.len).find(|f| *f < 1.0)
 }
 
 /// Runs the same race without drawing it, to know when the awaited moment comes
@@ -158,7 +172,7 @@ fn rehearse(script: &Script, from: f32) -> f32 {
     while race.world.clock < 400.0 {
         race.world.step(&Controls::default());
         race.world.events.clear();
-        if race.world.time > from && is_moment(script, &race.world.karts[script.kart].body) {
+        if race.world.time > from && is_moment(script, &race.world) {
             info!("capture: {} at {:.1} s", script.when.as_deref().unwrap_or(""), race.world.time);
             return race.world.time;
         }
@@ -181,6 +195,7 @@ fn run(
     mut ready: Local<u32>,
     clock: Res<Time<Real>>,
     canvas: Res<Canvas>,
+    mut look: ResMut<crate::gfx::camera::Look>,
 ) {
     let Some(folder) = &script.folder else { return };
     if script.ui.as_deref() == Some("parcours") {
@@ -190,7 +205,10 @@ fn run(
     let race = race.bypass_change_detection();
     view.kart = script.kart;
     view.distance = script.distance;
-    let shots = script.times.len().max(script.eyes.len());
+    let shots = script.times.len().max(script.eyes.len()).max(script.looks.len());
+    if let Some(values) = script.looks.get(progress.shot.min(script.looks.len().max(1) - 1)) {
+        *look = crate::gfx::camera::Look::from_values(*values);
+    }
     view.fixed = script.eyes.get(progress.shot.min(script.eyes.len().max(1) - 1)).map(|e| Transform::from_xyz(e[0], e[1], e[2]).looking_at(Vec3::new(e[3], e[4], e[5]), Vec3::Y));
     if progress.shot >= shots {
         progress.done += 1;
@@ -242,7 +260,7 @@ fn run(
             progress.slow = progress.slow.max(ms as f32);
         }
     }
-    let moment = is_moment(&script, &race.world.karts[script.kart].body) || progress.frames > 600;
+    let moment = is_moment(&script, &race.world) || progress.frames > 600;
     if moment && progress.frames > warm + 40 && *ready > 30 && race.world.clock >= progress.raced + 1.2 - STEP {
         let path = format!("{folder}/{}-{}.png", script.name, progress.shot);
         let mean = diagnostics.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).and_then(|d| d.average()).unwrap_or(0.0);

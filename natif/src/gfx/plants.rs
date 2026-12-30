@@ -353,6 +353,9 @@ pub fn spawn(
         if species == Species::Bush {
             places.extend(site.shrubs.iter().map(|(p, h)| Placed { at: Transform::from_translation(*p).with_scale(Vec3::splat(*h)).with_rotation(Quat::from_rotation_y(p.x * 7.0)) }));
         }
+        if species == Species::Oak {
+            places.extend(site.trees.iter().map(|(p, h)| Placed { at: Transform::from_translation(*p).with_scale(Vec3::splat(*h)).with_rotation(Quat::from_rotation_y(p.z * 5.0)) }));
+        }
         let far = if species == Species::Bush { [34.0, 80.0, 240.0] } else { [52.0, 150.0, 4000.0] };
         // Woods on the hills beyond the map: the simplest trees, their crowns only
         if matches!(species, Species::Fir | Species::Oak) {
@@ -517,7 +520,7 @@ fn land_maps(track: &Track, terrain: &Terrain, site: &super::site::Site) -> (Ima
                         tall = (tall * smoothstep(SHOULDER_WIDTH, SHOULDER_WIDTH + 4.0, edge)).min(0.55);
                     }
                 }
-                if edge < 0.4 || (track.walled(t) && edge < 1.5) {
+                if edge < 0.4 || (track.walled(t) && edge < 1.5) || (track.on_street(t) && edge < aikart_sim::track::PAVEMENT + 1.1) {
                     density = 0.0;
                 }
                 if worn[j * n + i] > 0 {

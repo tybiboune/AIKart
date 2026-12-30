@@ -282,9 +282,10 @@ impl Body {
         let mut lateral = (self.pos - f.pos).dot(f.left);
         self.walled = g.track.walled(t);
         self.scrape = None;
-        if self.walled {
+        let barrier = g.track.barrier(t);
+        if let Some(beyond) = barrier {
             // A wall takes the speed going into it, with a small bounce, and turns the nose along itself
-            let limit = half - spec.half_width - 0.1;
+            let limit = half + beyond - spec.half_width - 0.1;
             if lateral.abs() > limit {
                 let sign = lateral.signum();
                 self.pos += f.left * ((limit - lateral.abs()) * sign);
@@ -337,6 +338,12 @@ impl Body {
                 self.normal = (normal - f.heading * slope).normalize();
                 return road + height;
             }
+            self.normal = normal;
+            return road;
+        }
+        if g.track.on_street(t) {
+            // The pavement of a street
+            self.surface = Surface::Road;
             self.normal = normal;
             return road;
         }

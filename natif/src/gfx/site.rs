@@ -11,6 +11,8 @@ use bevy::prelude::*;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Building {
     House,
+    /// On the pavement of a street
+    Townhouse,
     Chalet,
     Church,
     Barn,
@@ -22,6 +24,8 @@ pub struct Plot {
     /// Stands on the ground, its front door towards +z
     pub at: Transform,
     pub seed: u32,
+    /// Width, floors and depth of a townhouse
+    pub size: Vec3,
 }
 
 #[derive(Default)]
@@ -31,6 +35,8 @@ pub struct Site {
     pub lamps: Vec<Transform>,
     /// Garden walls: lines on the ground
     pub walls: Vec<Vec<Vec3>>,
+    /// Beds and railings along the pavement of the streets
+    pub edges: Vec<super::street::Edge>,
     /// Places kept clear of trees, and where the grass is cut
     pub clear: Vec<(Vec2, f32)>,
     pub bare: Vec<(Vec2, f32)>,
@@ -38,6 +44,8 @@ pub struct Site {
     pub lawn: Vec<(Vec2, f32)>,
     /// Shrubs planted by the inhabitants: foot, height
     pub shrubs: Vec<(Vec3, f32)>,
+    /// Trees between the houses of a street: foot, scale
+    pub trees: Vec<(Vec3, f32)>,
     /// Railway, country lane, and the meadows of the herds
     pub rail: Option<super::country::Path>,
     pub rail_bed: Vec<super::country::Bed>,
@@ -67,6 +75,8 @@ impl Site {
         if track.arena {
             return site;
         }
+        super::street::plan(track, terrain, &mut site);
+        let street_plots = site.plots.clone();
         let mut rng = Rng::phase(track.spec.seed, "site");
         let stands = life::stands(race);
         let mountain = track.style == Style::Mountain;
@@ -86,7 +96,7 @@ impl Site {
                 && track.closest(p.x, p.z).1 > from_road + r
                 && stands.iter().all(|s| s.translation.distance(p) > 26.0)
                 && site.plots.iter().all(|o| {
-                    let other = if o.kind == Building::Church { 13.0 } else { 6.5 };
+                    let other = if o.kind == Building::Church { 13.0 } else { 6.5f32.max(o.size.x * 0.55) };
                     o.at.translation.xz().distance(p.xz()) > r + other
                 })
         };
@@ -96,7 +106,7 @@ impl Site {
         // Houses on both sides of a stretch of road, wherever they find flat ground, and how well they fill it
         let slope = if mountain { 5.5 } else { 3.4 };
         let settle = |from: f32, metres: f32, gap: f32, seed: u32| {
-            let mut trial = Site::default();
+            let mut trial = Site { plots: street_plots.clone(), ..default() };
             let mut score = 0.0;
             let mut pick = Rng::new(seed);
             let mut slot = 0.0;
@@ -107,9 +117,11 @@ impl Site {
                     continue;
                 }
                 let f = track.frame(t);
+                let street = track.street_level(t) > 0.0;
                 for side in [1.0f32, -1.0] {
                     for row in 0..3 {
-                        let away = edge + 6.5 + row as f32 * 19.0 + pick.f() * 3.0;
+                        // Behind a street, the second row starts closer
+                        let away = edge + 6.5 + row as f32 * 19.0 + pick.f() * 3.0 - if street { 5.0 } else { 0.0 };
                         let p = f.pos + f.left * side * away + f.heading * (pick.centered() * 4.0 + row as f32 * 7.0);
                         let church = !trial.plots.iter().any(|o| o.kind == Building::Church) && row == 1 && slot > 35.0;
                         let r = if church { 12.0 } else { 6.5 };
@@ -118,12 +130,13 @@ impl Site {
                         }
                         let kind = if church { Building::Church } else if mountain && pick.chance(0.75) { Building::Chalet } else if row == 2 && pick.chance(0.35) { Building::Barn } else { Building::House };
                         let facing = -f.left * side + f.heading * pick.centered() * 0.5;
-                        trial.plots.push(Plot { kind, at: turned(p, facing), seed: pick.next_u32() });
+                        trial.plots.push(Plot { kind, at: turned(p, facing), seed: pick.next_u32(), size: Vec3::ZERO });
                         score += [1.6, 1.0, 0.7][row] + church as u32 as f32 * 1.5;
                     }
                 }
                 slot += gap;
             }
+            trial.plots.drain(..street_plots.len());
             (score, trial)
         };
         // The towns and villages of an island are known; elsewhere, the hamlet goes where most houses fit
@@ -140,7 +153,10 @@ impl Site {
             }
         }
         let mut best: (f32, Site) = (0.0, Site::default());
-        for first in 0..if track.land.is_some() { 0 } else { 48 } {
+        if let Some(street) = track.streets.first().filter(|_| track.land.is_none()) {
+            best.1 = settle(street.start, street.len * track.length, 16.0, track.spec.seed * 977).1;
+        }
+        for first in 0..if track.land.is_some() || !track.streets.is_empty() { 0 } else { 48 } {
             let from = first as f32 / 48.0;
             let (mut score, trial) = settle(from, 150.0, 19.0, track.spec.seed * 977 + first);
             // Seen from the start as little as from anywhere else, but never on the line itself
@@ -168,7 +184,7 @@ impl Site {
             let front = track.frame(t).pos - p;
             let mill = !site.plots.iter().any(|o| o.kind == Building::Mill) && (terrain.height(p.x, p.z) > 4.0 || k > 200);
             let kind = if mill { Building::Mill } else if rng.chance(0.4) { Building::Barn } else if mountain { Building::Chalet } else { Building::House };
-            site.plots.push(Plot { kind, at: turned(p, front.with_y(0.0).normalize_or(Vec3::Z)), seed: rng.next_u32() });
+            site.plots.push(Plot { kind, at: turned(p, front.with_y(0.0).normalize_or(Vec3::Z)), seed: rng.next_u32(), size: Vec3::ZERO });
         }
 
         // Lamps along the road of the hamlet, on alternate sides, and a low wall in front of the gardens
@@ -177,7 +193,7 @@ impl Site {
         for k in 0..steps {
             let t = k as f32 / steps as f32;
             let f = track.frame(t);
-            if track.walled(t) || !street(&site, f.pos) || t < 14.0 / track.length {
+            if track.walled(t) || track.street_level(t) > 0.0 || !street(&site, f.pos) || t < 14.0 / track.length {
                 continue;
             }
             let side = if k % 2 == 0 { 1.0 } else { -1.0 };
@@ -199,7 +215,7 @@ impl Site {
                     let q = o.at.rotation.inverse() * (p - o.at.translation);
                     q.x.abs() < 1.3 && q.z > 0.0 && q.z < 22.0
                 });
-                let here = closest < 17.0 && !gate && !track.walled(t) && track.closest(p.x, p.z).1 > edge - 0.5 && terrain.height(p.x, p.z) > WATER_LEVEL + 0.6;
+                let here = closest < 17.0 && !gate && !track.walled(t) && track.street_level(t) <= 0.0 && track.closest(p.x, p.z).1 > edge - 0.5 && terrain.height(p.x, p.z) > WATER_LEVEL + 0.6;
                 if here {
                     line.push(ground(p));
                 } else if line.len() > 2 {
@@ -212,6 +228,7 @@ impl Site {
         for o in &site.plots {
             let reach: &[(f32, f32, f32)] = match o.kind {
                 Building::Church => &[(0.0, 8.0, 7.0), (0.0, 0.0, 7.0), (0.0, -9.0, 7.0), (0.0, -16.0, 6.0)],
+                Building::Townhouse => &[(-3.5, 0.0, 5.0), (3.5, 0.0, 5.0), (0.0, -4.0, 4.0)],
                 _ => &[(-3.0, 0.0, 6.0), (3.0, 0.0, 6.0), (0.0, 6.0, 3.0)],
             };
             for (x, z, r) in reach {
@@ -238,7 +255,7 @@ impl Site {
                 }
             }
             // The path to the door
-            if !matches!(o.kind, Building::Mill) {
+            if !matches!(o.kind, Building::Mill | Building::Townhouse) {
                 for k in 0..9 {
                     site.bare.push((o.at.transform_point(Vec3::new(0.0, 0.0, 4.0 + k as f32)).xz(), 0.7));
                 }

@@ -1,7 +1,7 @@
 //! The land around the circuit: hills, ridges, lakes, always below the road; ground types per vertex.
 use super::noise::{fbm, lerp, smoothstep};
 use super::rng::Rng;
-use super::track::{Layout, ROAD_LIFT, SHOULDER_WIDTH, Style, TERRAIN_SIZE, Track, wrap};
+use super::track::{Layout, ROAD_LIFT, SHOULDER_WIDTH, STREET_DROP, STREET_REACH, Style, TERRAIN_SIZE, Track, wrap};
 use glam::{Vec3, Vec4};
 
 pub const WATER_LEVEL: f32 = -2.2;
@@ -76,6 +76,28 @@ impl Terrain {
                             h += land.crags(x, z, h) * clear;
                         }
                     }
+                    if !track.streets.is_empty() && distance < STREET_REACH + 18.0 {
+                        // The village stands level with its street
+                        if let Some([level, street, _]) = track.around(x, z).filter(|a| a[1] > 0.0) {
+                            let own = track.frame(track.locate(x, z).0).pos.y;
+                            let shared = lerp(own, level + ROAD_LIFT, smoothstep(9.0, 22.0, distance));
+                            let wanted = shared - STREET_DROP + fbm(x * 0.06, z * 0.06, seed + 9, 2) * 0.5 * smoothstep(10.0, 24.0, distance);
+                            h = lerp(h, wanted, street * (1.0 - smoothstep(STREET_REACH * 0.7, STREET_REACH + 18.0, distance)));
+                        }
+                    }
+                    if !track.cliffs.is_empty() && distance < 64.0 {
+                        // The wall of rock that the road is cut into, then the shoulder of the mountain above it
+                        if let Some([_, _, rock]) = track.around(x, z).filter(|a| a[2] > 0.0) {
+                            let foot = distance - half_width - SHOULDER_WIDTH - 0.8;
+                            if foot > 0.0 {
+                                let tall = 9.0 + fbm(x / 31.0, z / 31.0, seed + 17, 3) * 9.0;
+                                let wall = tall * (1.0 - (-foot / 2.6).exp()) + smoothstep(4.0, 34.0, foot) * (8.0 + fbm(x / 47.0, z / 47.0, seed + 18, 3) * 14.0);
+                                let own = track.frame(track.locate(x, z).0).pos.y;
+                                let fade = rock * (1.0 - smoothstep(26.0, 50.0, foot));
+                                h = h.max(lerp(h, own + wall, fade));
+                            }
+                        }
+                    }
                     let edge = x.abs().max(z.abs());
                     h = h.max(tunnel_hill(track, t, distance, x, z).unwrap_or(h));
                     let outer = track.land.as_ref().map_or(OUTER_Y, |l| l.outer(x, z));
@@ -88,13 +110,25 @@ impl Terrain {
         // Hard guarantee: around every point of the road the ground stays below its surface
         let radius = half_width + SHOULDER_WIDTH + GROUND_CELL * 1.5;
         for s in 0..n * 2 {
-            let p = track.frame(s as f32 / (n * 2) as f32).pos;
-            let limit = p.y - ROAD_CLEARANCE;
+            let t = s as f32 / (n * 2) as f32;
+            let p = track.frame(t).pos;
+            let street = track.street_level(t);
+            if street >= 0.999 {
+                continue;
+            }
+            let limit = p.y - lerp(ROAD_CLEARANCE, STREET_DROP, street);
+            let (rock, side) = track.cliff(t);
+            let left = track.frame(t).left;
             let lo = |v: f32| (((v - radius + half) / GROUND_CELL).floor().max(0.0)) as usize;
             let hi = |v: f32| (((v + radius + half) / GROUND_CELL).ceil() as usize).min(segments);
             for iz in lo(p.z)..=hi(p.z) {
                 for ix in lo(p.x)..=hi(p.x) {
                     let (vx, vz) = (ix as f32 * GROUND_CELL - half, iz as f32 * GROUND_CELL - half);
+                    // The foot of a cliff comes closer
+                    let beside = ((vx - p.x) * left.x + (vz - p.z) * left.z) * side;
+                    if rock > 0.0 && beside > half_width + SHOULDER_WIDTH + 0.8 {
+                        continue;
+                    }
                     if (vx - p.x).powi(2) + (vz - p.z).powi(2) <= radius * radius {
                         let h = &mut heights[iz * row + ix];
                         *h = h.min(limit);

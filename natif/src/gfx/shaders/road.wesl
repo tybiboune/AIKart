@@ -8,7 +8,7 @@ import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_view_bindings::globals;
 @if(PREPASS_PIPELINE)
 import bevy_render::globals::Globals;
-import package::gfx::shaders::common::{Climate, hash21, hash22, tangent_normal, ripples, soak};
+import package::gfx::shaders::common::{Climate, hash21, hash22, tangent_normal, ripples, soak, glint};
 
 @if(PREPASS_PIPELINE)
 import bevy_pbr::{prepass::io::{VertexOutput, FragmentOutput}, deferred::functions::deferred_output};
@@ -24,6 +24,8 @@ struct RoadSettings {
     shape: vec4<f32>,
     /// rgb: light bouncing between the walls of a tunnel (cd/m2)
     bounce: vec4<f32>,
+    /// Two for each lamp: place and radius, then intensity (cd)
+    glints: array<vec4<f32>, 128>,
 }
 
 @if(PREPASS_PIPELINE)
@@ -64,7 +66,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var asphalt = textureSample(albedo_maps, albedo_sampler, suv, 4u);
     var surface = textureSample(surface_maps, albedo_sampler, suv, 4u);
     // Bitumen is a warm grey: it answers the blue of the sky instead of doubling it
-    var color = asphalt.rgb * mix(vec3(1.09, 1.0, 0.86), vec3(0.95, 1.0, 1.1), in.color.b) * (0.82 + broad.x * 0.4);
+    var color = asphalt.rgb * mix(vec3(2.5, 2.2, 1.78), vec3(1.7, 1.74, 1.78), in.color.b) * (0.86 + broad.x * 0.3);
     var rough = surface.b;
     var ao = surface.a;
     var tn = tangent_normal(surface);
@@ -93,7 +95,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let lane = across - line_at;
     let tracks = exp(-pow((abs(lane) - 0.86) / 0.3, 2.0)) * 0.55 + exp(-pow(lane / 1.7, 2.0)) * 0.45;
     let rubber = tracks * (0.5 + abs(bend) * 0.7) * (0.75 + fine.z * 0.5);
-    color = mix(color, vec3(0.017, 0.017, 0.019), clamp(rubber * 0.62, 0.0, 0.85));
+    color = mix(color, vec3(0.034, 0.031, 0.028), clamp(rubber * 0.5, 0.0, 0.7));
     rough = mix(rough, 0.6, clamp(rubber, 0.0, 1.0) * 0.6);
 
     // Dust and gravel swept to the sides
@@ -170,11 +172,26 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     rough = mix(rough, mix(0.34, 0.2, 1.0 - relief), wet * 0.85);
     tn = normalize(vec3(tn.xy * (1.0 - wet * 0.45), tn.z));
     color = mix(color, color * 0.55, film);
+    // By night wet bitumen is black: all that is seen of it is what it mirrors
+    color *= 1.0 - 0.74 * climate.wind.w * wet * (1.0 - max(paint * wear, on_kerb) * 0.7);
     rough = mix(rough, 0.035, film);
     ao = mix(ao, 1.0, film);
     var rings = vec2(0.0);
     if climate.ground.w > 0.01 && distance < 45.0 {
         rings = ripples(p.xz * 2.6, globals.time) * climate.ground.w * smoothstep(45.0, 25.0, distance) * 0.3;
+    }
+    // Every drop that hits the road throws up a tiny crown
+    if climate.ground.w > 0.01 && distance < 32.0 {
+        for (var k = 0; k < 2; k++) {
+            let g = p.xz * (3.4 + f32(k) * 2.3) + f32(k) * 9.1;
+            let h = hash22(floor(g) + f32(k) * 43.0);
+            let beat = globals.time * (2.1 + h.x * 1.7) + h.y * 7.0;
+            let place = hash22(floor(g) + floor(beat) * 1.37);
+            let age = fract(beat);
+            let r = length(fract(g) - 0.2 - place * 0.6);
+            let crown = smoothstep(0.05, 0.0, abs(r - age * 0.17) - 0.012) * (1.0 - age) * step(place.x, climate.ground.w * 0.9) * smoothstep(32.0, 14.0, distance) * (1.0 - cover);
+            color = mix(color, vec3(0.62, 0.66, 0.7), crown * mix(0.5, 0.22, climate.wind.w));
+        }
     }
     let swell = (textureSample(noise_map, noise_sampler, p.xz / 3.1 + globals.time * 0.02).xy - 0.5) * 0.02;
     tn = normalize(mix(tn, vec3(rings + swell, 1.0), film));
@@ -204,6 +221,31 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.reflectance *= 1.0 - deep;
     pbr_input.material.emissive = vec4((color * ao * 1.5 + 0.03) * settings.bounce.rgb * deep * view.exposure, 0.0);
     pbr_input.N = normalize(vec3(n.x + tn.x, n.y * tn.z, n.z + tn.y));
+
+    // The lamps in the wet road: broken streaks on the grain of the asphalt, clean images in the puddles
+    if wet > 0.02 && settings.glints[1].w > 0.0 {
+        let eye = normalize(view.world_position - p);
+        // The grain is finer than a pixel in the distance: there it only widens the streaks
+        let near = smoothstep(55.0, 6.0, distance);
+        let ground = normalize(mix(n, pbr_input.N, mix(0.10, 0.85, near) * (1.0 - film * 0.7)));
+        // Water stands in the hollows, in patches: the streaks are cut by the drier crests
+        let patches = smoothstep(0.38, 0.54, broad.z * 0.35 + fine.y * 0.45 + grain.x * 0.25 - relief * 0.16);
+        let r = mix(mix(0.29, 0.15, patches), 0.075, film);
+        // Each stone that sticks out of the water catches a spark or stays dark
+        let sparkle = mix(1.0, 0.35 + 1.5 * smoothstep(0.3, 0.8, relief), near * (1.0 - film));
+        let sheen = wet * sparkle * mix(mix(0.13, 1.35, patches), 1.35, film) * (1.0 - on_kerb * 0.35);
+        var sum = vec3(0.0);
+        for (var i = 0; i < 64; i++) {
+            let light = settings.glints[i * 2 + 1];
+            if light.w <= 0.0 { break; }
+            sum += glint(p, ground, eye, r, settings.glints[i * 2], light.rgb);
+        }
+        // The night sky, deep blue, in what lies flat
+        let sky = vec3(0.10, 0.20, 0.62) * climate.wind.w * (0.02 + 0.98 * pow(1.0 - saturate(dot(ground, eye)), 5.0)) * mix(0.06, 1.0, max(film, patches * 0.6)) * 2.4;
+        // Bright enough to glow, never enough to burn a hole in the picture
+        sum = sum / (1.0 + max(sum.r, max(sum.g, sum.b)) / 60.0);
+        pbr_input.material.emissive += vec4((sum + sky) * sheen * (1.0 - deep) * view.exposure, 0.0);
+    }
 
 @if(PREPASS_PIPELINE)
     return deferred_output(in, pbr_input);

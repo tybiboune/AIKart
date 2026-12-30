@@ -109,10 +109,12 @@ pub struct Effects {
     owed: Vec<f32>,
     rng: Rng,
     changed: bool,
+    /// The last lightning: its number, its age, and its pieces (ends and thickness)
+    bolt: (u32, f32, Vec<(Vec3, Vec3, f32)>),
 }
 impl Default for Effects {
     fn default() -> Self {
-        Self { puffs: vec![], marks: vec![], next_mark: 0, last: vec![], owed: vec![], rng: Rng::new(77), changed: false }
+        Self { puffs: vec![], marks: vec![], next_mark: 0, last: vec![], owed: vec![], rng: Rng::new(77), changed: false, bolt: (0, 9.0, vec![]) }
     }
 }
 const MARKS: usize = 6000;
@@ -167,7 +169,7 @@ pub fn setup(
 
     let mut rng = Rng::new(9);
     let mut drops = Shape::default();
-    for _ in 0..16_000 {
+    for _ in 0..34_000 {
         let random = Vec4::new(rng.f(), rng.f(), rng.f(), rng.f());
         let ids = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| drops.vertex(Vec3::new(x, y, 0.0), Vec3::Y, Vec2::ZERO, random));
         drops.quad(ids[0], ids[1], ids[2], ids[3]);
@@ -176,6 +178,32 @@ pub fn setup(
 }
 
 impl Effects {
+    /// A bolt between the clouds and the ground, broken at every step, with its branches
+    fn strike(&mut self, eye: Vec3, ahead: Vec3) {
+        let rng = &mut self.rng;
+        let turn = Quat::from_rotation_y(rng.centered() * 1.1);
+        let flat = (turn * ahead.with_y(0.0)).normalize_or(Vec3::Z);
+        let foot = eye.with_y(-20.0) + flat * rng.range(420.0, 900.0);
+        let mut pieces = vec![];
+        let mut todo = vec![(foot + Vec3::new(rng.centered() * 120.0, 560.0, rng.centered() * 120.0), foot, 3.4f32, 0)];
+        while let Some((from, to, thick, depth)) = todo.pop() {
+            let steps = if depth == 0 { 34 } else { 11 };
+            let mut at = from;
+            for k in 1..=steps {
+                let f = k as f32 / steps as f32;
+                let jitter = Vec3::new(rng.centered(), rng.centered() * 0.4, rng.centered()) * from.distance(to) / steps as f32 * 1.7;
+                let next = if k == steps { to } else { from.lerp(to, f) + jitter * (1.0 - f * 0.4) };
+                pieces.push((at, next, thick * (1.0 - f * if depth == 0 { 0.35 } else { 0.85 })));
+                if depth < 2 && rng.chance(if depth == 0 { 0.26 } else { 0.12 }) {
+                    let away = Vec3::new(rng.centered(), -rng.range(0.35, 0.9), rng.centered()).normalize_or(Vec3::NEG_Y);
+                    todo.push((next, next + away * rng.range(60.0, 170.0), thick * 0.42, depth + 1));
+                }
+                at = next;
+            }
+        }
+        self.bolt.1 = 0.0;
+        self.bolt.2 = pieces;
+    }
     fn emit(&mut self, p: Puff) {
         if self.puffs.len() < PUFFS {
             self.puffs.push(p);
@@ -258,7 +286,7 @@ impl Effects {
         let n = world.karts.len();
         self.last.resize(n * 2, None);
         self.owed.resize(n, 0.0);
-        let (wet, snow) = (world.weather.wet, world.weather.snow_cover);
+        let (wet, snow) = (world.weather.wet.max(world.weather.sky.rain * 0.8), world.weather.snow_cover);
         for i in 0..n {
             let k = &world.karts[i];
             let b = &k.body;
@@ -301,15 +329,15 @@ impl Effects {
                     let wheel = contact;
                     let contact = contact - b.vel * dt * (round as f32 + self.rng.f()) / rounds;
                     if grounded && b.slide > 0.35 && !b.off_road && wet < 0.4 && self.rng.chance(0.4 + b.slide * 0.6) {
-                        self.smoke(contact + up * 0.16, b.vel * 0.3 + up * 0.5 + left * s * 0.5, Vec4::new(0.74, 0.74, 0.76, 0.1 + b.slide * 0.16), 0.42, 1.3);
+                        self.smoke(contact + up * 0.16, b.vel * 0.3 + up * 0.5 + left * s * 0.5, Vec4::new(0.74, 0.74, 0.76, 0.05 + b.slide * 0.11), 0.36, 1.05);
                     }
                     if grounded && b.off_road && self.rng.chance(pace * 0.8) {
                         let dust = if snow > 0.3 { Vec4::new(0.85, 0.88, 0.94, 0.4) } else { Vec4::new(0.36, 0.29, 0.19, 0.34 * (1.0 - wet * 0.8)) };
                         self.smoke(contact + up * 0.15, b.vel * 0.3 + up * 1.0, dust, 0.42, 1.25);
                     }
-                    if grounded && (wet > 0.25 || b.puddle > 0.2) && self.rng.chance(pace * (0.35 + b.puddle)) {
+                    if grounded && (wet > 0.25 || b.puddle > 0.2) && self.rng.chance(pace * (0.35 + wet * 0.4 + b.puddle)) {
                         let throw = up * (1.4 + b.puddle * 2.2) * pace + left * s * b.puddle * 2.4;
-                        self.smoke(contact + up * 0.18, b.vel * 0.42 + throw, Vec4::new(0.72, 0.77, 0.82, 0.13 + b.puddle * 0.3), 0.34, 0.75);
+                        self.smoke(contact + up * 0.18, b.vel * 0.42 + throw, Vec4::new(0.72, 0.77, 0.82, 0.10 + wet * 0.09 + b.puddle * 0.3), 0.34 + wet * 0.14, 0.75 + wet * 0.45);
                     }
                     // Drift sparks: their colour tells the level of the coming turbo
                     if b.drift != 0.0 && grounded && b.drift_level > 0 {
@@ -432,6 +460,11 @@ pub fn update(
         i += 1;
     }
     let eye = camera.translation;
+    if world.weather.strikes != fx.bolt.0 {
+        fx.bolt.0 = world.weather.strikes;
+        fx.strike(eye, camera.forward().as_vec3());
+    }
+    fx.bolt.1 += dt;
     let (right, up) = (camera.right().as_vec3(), camera.up().as_vec3());
     fx.puffs.sort_unstable_by(|a, b| b.pos.distance_squared(eye).total_cmp(&a.pos.distance_squared(eye)));
     for (glowing, handle) in [(false, &smoke.0), (true, &glow.0)] {
@@ -448,6 +481,20 @@ pub fn update(
                 (right * p.size, up * p.size)
             };
             s.quad([p.pos - a - b, p.pos + a - b, p.pos + a + b, p.pos - a + b], [color; 4], [p.seed, f]);
+        }
+        if glowing && fx.bolt.1 < 0.34 {
+            // It flickers two or three times before it goes out
+            let life = (1.0 - fx.bolt.1 / 0.34) * (0.55 + 0.45 * (fx.bolt.1 * 95.0).cos());
+            let light = Vec3::new(0.72, 0.82, 1.0) * if daylight.night > 0.5 { 900.0 } else { 260_000.0 } * life;
+            for (a, b, thick) in &fx.bolt.2 {
+                let along = (*b - *a) * 0.85;
+                let across = along.cross(eye - *a).normalize_or(right);
+                let middle = (*a + *b) / 2.0;
+                for (wide, share) in [(1.0, 1.0), (7.0, 0.05)] {
+                    let w = across * *thick * wide;
+                    s.quad([middle - along - w, middle - along + w, middle + along + w, middle + along - w], [(light * share).extend(1.0).to_array(); 4], [0.0, 0.0]);
+                }
+            }
         }
         if let Some(mesh) = meshes.get_mut(handle) {
             s.write(mesh.into_inner());

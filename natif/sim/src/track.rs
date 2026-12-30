@@ -16,6 +16,13 @@ pub const KERB_FRACTION: f32 = 26.0 / 512.0;
 /// Horizontal reach and depth of the grassy embankment under the shoulders
 pub const BANK_REACH: f32 = 7.0;
 pub const BANK_DROP: f32 = 4.6;
+/// Width of the pavement along the streets of a village, and how far the land stays level with it
+pub const PAVEMENT: f32 = 2.2;
+pub const STREET_REACH: f32 = 34.0;
+/// The land lies this far under the road surface along a street
+pub const STREET_DROP: f32 = 0.45;
+/// The land climbs to the level of a street over this many metres at each end
+const STREET_RAMP: f32 = 16.0;
 pub const TUNNEL_RADIUS: f32 = 5.5;
 pub const TUNNEL_CENTRE: f32 = 3.4;
 pub const TERRAIN_SIZE: f32 = 900.0;
@@ -61,6 +68,14 @@ pub struct Tunnel {
     pub len: f32,
 }
 
+/// A stretch cut into the side of a mountain: a wall of rock on one side (+1 left), a crash barrier on the other
+#[derive(Clone, Copy, Debug)]
+pub struct Cliff {
+    pub start: f32,
+    pub len: f32,
+    pub side: f32,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Peak {
     pub x: f32,
@@ -93,6 +108,9 @@ pub struct Track {
     pub arena: bool,
     pub samples: Vec<Vec3>,
     pub tunnels: Vec<Tunnel>,
+    /// Stretches lined with houses, where the land comes up to the road
+    pub streets: Vec<Tunnel>,
+    pub cliffs: Vec<Cliff>,
     pub bridge: Vec<bool>,
     pub under_bridge: Vec<bool>,
     pub lower_y: Vec<f32>,
@@ -230,6 +248,8 @@ impl Track {
             grid: SampleGrid::new(&samples, if long { crossing::SIZE } else { TERRAIN_SIZE }),
             samples,
             tunnels: vec![],
+            streets: vec![],
+            cliffs: vec![],
             bridge: vec![false; count],
             under_bridge: vec![false; count],
             lower_y: vec![f32::INFINITY; count],
@@ -243,6 +263,8 @@ impl Track {
         track.find_bridges();
         if !long {
             track.dig_tunnel(&mut Rng::phase(track.spec.seed, &format!("bridges{attempt}")));
+            track.lay_street();
+            track.cut_cliffs();
         }
         track.pour_puddles(&mut Rng::phase(track.spec.seed, "puddles"));
         Some(track)
@@ -293,8 +315,204 @@ impl Track {
             }
             i += 1;
         }
+        // The streets of the towns and villages
+        let places: Vec<_> = land.places().collect();
+        let built = |i: usize| {
+            let p = self.samples[i % n];
+            places.iter().any(|o| (p.x - o.at.x).hypot(p.z - o.at.y) < o.radius * 0.9)
+        };
+        let good: Vec<bool> = (0..n).map(|i| built(i) && self.fit_for_street(i, 0.13)).collect();
+        if let Some(first) = good.iter().position(|g| !g) {
+            let mut i = 0;
+            while i < n {
+                let start = i;
+                while i < n && good[(first + i) % n] {
+                    i += 1;
+                }
+                if (i - start) as f32 / n as f32 * self.length > 60.0 {
+                    self.streets.push(Tunnel { start: wrap((first + start) as f32 / n as f32), len: (i - start) as f32 / n as f32 });
+                }
+                i += 1;
+            }
+        }
+        // Where the road climbs the massif, it is cut into the rock, on the side of the summit
+        let high: Vec<bool> = (0..n).map(|i| self.samples[i].y > 26.0 && self.fit_for_cliff(i)).collect();
+        let mut i = 0;
+        while i < n {
+            let start = i;
+            while i < n && high[i] && ((i - start) as f32 / n as f32 * self.length) < 210.0 {
+                i += 1;
+            }
+            let metres = (i - start) as f32 / n as f32 * self.length;
+            if metres > 70.0 {
+                let f = self.frame((start + i) as f32 / 2.0 / n as f32);
+                let at = |d: f32| land.height(f.pos.x + f.left.x * d, f.pos.z + f.left.z * d);
+                let side = if at(28.0) >= at(-28.0) { 1.0 } else { -1.0 };
+                self.cliffs.push(Cliff { start: start as f32 / n as f32, len: (i - start) as f32 / n as f32, side });
+                i += (45.0 / self.length * n as f32) as usize;
+            }
+            i += 1;
+        }
         self.land = Some(land);
         self
+    }
+
+    fn fit_for_cliff(&self, i: usize) -> bool {
+        let n = self.samples.len();
+        let t = (i % n) as f32 / n as f32;
+        let margin = 14.0 / self.length;
+        let metres = t * self.length;
+        metres > 60.0
+            && metres < self.length - 40.0
+            && !self.under_bridge[i % n]
+            && [-margin, 0.0, margin].iter().all(|d| !self.walled(t + d) && self.street_level(t + d) <= 0.0)
+    }
+
+    /// Circuits in the hills and the mountains have some of their stretches cut into the rock
+    fn cut_cliffs(&mut self) {
+        let wanted = match self.style {
+            _ if self.arena => return,
+            Style::Mountain => 3,
+            Style::Hills => 2,
+            Style::Plain => 1,
+        };
+        let n = self.samples.len();
+        let good: Vec<bool> = (0..n).map(|i| self.fit_for_cliff(i)).collect();
+        let mut taken = vec![false; n];
+        for metres in [170.0, 120.0, 80.0, 58.0f32] {
+            let count = (metres / self.length * n as f32) as usize;
+            let gap = (40.0 / self.length * n as f32) as usize;
+            for start in (0..n.saturating_sub(count)).step_by(6) {
+                if self.cliffs.len() >= wanted {
+                    return;
+                }
+                if !(start..=start + count).all(|i| good[i % n] && !taken[i % n]) {
+                    continue;
+                }
+                // The side on which no other stretch comes near
+                let free = |side: f32| {
+                    (start..=start + count).step_by(5).all(|i| {
+                        let f = self.frame(i as f32 / n as f32);
+                        (0..n).step_by(3).all(|j| {
+                            let along = (i % n).abs_diff(j);
+                            let to = self.samples[j] - f.pos;
+                            along.min(n - along) as f32 / n as f32 * self.length < 40.0
+                                || to.x.hypot(to.z) > 52.0
+                                || (to.x * f.left.x + to.z * f.left.z) * side < 0.0
+                        })
+                    })
+                };
+                // Rather on the outside of the bends, where it is seen coming
+                let turn = self.frame(start as f32 / n as f32).heading.cross(self.frame((start + count) as f32 / n as f32).heading).y;
+                let first = if turn > 0.0 { -1.0 } else { 1.0 };
+                let Some(side) = [first, -first].into_iter().find(|s| free(*s)) else { continue };
+                self.cliffs.push(Cliff { start: start as f32 / n as f32, len: count as f32 / n as f32, side });
+                for i in start.saturating_sub(gap)..=start + count + gap {
+                    taken[i % n] = true;
+                }
+            }
+        }
+    }
+
+    /// How high the wall of rock stands here, 0..1, and on which side
+    pub fn cliff(&self, t: f32) -> (f32, f32) {
+        for c in &self.cliffs {
+            let along = wrap(t - c.start);
+            if along <= c.len {
+                return (smoothstep(0.0, 22.0, along.min(c.len - along) * self.length), c.side);
+            }
+        }
+        (0.0, 0.0)
+    }
+
+    /// Neither bridge nor tunnel nearby, no steep climb, not at the start line
+    fn fit_for_street(&self, i: usize, grade: f32) -> bool {
+        let n = self.samples.len();
+        let i = i % n;
+        let t = i as f32 / n as f32;
+        let metres = t * self.length;
+        let margin = 12.0 / self.length;
+        let (a, b) = (self.samples[i], self.samples[(i + 1) % n]);
+        metres > 72.0
+            && metres < self.length - 46.0
+            && !self.under_bridge[i]
+            && [-margin, 0.0, margin].iter().all(|d| !self.walled(t + d))
+            && (b.y - a.y).abs() <= grade * (b.x - a.x).hypot(b.z - a.z)
+    }
+
+    /// One street per circuit: gentle, not too straight, with room for houses on both sides
+    fn lay_street(&mut self) {
+        if self.arena {
+            return;
+        }
+        let n = self.samples.len();
+        let mut best: Option<(f32, usize, usize)> = None;
+        // The longest and flattest first; the mountain circuits have to make do with a slope
+        for (metres, grade) in [(190.0, 0.1), (150.0, 0.1), (115.0, 0.12), (85.0, 0.13), (110.0, 0.18), (80.0, 0.2), (66.0f32, 0.23)] {
+            let good: Vec<bool> = (0..n).map(|i| self.fit_for_street(i, grade)).collect();
+            let count = (metres / self.length * n as f32) as usize;
+            for start in (0..n).step_by(4) {
+                if !(start..=start + count).all(|i| good[i % n]) {
+                    continue;
+                }
+                // Room: how close the rest of the circuit comes
+                let room = (start..=start + count)
+                    .step_by(4)
+                    .map(|i| {
+                        let p = self.samples[i % n];
+                        (0..n)
+                            .step_by(3)
+                            .filter(|&j| {
+                                let along = (i % n).abs_diff(j);
+                                along.min(n - along) as f32 / n as f32 * self.length > 75.0
+                            })
+                            .map(|j| (self.samples[j].x - p.x).hypot(self.samples[j].z - p.z))
+                            .fold(f32::MAX, f32::min)
+                    })
+                    .fold(f32::MAX, f32::min);
+                if room < 40.0 {
+                    continue;
+                }
+                let heading = |i: usize| self.frame(i as f32 / n as f32).heading;
+                let bend: f32 = (start..start + count).step_by(4).map(|i| heading(i).angle_between(heading(i + 4))).sum();
+                let score = room.min(80.0) * 0.02 - (bend - 0.9).abs();
+                if best.is_none_or(|b| score > b.0) {
+                    best = Some((score, start, count));
+                }
+            }
+            if best.is_some() {
+                break;
+            }
+        }
+        if let Some((_, start, count)) = best {
+            self.streets.push(Tunnel { start: start as f32 / n as f32, len: count as f32 / n as f32 });
+        }
+    }
+
+    /// Along a street: how much the land has come up to the road, 0..1 (the houses stand where it is 1)
+    pub fn street_level(&self, t: f32) -> f32 {
+        self.streets
+            .iter()
+            .map(|s| {
+                let along = wrap(t - s.start);
+                if along > s.len { 0.0 } else { smoothstep(0.0, STREET_RAMP, along.min(s.len - along) * self.length) }
+            })
+            .fold(0.0, f32::max)
+    }
+    pub fn on_street(&self, t: f32) -> bool {
+        !self.streets.is_empty() && self.street_level(t) >= 0.999
+    }
+    /// Metres beyond the edge of the road where something solid holds the karts in, if anything does
+    pub fn barrier(&self, t: f32) -> Option<f32> {
+        if self.walled(t) {
+            Some(0.0)
+        } else if self.on_street(t) {
+            Some(PAVEMENT)
+        } else if self.cliff(t).0 > 0.0 {
+            Some(SHOULDER_WIDTH + 0.2)
+        } else {
+            None
+        }
     }
 
     /// Side of the square map
@@ -304,10 +522,14 @@ impl Track {
 
     /// Height of the road under or around a point, shared between the stretches that pass near it
     pub fn level_around(&self, x: f32, z: f32) -> Option<f32> {
+        self.around(x, z).map(|a| a[0])
+    }
+    /// The same, with how much of a street it is, and how much of a cliff
+    pub fn around(&self, x: f32, z: f32) -> Option<[f32; 3]> {
         const REACH: f32 = 50.0;
         let g = &self.grid;
         let cell = |v: f32| ((v - g.origin) / CELL).floor() as i32;
-        let (mut sum, mut total) = (0.0, 0.0);
+        let (mut sum, mut total, mut street, mut rock) = (0.0, 0.0, 0.0, 0.0);
         for cz in cell(z - REACH).max(0)..=cell(z + REACH).min(g.columns - 1) {
             for cx in cell(x - REACH).max(0)..=cell(x + REACH).min(g.columns - 1) {
                 for &i in &g.cells[(cz * g.columns + cx) as usize] {
@@ -319,11 +541,24 @@ impl Track {
                         let w = (fade / (d2 + 1.0)).powi(2);
                         sum += w * if self.bridge[i] { self.lower_y[i] } else { p.y };
                         total += w;
+                        if !self.streets.is_empty() {
+                            street += w * self.street_level(i as f32 / self.samples.len() as f32);
+                        }
+                        if !self.cliffs.is_empty() {
+                            let t = i as f32 / self.samples.len() as f32;
+                            let (level, side) = self.cliff(t);
+                            if level > 0.0 {
+                                let left = self.frame(t).left;
+                                if ((x - p.x) * left.x + (z - p.z) * left.z) * side > 0.0 {
+                                    rock += w * level;
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
-        (total > 0.0).then(|| sum / total)
+        (total > 0.0).then(|| [sum / total, street / total, rock / total])
     }
 
     pub fn frame(&self, t: f32) -> Frame {
@@ -548,6 +783,9 @@ impl Track {
             return None;
         }
         let top = self.frame(t).pos.y - 0.04;
+        if self.on_street(t) {
+            return (edge <= PAVEMENT).then_some(top);
+        }
         if edge <= shoulder {
             return Some(top - SHOULDER_DROP * edge / shoulder);
         }

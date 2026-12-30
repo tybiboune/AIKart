@@ -43,6 +43,9 @@ impl MaterialExtension for Ground {
 }
 pub type GroundMaterial = ExtendedMaterial<StandardMaterial, Ground>;
 
+/// Lamps that the wet ground can mirror at the same time
+pub const GLINTS: usize = 64;
+
 #[derive(ShaderType, Clone, Copy, Debug)]
 pub struct RoadSettings {
     pub climate: Climate,
@@ -50,6 +53,8 @@ pub struct RoadSettings {
     pub shape: Vec4,
     /// rgb: light bouncing between the walls of a tunnel (cd/m2)
     pub bounce: Vec4,
+    /// Two for each lamp: place and radius, then intensity (cd)
+    pub glints: [Vec4; GLINTS * 2],
 }
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
 pub struct Road {
@@ -226,6 +231,8 @@ impl Weathered for WaterMaterial {
 pub struct BuildingSettings {
     pub climate: Climate,
     pub options: Vec4,
+    /// Same as those of the road
+    pub glints: [Vec4; GLINTS * 2],
 }
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
 pub struct Building {

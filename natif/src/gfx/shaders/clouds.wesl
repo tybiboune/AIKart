@@ -12,7 +12,7 @@ struct CloudSettings {
     ambient: vec4<f32>,
     /// rgb: colour of the sun at the clouds' altitude, w: number of steps
     sun: vec4<f32>,
-    /// x: night 0..1, y: overcast 0..1
+    /// x: night 0..1, y: overcast 0..1, z: part of the sky taken away by the polarising filter
     night: vec4<f32>,
 }
 
@@ -47,9 +47,11 @@ fn density(p: vec3<f32>, height: f32, detailed: bool) -> f32 {
     if detailed {
         let e = textureSampleLevel(detail_map, shape_sampler, q / 900.0 + vec3(0.0, globals.time * 0.004, 0.0), 0.0).r;
         let f = textureSampleLevel(detail_map, shape_sampler, q.yzx / 270.0, 0.0).r;
+        let g = textureSampleLevel(detail_map, shape_sampler, q.zxy / 105.0, 0.0).r;
+        let billows = e * 0.52 + f * 0.31 + g * 0.17;
         // The base is torn into wisps, the top keeps its round billows
-        let torn = mix(e * 0.65 + f * 0.35, 1.0 - (e * 0.65 + f * 0.35), smoothstep(0.25, 0.0, height) * 0.6);
-        d = saturate(d - (1.0 - torn) * 0.62 * (1.0 - d * 0.75));
+        let torn = mix(billows, 1.0 - billows, smoothstep(0.25, 0.0, height) * 0.6);
+        d = saturate(d - (1.0 - torn) * 1.25 * (1.0 - d * 0.75));
     }
     return smoothstep(0.0, 0.55, d) * settings.layer.y;
 }
@@ -102,19 +104,32 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var weight = 0.0;
     let phase = mix(henyey(c, 0.72), henyey(c, -0.2), 0.42);
     if t0 < 60000.0 {
-        for (var i = 0; i < steps; i++) {
+        // Long strides through the clear air, short ones inside the clouds, where every billow counts
+        var stride = dt;
+        var clear = 0;
+        for (var i = 0; i < steps * 2; i++) {
+            if t > t0 + span { break; }
             let p = dir * t;
             let up = length(p + vec3(0.0, PLANET, 0.0)) - PLANET;
             let h = saturate((up - base) / thick);
             let d = density(p, h, true);
-            if d > 0.001 {
+            if d <= 0.00002 {
+                clear += 1;
+                if clear > 4 { stride = dt; }
+            } else if stride == dt {
+                stride = dt * 0.27;
+                clear = 0;
+                t -= dt * 0.73;
+                continue;
+            } else {
+                clear = 0;
                 // Light left after crossing the cloud towards the sun
                 var depth = 0.0;
                 var reach = 60.0;
                 for (var k = 0; k < 4; k++) {
                     let q = p + sun * reach;
                     let hq = saturate((length(q + vec3(0.0, PLANET, 0.0)) - PLANET - base) / thick);
-                    depth += density(q, hq, false) * reach * 0.9;
+                    depth += density(q, hq, k < 2) * reach * 0.9;
                     reach *= 2.1;
                 }
                 // Several orders of scattering, each softer and going deeper
@@ -130,7 +145,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
                 let sunlit = settings.sun.rgb * scatter * mix(1.0, powder, 0.5) * 3.1;
                 let sky = settings.ambient.rgb * mix(0.42, 1.0, h) * (1.0 - settings.drift.z * 0.55 * (1.0 - h));
                 let glow = vec3(0.75, 0.82, 1.0) * settings.drift.w * (1.0 - h * 0.5);
-                let through = exp(-d * dt);
+                let through = exp(-d * stride);
                 let captured = transmittance * (1.0 - through);
                 light += (sunlit + sky + glow) * captured;
                 weighted += t * captured;
@@ -138,7 +153,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
                 transmittance *= through;
                 if transmittance < 0.015 { break; }
             }
-            t += dt;
+            t += stride;
         }
     }
     // High ice clouds: thin streaks
@@ -160,6 +175,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let shade = 0.8 + 0.35 * textureSampleLevel(noise_map, shape_sampler, pc / 30000.0, 0.0).x;
     light += settings.ambient.rgb * mix(1.15, 0.7, settings.drift.z) * shade * veil;
     alpha += veil;
+    // As with a filter on the lens, the open sky gets deeper with height while the clouds stay bright
+    alpha += settings.night.z * smoothstep(0.0, 0.45, dir.y) * (1.0 - alpha);
+    // A night is not black: deep blue, a little lighter towards the horizon
+    light += vec3(0.055, 0.115, 0.36) * settings.night.x * (0.55 + 0.9 * pow(1.0 - saturate(dir.y), 4.0)) * mix(1.0, 0.45, settings.night.y);
     light += stars(dir) * settings.night.x * (1.0 - alpha) * smoothstep(0.02, 0.25, dir.y);
     return vec4(light * view.exposure, alpha);
 }

@@ -4,6 +4,7 @@ use super::masonry::*;
 use super::materials::*;
 use super::shape::Shape;
 use super::site::{Building as Kind, Site};
+use super::street;
 use super::Library;
 use crate::game::{Level, Race};
 use aikart_sim::noise::lerp;
@@ -352,9 +353,9 @@ fn arch(s: &mut Shape, t: Transform, w: f32, h: f32, pane: Vec4, stone: Vec4) {
 fn church(seed: u32) -> Shape {
     let mut rng = Rng::new(seed);
     let mut s = Shape::default();
-    let stone = hex(0xf0e8da, STONE);
-    let dressed = hex(0xd8cfbc, PLASTER);
-    let slate = hex(0x6a7280, TILES);
+    let stone = hex(0xffffff, STONE) * Vec4::new(1.55, 1.4, 1.14, 1.0);
+    let dressed = hex(0xe8dcc2, PLASTER);
+    let slate = hex(0xd0704a, TILES);
     let oak = hex(0x6a4a30, WOOD);
     let glass = |rng: &mut Rng| Vec4::new(rng.f(), 1.0, 1.0, GLASS);
     let mut nave = |s: &mut Shape, w: f32, d: f32, h: f32, rise: f32, z: f32, bays: usize| {
@@ -414,7 +415,7 @@ fn church(seed: u32) -> Shape {
         }
     }
     // Spire: eight sides springing from the square of the tower
-    let tip = 15.5;
+    let tip = 7.5;
     let around = |f: f32, k: usize| {
         let a = (k as f32 + 0.5) / 8.0 * TAU;
         let c = Vec2::from_angle(a);
@@ -537,7 +538,7 @@ pub fn building_material(library: &Library) -> BuildingMaterial {
             albedo: library.albedo.clone(),
             surface: library.surface.clone(),
             noise: library.noise.clone(),
-            settings: BuildingSettings { climate: default(), options: Vec4::ZERO },
+            settings: BuildingSettings { climate: default(), options: Vec4::ZERO, glints: [Vec4::ZERO; super::materials::GLINTS * 2] },
         },
     }
 }
@@ -566,6 +567,25 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, meshes: &mut Ass
                     commands.spawn((Level, Chimney { owed: plot.seed as f32 % 7.0 * 0.1, rate: 3.2, size: 1.0 }, Transform::from_translation(plot.at.transform_point(p))));
                 }
             }
+            Kind::Townhouse => {
+                let built = street::townhouse(plot.seed, plot.size, true);
+                put(built.shape, Some(VisibilityRange { start_margin: 0.0..0.0, end_margin: 70.0..78.0, use_aabb: false }));
+                put(street::townhouse(plot.seed, plot.size, false).shape, Some(VisibilityRange { start_margin: 70.0..78.0, end_margin: 4000.0..4001.0, use_aabb: false }));
+                commands.spawn((Level, Chimney { owed: plot.seed as f32 % 7.0 * 0.1, rate: 2.0, size: 0.8 }, Transform::from_translation(plot.at.transform_point(built.smoke))));
+                if race.daylight.night > 0.5 {
+                    for p in built.panes {
+                        commands.spawn((Level, Transform::from_translation(plot.at.transform_point(p)), super::glints::Glint { light: Vec3::new(1.0, 0.36, 0.06) * 85.0, radius: 0.42, kart: None }));
+                    }
+                    for p in built.lanterns {
+                        commands.spawn((
+                            Level,
+                            Transform::from_translation(plot.at.transform_point(p) - Vec3::Y * 0.05),
+                            super::glints::Glint { light: Vec3::new(1.0, 0.35, 0.05) * 420.0, radius: 0.13, kart: None },
+                            PointLight { color: Color::srgb(1.0, 0.62, 0.27), intensity: 2_100.0, range: 13.0, radius: 0.1, shadow_maps_enabled: false, ..default() },
+                        ));
+                    }
+                }
+            }
             Kind::Barn => put(barn(plot.seed), None),
             Kind::Church => put(church(plot.seed), None),
             Kind::Mill => {
@@ -583,10 +603,38 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, meshes: &mut Ass
             commands.spawn((
                 Level,
                 Transform::from_translation(head.translation).looking_to(Vec3::NEG_Y, Vec3::X),
-                SpotLight { color: Color::srgb(1.0, 0.78, 0.48), intensity: 9000.0, range: 22.0, radius: 0.15, outer_angle: 1.25, inner_angle: 0.6, shadow_maps_enabled: false, ..default() },
+                super::glints::Glint { light: Vec3::new(1.0, 0.40, 0.075) * 900.0, radius: 0.2, kart: None },
+                SpotLight { color: Color::srgb(1.0, 0.65, 0.30), intensity: 13_000.0, range: 30.0, radius: 0.15, outer_angle: 1.25, inner_angle: 0.6, shadow_maps_enabled: false, ..default() },
             ));
         }
     }
+    for s in super::rock::barriers(&race.world.track) {
+        commands.spawn((Level, Mesh3d(meshes.add(s.textured())), MeshMaterial3d(material.clone())));
+    }
+    for (origin, s) in street::tufts(&super::rock::ledges(&race.world.track, &race.world.terrain, race.world.track.spec.seed)) {
+        commands.spawn((Level, Transform::from_translation(origin), Mesh3d(meshes.add(s.textured())), MeshMaterial3d(material.clone()), VisibilityRange::abrupt(0.0, 95.0)));
+    }
+    for s in street::pavement(&race.world.track) {
+        commands.spawn((Level, Mesh3d(meshes.add(s.textured())), MeshMaterial3d(material.clone())));
+    }
+    let mut points = 0;
+    for (near, range) in [(true, 0.0..55.0f32), (false, 55.0..600.0)] {
+        for (origin, s) in street::borders(&race.world.track, &site.edges, near) {
+            if s.is_empty() {
+                continue;
+            }
+            points += s.vertices.len();
+            let fade = |a: f32| if a <= 0.0 { 0.0..0.0 } else { a..a + 6.0 };
+            commands.spawn((
+                Level,
+                Transform::from_translation(origin),
+                Mesh3d(meshes.add(s.textured())),
+                MeshMaterial3d(material.clone()),
+                VisibilityRange { start_margin: fade(range.start), end_margin: fade(range.end), use_aabb: false },
+            ));
+        }
+    }
+    info!("streets: {} borders, {points} points", site.edges.len());
     if !site.walls.is_empty() {
         for w in &site.walls {
             commands.spawn((Level, Mesh3d(meshes.add(garden_wall(w).textured())), MeshMaterial3d(material.clone())));

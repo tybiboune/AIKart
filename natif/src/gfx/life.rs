@@ -367,8 +367,10 @@ pub fn spawn(commands: &mut Commands, race: &Race, finishes: &Finishes, meshes: 
         .collect();
     spots.sort_by(|a, b| b.0.total_cmp(&a.0));
     let mut chosen: Vec<Vec3> = vec![];
+    // None around the old villages
+    let wanted = if track.streets.is_empty() { 4 } else { 0 };
     for (_, p) in spots {
-        if chosen.len() < 5 && chosen.iter().all(|c| c.distance(p) > 70.0) {
+        if chosen.len() < wanted && chosen.iter().all(|c| c.distance(p) > 70.0) {
             chosen.push(p);
         }
     }

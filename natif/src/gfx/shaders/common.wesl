@@ -50,6 +50,30 @@ fn ripples(p: vec2<f32>, time: f32) -> vec2<f32> {
     return slope;
 }
 
+/// Light of a lamp mirrored by wet ground (cd/m2). `m`: the ground in detail, `rough`: of its film of water.
+/// At a grazing angle the reflection stretches towards the eye by itself: that is what draws the streaks
+fn glint(p: vec3<f32>, m: vec3<f32>, eye: vec3<f32>, rough: f32, lamp: vec4<f32>, light: vec3<f32>) -> vec3<f32> {
+    let to = lamp.xyz - p;
+    let d2 = dot(to, to);
+    let d = sqrt(d2);
+    let l = to / d;
+    let nl = dot(m, l);
+    if nl <= 0.0 { return vec3(0.0); }
+    let h = normalize(l + eye);
+    let nh = saturate(dot(m, h));
+    let nv = max(dot(m, eye), 0.04);
+    // A lamp that has a size makes a wider spot, not a brighter one
+    let a = saturate(rough * rough + lamp.w / (3.0 * d));
+    let a2 = a * a;
+    let q = nh * nh * (a2 - 1.0) + 1.0;
+    let spread = rough * rough / a;
+    let lobe = a2 / (3.14159265 * q * q) * spread * spread;
+    let k = a * 0.5;
+    let shade = 1.0 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k) * 4.0);
+    let fresnel = 0.02 + 0.98 * pow(1.0 - saturate(dot(h, eye)), 5.0);
+    return light * (lobe * shade * fresnel * nl / d2);
+}
+
 /// Wet look: water fills the pores, darkens the surface and smooths it
 fn soak(color: vec3<f32>, wet: f32, porosity: f32) -> vec3<f32> {
     return mix(color, pow(max(color, vec3(0.0)), vec3(1.35)) * 0.62, wet * porosity);

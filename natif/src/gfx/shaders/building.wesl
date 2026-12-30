@@ -8,7 +8,7 @@ import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_view_bindings::globals;
 @if(PREPASS_PIPELINE)
 import bevy_render::globals::Globals;
-import package::gfx::shaders::common::{Climate, hash21, hash22, tangent_normal, soak};
+import package::gfx::shaders::common::{Climate, hash21, hash22, tangent_normal, soak, glint};
 
 @if(PREPASS_PIPELINE)
 import bevy_pbr::{prepass::io::{VertexOutput, FragmentOutput}, deferred::functions::deferred_output};
@@ -21,6 +21,8 @@ import bevy_pbr::render::{
 struct BuildingSettings {
     climate: Climate,
     options: vec4<f32>,
+    /// Two for each lamp: place and radius, then intensity (cd)
+    glints: array<vec4<f32>, 128>,
 }
 
 @if(PREPASS_PIPELINE)
@@ -167,7 +169,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         reflectance = 0.3;
     }
     if kind == LAMP {
-        glow = tint * mix(0.0, 60.0, night);
+        glow = tint * vec3(1.0, 0.60, 0.24) * mix(0.0, 95.0, night);
         color = vec3(0.7);
         rough = 0.3;
     }
@@ -195,8 +197,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let ray = vec3(dot(-to_eye, t), dot(-to_eye, b), dot(-to_eye, -n));
             let inside = room(in.uv, normalize(ray), tint.r, 0.0);
             color = inside * 0.10;
-            let warm = mix(vec3(1.0, 0.50, 0.18), vec3(1.0, 0.72, 0.42), fract(tint.r * 5.7));
-            glow = inside * warm * 3.4 * night * tint.g;
+            let warm = mix(vec3(1.0, 0.34, 0.06), vec3(1.0, 0.50, 0.15), fract(tint.r * 5.7));
+            glow = inside * warm * 10.0 * night * tint.g;
         }
     }
 
@@ -223,6 +225,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.specular_occlusion = ao;
     pbr_input.material.emissive = vec4(glow * view.exposure, 0.0);
     pbr_input.N = normalize(t * tn.x + b * tn.y + n * tn.z);
+    // Wet pavement
+    if wet > 0.02 && n.y > 0.8 && kind == STONE && settings.glints[1].w > 0.0 {
+        let eye = normalize(view.world_position - p);
+        let ground = normalize(mix(n, pbr_input.N, 0.4));
+        let r = mix(0.4, 0.2, smoothstep(0.35, 0.7, fine.x * 0.6 + ao * 0.4));
+        var sum = vec3(0.0);
+        for (var i = 0; i < 64; i++) {
+            let light = settings.glints[i * 2 + 1];
+            if light.w <= 0.0 { break; }
+            sum += glint(p, ground, eye, r, settings.glints[i * 2], light.rgb);
+        }
+        sum = sum / (1.0 + max(sum.r, max(sum.g, sum.b)) / 45.0);
+        pbr_input.material.emissive += vec4(sum * wet * ao * view.exposure, 0.0);
+    }
 
 @if(PREPASS_PIPELINE)
     return deferred_output(in, pbr_input);

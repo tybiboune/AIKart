@@ -3,6 +3,7 @@
 use super::shape::Shape;
 use super::Library;
 use crate::game::{Level, Race, View};
+use aikart_sim::noise::smoothstep;
 use aikart_sim::vehicle::VehicleKind;
 use aikart_sim::world::STEP;
 use bevy::material::OpaqueRendererMethod;
@@ -43,6 +44,7 @@ struct Model {
     head: Vec3,
     steering: (Vec3, f32),
     lamps: Vec<Vec3>,
+    tails: Vec<Vec3>,
     exhausts: Vec<Vec3>,
 }
 
@@ -86,10 +88,22 @@ fn pipe(points: &[Vec3], radius: f32) -> Shape {
 
 impl Model {
     fn new(head: Vec3, steering: (Vec3, f32)) -> Self {
-        Self { parts: HashMap::new(), wheels: vec![], head, steering, lamps: vec![], exhausts: vec![] }
+        Self { parts: HashMap::new(), wheels: vec![], head, steering, lamps: vec![], tails: vec![], exhausts: vec![] }
     }
     fn put(&mut self, finish: Finish, bone: Bone, shape: Shape, color: Vec4) {
-        self.parts.entry((finish, bone)).or_default().add(&shape.tinted(color), Transform::IDENTITY);
+        let mut shape = shape.tinted(color);
+        if finish == Finish::Metal && !matches!(bone, Bone::Tyre(_)) {
+            // What polished steel mirrors around a kart: bright sky above, the dark line of the horizon, the grey road below.
+            // The reflections of the scene are too coarse to draw that contrast on tubes this thin
+            for p in &mut shape.vertices {
+                let y = p.normal.normalize_or(Vec3::Y).y;
+                let sky = smoothstep(0.12, 0.42, y) * (1.0 - 0.3 * smoothstep(0.75, 1.0, y));
+                let road = 0.30 * smoothstep(-0.05, -0.5, y);
+                let shine = 0.15 + sky * 1.25 + road + 0.16 * smoothstep(0.55, 0.0, y.abs()) * p.normal.z.abs();
+                p.color *= Vec4::new(shine, shine, shine * 1.02, 1.0);
+            }
+        }
+        self.parts.entry((finish, bone)).or_default().add(&shape, Transform::IDENTITY);
     }
     fn body(&mut self, finish: Finish, shape: Shape, color: Vec4) {
         self.put(finish, Bone::Body, shape, color);
@@ -267,6 +281,8 @@ impl Model {
             self.body(finish, block(size, 0.02).moved(Transform::from_translation(p)), Vec4::ONE);
             if finish == Finish::Headlamp {
                 self.lamps.push(p);
+            } else if finish == Finish::Brake {
+                self.tails.push(p);
             }
         }
     }
@@ -419,8 +435,8 @@ fn kart(color: Vec4) -> Model {
     m.lamp(Brake, (0.2, 0.06, 0.03), v(0.5, 0.42, -1.5));
     m.driver(v(0.0, 0.52, -0.34), 1.12, grey(0.09), color);
     m.stripes(0.2, 0.05, WHITE);
-    m.wheel(0.84, 0.98, 0.33, 0.26, 0.0, false);
-    m.wheel(0.86, -0.95, 0.35, 0.36, 0.0, false);
+    m.wheel(0.84, 0.98, 0.33, 0.29, 0.0, false);
+    m.wheel(0.90, -0.95, 0.375, 0.47, 0.0, false);
     m
 }
 
@@ -679,6 +695,14 @@ pub fn spawn(commands: &mut Commands, race: &Race, _library: &Library, finishes:
             VehicleKind::Truck => truck(color),
             VehicleKind::Drift => coupe(color),
         };
+        commands.spawn((
+            Level,
+            Shade(i),
+            Mesh3d(meshes.add(shade(&model).mesh())),
+            MeshMaterial3d(materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, alpha_mode: AlphaMode::Blend, depth_bias: 60.0, cull_mode: None, ..default() })),
+            bevy::light::NotShadowCaster,
+            Transform::default(),
+        ));
         let brake = materials.add(StandardMaterial { base_color: Color::srgb(0.35, 0.01, 0.01), perceptual_roughness: 0.2, ..default() });
         let mut by_bone: HashMap<Bone, Vec<(Finish, Handle<Mesh>)>> = HashMap::new();
         for ((finish, bone), shape) in model.parts {
@@ -700,6 +724,9 @@ pub fn spawn(commands: &mut Commands, race: &Race, _library: &Library, finishes:
                 let rest = Quat::from_rotation_x(-model.steering.1);
                 body.spawn((SteeringWheel(i, rest), Transform::from_translation(model.steering.0).with_rotation(rest), Visibility::default()))
                     .with_children(|p| attach(p, Bone::Steering));
+                for p in &model.tails {
+                    body.spawn((Transform::from_translation(*p), super::glints::Glint { light: Vec3::new(1.0, 0.03, 0.015) * 34.0, radius: 0.09, kart: Some(i) }));
+                }
                 // Two lamps for the player, one in the middle for each of the others
                 let middle = [model.lamps.iter().sum::<Vec3>() / model.lamps.len().max(1) as f32];
                 {
@@ -730,6 +757,58 @@ pub fn spawn(commands: &mut Commands, race: &Race, _library: &Library, finishes:
 
 #[derive(Component)]
 pub struct Beam(usize);
+
+/// The dark patch under a vehicle: whatever the weather and the hour, it keeps it on the ground
+#[derive(Component)]
+pub(crate) struct Shade(usize);
+
+fn shade(model: &Model) -> Shape {
+    let reach = model.wheels.iter().fold(Vec2::ZERO, |r, w| r.max(Vec2::new(w.at.x.abs() + w.width * 0.5, w.at.z.abs() + w.radius * 0.5)));
+    let (cols, rows) = (26usize, 36usize);
+    let size = reach + Vec2::splat(0.55);
+    let mut s = Shape::default();
+    for j in 0..=rows {
+        for i in 0..=cols {
+            let p = Vec2::new(i as f32 / cols as f32 * 2.0 - 1.0, j as f32 / rows as f32 * 2.0 - 1.0) * size;
+            // Under the floor, soft towards the outside
+            let out = (p.abs() - reach * Vec2::new(0.8, 0.86)).max(Vec2::ZERO).length();
+            let floor = 0.62 * smoothstep(0.62, 0.0, out);
+            // Where the tyres touch, almost black
+            let touch = model.wheels.iter().fold(0.0f32, |a, w| {
+                let d = (p - w.at.xz()).abs() - Vec2::new(w.width * 0.42, 0.10);
+                a.max(smoothstep(0.17, -0.02, d.max(Vec2::ZERO).length()))
+            });
+            let edge = smoothstep(1.0, 0.8, (p / size).abs().max_element());
+            s.vertex(v(p.x, 0.0, p.y), Vec3::Y, Vec2::ZERO, Vec4::new(0.0, 0.0, 0.0, floor.max(touch * 0.88) * edge));
+        }
+    }
+    let row = cols as u32 + 1;
+    for j in 0..rows as u32 {
+        for i in 0..cols as u32 {
+            let a = j * row + i;
+            s.quad(a, a + row, a + row + 1, a + 1);
+        }
+    }
+    s
+}
+
+/// Lays the patches on the road, fainter and wider as the vehicle leaves the ground
+pub fn cast(race: Option<Res<Race>>, roots: Query<(&KartRoot, &Transform, &Visibility), Without<Shade>>, mut shades: Query<(&Shade, &mut Transform, &mut Visibility), Without<KartRoot>>) {
+    let Some(race) = race else { return };
+    let track = &race.world.track;
+    for (shade, mut at, mut visible) in &mut shades {
+        let Some((_, root, shown)) = roots.iter().find(|r| r.0 .0 == shade.0) else { continue };
+        let b = &race.world.karts[shade.0].body;
+        let pos = race.pose(shade.0).pos;
+        let ground = if b.airborne || b.falling { track.frame(b.t).pos.y.min(pos.y) } else { pos.y };
+        let height = pos.y - ground;
+        let ahead = (root.rotation * Vec3::Z).with_y(0.0).normalize_or(Vec3::Z);
+        let up = if b.airborne { track.frame(b.t).tangent.cross(track.frame(b.t).left).normalize_or(Vec3::Y) } else { b.normal };
+        let up = if up.y < 0.0 { -up } else { up };
+        *at = Transform::from_translation(pos.with_y(ground) + up * 0.022).looking_to(-(ahead - up * ahead.dot(up)), up).with_scale(Vec3::splat(1.0 + height * 0.12));
+        visible.set_if_neq(if b.falling || height > 2.2 || *shown == Visibility::Hidden { Visibility::Hidden } else { Visibility::Inherited });
+    }
+}
 
 /// Places the vehicles between two steps of the simulation
 pub fn pose(
@@ -817,7 +896,7 @@ pub fn pose(
     let inside = race.world.track.in_tunnel(karts[0].body.t);
     for (beam, mut light, mut visible) in &mut beams {
         let night = daylight.night > 0.5;
-        light.intensity = if night { 110_000.0 } else { 400_000.0 };
+        light.intensity = if night { 190_000.0 } else { 400_000.0 };
         visible.set_if_neq(if night || (inside && beam.0 == 0) { Visibility::Inherited } else { Visibility::Hidden });
     }
 }

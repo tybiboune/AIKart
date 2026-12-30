@@ -14,6 +14,44 @@ use bevy::post_process::motion_blur::MotionBlur;
 use bevy::prelude::*;
 use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 
+/// The settings of the picture as a whole: how the light of the scene becomes the colours of the screen
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct Look {
+    /// Tone curve: 0 AgX, 1 ACES, 2 Tony McMapface, 3 Khronos neutral, 4 Blender filmic
+    pub curve: f32,
+    /// Correction of the exposure, in stops: more is darker
+    pub darker: f32,
+    pub saturation: f32,
+    pub contrast: f32,
+    pub warmth: f32,
+    /// Thickness of the air, 1 on Earth: a thin air has a deep sky and clear distances
+    pub air: f32,
+    /// How much of the sky a polarising filter takes away, high above the horizon
+    pub filter: f32,
+    /// Strength of the light that the ground sends back into the shade
+    pub fill: f32,
+}
+impl Default for Look {
+    fn default() -> Self {
+        Self { curve: 2.0, darker: 0.3, saturation: 1.35, contrast: 1.06, warmth: 0.0, air: 0.6, filter: 0.45, fill: 5.5 }
+    }
+}
+impl Look {
+    pub fn from_values(v: [f32; 8]) -> Self {
+        let [curve, darker, saturation, contrast, warmth, air, filter, fill] = v;
+        Self { curve, darker, saturation, contrast, warmth, air, filter, fill }
+    }
+    fn tone_curve(&self) -> Tonemapping {
+        match self.curve as u32 {
+            1 => Tonemapping::AcesFitted,
+            2 => Tonemapping::TonyMcMapface,
+            3 => Tonemapping::KhronosPbrNeutral,
+            4 => Tonemapping::BlenderFilmic,
+            _ => Tonemapping::AgX,
+        }
+    }
+}
+
 #[derive(Component, Default)]
 pub struct Chase {
     heading: Vec3,
@@ -64,10 +102,11 @@ pub fn spawn(mut commands: Commands, script: Res<crate::capture::Script>, canvas
         ),
         (
             TemporalAntiAliasing::default(),
-            MotionBlur { shutter_angle: 0.35, samples: 7 },
+            MotionBlur { shutter_angle: 0.08, samples: 7 },
             Bloom { intensity: 0.12, ..Bloom::NATURAL },
             Tonemapping::AgX,
             DebandDither::Enabled,
+            super::lens::Lens::default(),
             ColorGrading {
                 global: ColorGradingGlobal { exposure: 0.0, post_saturation: 1.18, ..default() },
                 shadows: ColorGradingSection { contrast: 1.05, saturation: 0.87, ..default() },
@@ -87,6 +126,7 @@ pub fn spawn(mut commands: Commands, script: Res<crate::capture::Script>, canvas
             "bloom" => c.remove::<Bloom>(),
             "ssao" => c.remove::<ScreenSpaceAmbientOcclusion>(),
             "ssr" => c.remove::<ScreenSpaceReflections>(),
+            "lens" => c.remove::<super::lens::Lens>(),
             "contact" => c.remove::<ContactShadows>(),
             "fog" => c.remove::<VolumetricFog>(),
             "sky" => c.remove::<(AtmosphereSettings, AtmosphereEnvironmentMapLight)>(),
@@ -101,11 +141,12 @@ pub fn chase(
     view: Res<View>,
     daylight: Res<Daylight>,
     time: Res<Time>,
-    mut camera: Single<(&mut Transform, &mut Projection, &mut Chase, &mut Exposure, Option<&mut ScreenSpaceReflections>, &mut ColorGrading, &mut DistanceFog)>,
+    mut camera: Single<(&mut Transform, &mut Projection, &mut Chase, &mut Exposure, Option<&mut ScreenSpaceReflections>, &mut ColorGrading, &mut DistanceFog, &mut Tonemapping)>,
     haze: Res<super::Haze>,
+    look: Res<Look>,
 ) {
     let Some(race) = race else { return };
-    let (at, projection, chase, exposure, mirrors, grading, fog) = &mut *camera;
+    let (at, projection, chase, exposure, mirrors, grading, fog, tone) = &mut *camera;
     let chase = &mut **chase;
     let dt = time.delta_secs().min(0.1);
     let world = &race.world;
@@ -149,8 +190,8 @@ pub fn chase(
     chase.tunnel = lerp(chase.tunnel, inside, ease(3.0));
     chase.fov = lerp(chase.fov, 60.0 + pace.min(1.2) * 11.0 + boost * 14.0, ease(6.0));
 
-    let distance = lerp(view.distance, 4.8, chase.tunnel) - boost * 0.7;
-    let height = lerp(0.9 + view.distance * 0.27, 2.2, chase.tunnel);
+    let distance = lerp(view.distance, 4.4, chase.tunnel) - boost * 0.7;
+    let height = lerp(0.85 + view.distance * 0.25, 2.0, chase.tunnel);
     let now = time.elapsed_secs();
     let tremor = Vec3::new((now * 61.0).sin() + (now * 37.0).sin(), (now * 53.0).sin() + (now * 71.0).cos(), 0.0) * 0.022 * chase.shake;
     let across = Vec3::Y.cross(chase.heading);
@@ -171,10 +212,20 @@ pub fn chase(
         let wet = world.weather.wet;
         mirrors.max_perceptual_roughness = lerp(0.16, 0.38, wet)..lerp(0.24, 0.5, wet);
     }
-    // Eyes lose their colours in the dark
-    grading.global.post_saturation = lerp(1.14, 0.8, daylight.night);
-    let dim = smoothstep(0.5, 1.0, world.weather.sky.cloud) * 2.1;
-    exposure.ev100 = lerp(daylight.ev100 - dim * (1.0 - daylight.night), 11.2 - daylight.night * 6.9, chase.tunnel);
+    grading.global.post_saturation = look.saturation * lerp(1.0, 0.86, daylight.night);
+    grading.global.temperature = look.warmth * (1.0 - daylight.night);
+    // The shade keeps to greys instead of the blue of the sky
+    grading.shadows.saturation = lerp(0.62, 0.87, daylight.night);
+    grading.shadows.contrast = look.contrast;
+    grading.midtones.contrast = look.contrast;
+    grading.highlights.contrast = lerp(1.0, look.contrast, 0.5);
+    let curve = look.tone_curve();
+    if **tone != curve {
+        **tone = curve;
+    }
+    let dim = smoothstep(0.5, 1.0, world.weather.sky.cloud).max(super::sky::overcast(&world.weather.sky)) * 2.1;
+    exposure.ev100 = lerp(daylight.ev100 - dim * (1.0 - daylight.night), 11.2 - daylight.night * 6.4, chase.tunnel);
+    exposure.ev100 += look.darker * (1.0 - daylight.night) * (1.0 - chase.tunnel);
     let seen = haze.0 * exposure.exposure();
     fog.color = Color::linear_rgb(seen.x, seen.y, seen.z);
     fog.falloff = FogFalloff::Exponential { density: haze.1 };

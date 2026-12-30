@@ -6,6 +6,7 @@ pub mod country;
 pub mod fx;
 pub mod kart;
 pub mod land;
+pub mod lens;
 pub mod life;
 pub mod masonry;
 pub mod materials;
@@ -14,7 +15,10 @@ pub mod powers;
 pub mod props;
 pub mod road;
 pub mod shape;
+pub mod glints;
+pub mod rock;
 pub mod site;
+pub mod street;
 pub mod sky;
 pub mod textures;
 pub mod village;
@@ -84,6 +88,8 @@ impl Plugin for GraphicsPlugin {
         bevy::asset::embedded_asset!(app, "shaders/rain.wesl");
         bevy::asset::embedded_asset!(app, "shaders/water.wesl");
         bevy::asset::embedded_asset!(app, "shaders/foliage.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/lens.wesl");
+        app.add_plugins(bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin::<lens::Lens>::default());
         let shaders = Shaders::default();
         if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
             render.insert_resource(shaders.clone()).add_systems(bevy::render::Render, count_shaders.in_set(bevy::render::RenderSystems::Cleanup));
@@ -96,6 +102,7 @@ impl Plugin for GraphicsPlugin {
             .init_resource::<Redress>()
             .init_resource::<WorldClimate>()
             .init_resource::<Haze>()
+            .init_resource::<camera::Look>()
             .init_resource::<sky::Daylight>()
             .init_resource::<fx::Effects>()
             .add_plugins((
@@ -111,14 +118,14 @@ impl Plugin for GraphicsPlugin {
                 MaterialPlugin::<sky::CloudMaterial>::default(),
             ))
             .add_systems(Update, sky::clear_sky.run_if(|s: Res<crate::capture::Script>| s.off.iter().any(|o| o == "clouds")))
-            .add_systems(Update, spare_reflections)
+            .add_systems(Update, (spare_reflections, lens::update.after(camera::chase), glints::update.after(camera::chase)))
             .add_systems(Startup, (prepare, camera::spawn, fx::setup).chain())
             .add_systems(
                 Update,
                 (
                     build_level.run_if(resource_exists_and_changed::<Race>),
                     redress.run_if(resource_exists_and_changed::<Redress>),
-                    (kart::pose, camera::chase, plants::mow, sky::follow_weather, props::animate, powers::animate, life::animate, village::animate, country::vehicles, country::creatures, fx::update).chain(),
+                    (kart::pose, kart::cast, camera::chase, plants::mow, sky::follow_weather, props::animate, powers::animate, life::animate, village::animate, country::vehicles, country::creatures, fx::update).chain(),
                     (weather_materials::<GroundMaterial>, weather_materials::<RoadMaterial>, weather_materials::<GrassMaterial>, weather_materials::<WaterMaterial>, weather_materials::<FoliageMaterial>, weather_materials::<BuildingMaterial>),
                 )
                     .chain()
@@ -170,7 +177,7 @@ fn build_level(
     mut roads: ResMut<Assets<RoadMaterial>>,
     mut clouds: ResMut<Assets<sky::CloudMaterial>>,
     (mut grass, mut foliage, mut water): (ResMut<Assets<GrassMaterial>>, ResMut<Assets<FoliageMaterial>>, ResMut<Assets<WaterMaterial>>),
-    (mut mediums, script, mut buildings): (ResMut<Assets<ScatteringMedium>>, Res<crate::capture::Script>, ResMut<Assets<BuildingMaterial>>),
+    (mut mediums, script, mut buildings, look): (ResMut<Assets<ScatteringMedium>>, Res<crate::capture::Script>, ResMut<Assets<BuildingMaterial>>, Res<camera::Look>),
 ) {
     if *built == race.id {
         return;
@@ -208,7 +215,7 @@ fn build_level(
     if on("life") {
         life::spawn(&mut commands, &race, &finishes, &mut meshes, &mut standard);
     }
-    sky::spawn(&mut commands, &race, &library, &mut mediums, &mut meshes, &mut clouds);
+    sky::spawn(&mut commands, &race, &library, &look, &mut mediums, &mut meshes, &mut clouds);
     info!("level built in {:.2} s", start.elapsed().as_secs_f32());
 }
 

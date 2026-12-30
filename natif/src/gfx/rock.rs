@@ -1,0 +1,239 @@
+//! Cliffs seen from close by: the steep parts of the land near the road get a skin of fractured blocks,
+//! with grass on their ledges, and the drop on the other side gets a crash barrier.
+
+use super::masonry::*;
+use super::shape::Shape;
+use aikart_sim::noise::{fbm, lerp, smoothstep};
+use aikart_sim::terrain::{parallel_rows, Terrain, GROUND_CELL};
+use aikart_sim::track::{wrap, Track, SHOULDER_WIDTH};
+use bevy::prelude::*;
+
+/// Parts of a cell of the land, on each side
+const FINE: usize = 5;
+/// Cells on the side of a piece
+const PIECE: usize = 12;
+/// The skin stops this far from the road
+const REACH: f32 = 62.0;
+
+fn hash(p: IVec3, seed: u32) -> Vec3 {
+    let mut h = (p.x as u32).wrapping_mul(0x8da6_b343) ^ (p.y as u32).wrapping_mul(0xd816_3841) ^ (p.z as u32).wrapping_mul(0xcb1a_b31f) ^ seed.wrapping_mul(0x9e37_79b9);
+    let mut next = || {
+        h ^= h >> 15;
+        h = h.wrapping_mul(0x2c1b_3c6d);
+        h ^= h >> 12;
+        h = h.wrapping_mul(0x297a_2d39);
+        h ^= h >> 15;
+        (h & 0xff_ffff) as f32 / 16_777_216.0
+    };
+    Vec3::new(next(), next(), next())
+}
+
+/// How far a block stands out at `p`, about 0..1, and the depth of the joint around it, 0..1
+fn blocks(p: Vec3, seed: u32) -> (f32, f32) {
+    let cell = p.floor().as_ivec3();
+    let (mut first, mut second) = ((f32::MAX, Vec3::ZERO, IVec3::ZERO), f32::MAX);
+    for z in -1..=1 {
+        for y in -1..=1 {
+            for x in -1..=1 {
+                let c = cell + IVec3::new(x, y, z);
+                let to = c.as_vec3() + 0.12 + hash(c, seed) * 0.76 - p;
+                // Between the round and the square: faces rather flat, corners broken
+                let a = to.abs();
+                let d = to.length() * 0.55 + a.max_element() * 0.45;
+                if d < first.0 {
+                    second = first.0;
+                    first = (d, to, c);
+                } else if d < second {
+                    second = d;
+                }
+            }
+        }
+    }
+    let r = hash(first.2, seed ^ 0x55aa);
+    let tilt = first.1.dot((r - 0.5) * 1.5);
+    let joint = smoothstep(0.13, 0.0, second - first.0);
+    (r.x * 0.75 + tilt, joint)
+}
+
+/// What the rock adds to the smooth land, in metres, along its normal, and how much light its joints lose
+fn broken(p: Vec3, seed: u32) -> (f32, f32) {
+    // The beds of the rock lean a little, its joints run almost upright
+    let q = Vec3::new(p.x * 0.94 + p.y * 0.16, p.y, p.z * 0.96 - p.y * 0.12);
+    let warp = Vec3::new(fbm(p.x / 9.0, p.z / 9.0 + p.y / 7.0, 5, 2), fbm(p.z / 8.0, p.y / 8.0, 6, 2), fbm(p.y / 9.0, p.x / 9.0, 7, 2)) * 0.5;
+    let (big, wide) = blocks(q / Vec3::new(4.6, 5.8, 4.6) + warp, seed);
+    let (small, thin) = blocks(q / Vec3::new(1.7, 2.1, 1.7) + warp * 1.4, seed ^ 0x3c);
+    (big * 1.75 - wide * 0.95 + small * 0.55 - thin * 0.34, (wide * 0.72).max(thin * 0.5))
+}
+
+/// Pieces of cliff: their mesh, in world coordinates
+pub fn cliffs(track: &Track, terrain: &Terrain) -> Vec<Shape> {
+    let row = terrain.segments + 1;
+    let half = track.width() / 2.0;
+    let side = terrain.size / 2.0;
+    let near = half + SHOULDER_WIDTH + 0.45;
+    // How rocky and how steep a vertex of the land is
+    let bare = |ix: usize, iz: usize| -> f32 {
+        let i = iz * row + ix;
+        let d = terrain.distance[i];
+        if d > REACH || d < near {
+            return 0.0;
+        }
+        let steep = 1.0 - terrain.normal_at_vertex(ix, iz).y;
+        // Away from the roads that are cut into the rock, only what stands beside the road
+        let (x, z) = (ix as f32 * GROUND_CELL - side, iz as f32 * GROUND_CELL - side);
+        let reach = if d > 30.0 && track.cliff(track.closest(x, z).0).0 <= 0.0 { 40.0 } else { REACH };
+        smoothstep(0.3, 0.7, terrain.splat[i].w) * smoothstep(0.14, 0.3, steep) * smoothstep(reach, reach - 12.0, d)
+    };
+    let count = terrain.segments / PIECE;
+    let seed = terrain.seed as u32;
+    parallel_rows(count, |pz| {
+        let mut out = vec![];
+        for px in 0..count {
+            let (x0, z0) = (px * PIECE, pz * PIECE);
+            let weights: Vec<f32> = (0..=PIECE).flat_map(|j| (0..=PIECE).map(move |i| (i, j))).map(|(i, j)| bare(x0 + i, z0 + j)).collect();
+            if weights.iter().all(|w| *w < 0.03) {
+                continue;
+            }
+            let at = |i: usize, j: usize| weights[j * (PIECE + 1) + i];
+            let fine = PIECE * FINE;
+            let mut s = Shape::default();
+            // One more ring of points around, so that the normals of neighbouring pieces agree
+            let wide = fine + 3;
+            let point = |a: i32, b: i32| -> (Vec3, f32, f32) {
+                let (u, v) = (a as f32 / FINE as f32, b as f32 / FINE as f32);
+                let (x, z) = ((x0 as f32 + u) * GROUND_CELL - side, (z0 as f32 + v) * GROUND_CELL - side);
+                let (i, j) = ((u.floor().max(0.0) as usize).min(PIECE - 1), (v.floor().max(0.0) as usize).min(PIECE - 1));
+                let (fu, fv) = ((u - i as f32).clamp(0.0, 1.0), (v - j as f32).clamp(0.0, 1.0));
+                let w = lerp(lerp(at(i, j), at(i + 1, j), fu), lerp(at(i, j + 1), at(i + 1, j + 1), fu), fv);
+                let p = Vec3::new(x, terrain.height(x, z), z);
+                if w < 0.004 {
+                    return (p - Vec3::Y * 0.3, 0.0, 0.0);
+                }
+                let n = terrain.normal(x, z);
+                let (relief, dark) = broken(p, seed);
+                let mut out = relief * smoothstep(0.0, 0.5, w) - 0.28 * (1.0 - smoothstep(0.02, 0.3, w));
+                // Never over the road
+                let room = track.closest(x, z).1 - near;
+                out = out.min(room.max(0.0) / n.with_y(0.0).length().max(0.2));
+                (p + n * out, w, dark * smoothstep(0.1, 0.5, w))
+            };
+            let grid: Vec<(Vec3, f32, f32)> = (-1..=fine as i32 + 1).flat_map(|b| (-1..=fine as i32 + 1).map(move |a| (a, b))).map(|(a, b)| point(a, b)).collect();
+            let g = |a: usize, b: usize| grid[b * wide + a];
+            for b in 1..=fine + 1 {
+                for a in 1..=fine + 1 {
+                    let (p, _, dark) = g(a, b);
+                    let n = (g(a, b + 1).0 - g(a, b - 1).0).cross(g(a + 1, b).0 - g(a - 1, b).0).normalize_or(Vec3::Y);
+                    // Earth and grass on the ledges
+                    let patch = fbm(p.x / 4.0, p.z / 4.0, terrain.seed + 61, 2) * 0.16;
+                    let green = smoothstep(0.7, 0.86, n.y + patch);
+                    let meadow = smoothstep(-0.1, 0.3, fbm(p.x / 21.0, p.z / 21.0, terrain.seed + 31, 2));
+                    let soil = smoothstep(0.58, 0.72, n.y + patch) * (1.0 - green) * 0.6;
+                    s.vertex(p, n, Vec2::ZERO, Vec4::new(green * (1.0 - meadow), green * meadow, soil, (1.0 - green - soil).max(0.0)) * (1.0 - dark * (1.0 - green * 0.6)));
+                }
+            }
+            let line = fine as u32 + 1;
+            for b in 0..fine {
+                for a in 0..fine {
+                    let w = [(a, b), (a + 1, b), (a, b + 1), (a + 1, b + 1)].iter().map(|(i, j)| g(i + 1, j + 1).1).fold(0.0f32, f32::max);
+                    if w < 0.004 {
+                        continue;
+                    }
+                    let i = b as u32 * line + a as u32;
+                    // The shorter diagonal keeps the edges of the blocks sharp
+                    let (p, q, r, t) = (g(a + 1, b + 1).0, g(a + 2, b + 1).0, g(a + 1, b + 2).0, g(a + 2, b + 2).0);
+                    if p.distance_squared(t) < q.distance_squared(r) {
+                        s.triangle(i, i + line, i + line + 1);
+                        s.triangle(i, i + line + 1, i + 1);
+                    } else {
+                        s.triangle(i, i + line, i + 1);
+                        s.triangle(i + 1, i + line, i + line + 1);
+                    }
+                }
+            }
+            if !s.indices.is_empty() {
+                out.push(s.compact());
+            }
+        }
+        out
+    })
+}
+
+impl Shape {
+    /// Without the points that no triangle uses
+    fn compact(self) -> Shape {
+        let mut place = vec![u32::MAX; self.vertices.len()];
+        let mut out = Shape::default();
+        for i in self.indices {
+            let to = &mut place[i as usize];
+            if *to == u32::MAX {
+                *to = out.vertices.len() as u32;
+                out.vertices.push(self.vertices[i as usize]);
+            }
+            out.indices.push(*to);
+        }
+        out
+    }
+}
+
+/// Steel crash barrier on posts, along the drop
+pub fn barriers(track: &Track) -> Vec<Shape> {
+    let steel = hex(0xb9bfc4, METAL);
+    let post = hex(0x8f969b, METAL);
+    let x0 = track.width() / 2.0 + SHOULDER_WIDTH + 0.12;
+    // The W of the rail, from bottom to top: (out of the road, height)
+    let profile = [(0.055, 0.42), (0.0, 0.46), (0.0, 0.50), (0.075, 0.565), (0.075, 0.605), (0.0, 0.67), (0.0, 0.71), (0.055, 0.75)];
+    let mut out = vec![];
+    for c in &track.cliffs {
+        let metres = c.len * track.length;
+        let steps = (metres / 1.3).ceil() as usize;
+        let side = -c.side;
+        let mut s = Shape::default();
+        for k in 0..steps {
+            let (ta, tb) = (wrap(c.start + c.len * k as f32 / steps as f32), wrap(c.start + c.len * (k + 1) as f32 / steps as f32));
+            // It rises from the ground at both ends
+            let up = |k: usize| smoothstep(0.0, 4.0, (k.min(steps - k)) as f32 * 1.3);
+            let p = |t: f32, k: usize, q: (f32, f32)| track.road_point(t, (x0 + q.0) * side) + Vec3::Y * (q.1 - 0.2 - 0.62 * (1.0 - up(k)));
+            for q in profile.windows(2) {
+                let quad = [p(ta, k, q[0]), p(tb, k + 1, q[0]), p(tb, k + 1, q[1]), p(ta, k, q[1])];
+                let uv = [Vec2::ZERO; 4];
+                s.face(quad, uv, steel);
+                s.face([quad[1], quad[0], quad[3], quad[2]], uv, steel * Vec4::new(0.75, 0.75, 0.75, 1.0));
+            }
+            if k % 2 == 0 {
+                let f = track.frame(ta);
+                let foot = track.road_point(ta, (x0 + 0.17) * side) - Vec3::Y * (0.62 * (1.0 - up(k)));
+                let t = Transform::from_translation(foot).with_rotation(Quat::from_rotation_y(f.heading.x.atan2(f.heading.z)));
+                s.beam(Vec3::new(0.12, 1.5, 0.1), t * at(0.0, -0.22, 0.0), post);
+                s.beam(Vec3::new(0.14, 0.2, 0.09), t * at(-0.08 * side, 0.39, 0.0), post);
+            }
+            if s.vertices.len() > 4000 {
+                out.push(std::mem::take(&mut s));
+            }
+        }
+        if !s.is_empty() {
+            out.push(s);
+        }
+    }
+    out
+}
+
+/// Cushions of flowers and grass on the ledges and at the foot of the cliffs: foot, normal, size
+pub fn ledges(track: &Track, terrain: &Terrain, seed: u32) -> Vec<(Vec3, f32)> {
+    let mut rng = aikart_sim::rng::Rng::new(seed ^ 0x77ab);
+    let mut out = vec![];
+    for c in &track.cliffs {
+        let metres = c.len * track.length;
+        let mut s = 6.0;
+        while s < metres - 6.0 {
+            let t = wrap(c.start + s / track.length);
+            let f = track.frame(t);
+            for _ in 0..2 {
+                let away = track.width() / 2.0 + SHOULDER_WIDTH + 0.5 + rng.f() * rng.f() * 5.0;
+                let p = f.pos + f.left * c.side * away + f.heading * rng.centered() * 2.0;
+                out.push((Vec3::new(p.x, terrain.height(p.x, p.z), p.z), rng.range(0.22, 0.5)));
+            }
+            s += rng.range(1.0, 2.4);
+        }
+    }
+    out
+}

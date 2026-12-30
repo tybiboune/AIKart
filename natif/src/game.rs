@@ -47,7 +47,7 @@ pub struct View {
 }
 impl Default for View {
     fn default() -> Self {
-        Self { kart: 0, distance: 7.5, snap: false, fixed: None, alone: false }
+        Self { kart: 0, distance: 5.4, snap: false, fixed: None, alone: false }
     }
 }
 
@@ -66,12 +66,12 @@ pub struct Happened(pub Vec<Event>);
 pub fn circuit(number: u32) -> (u32, f32, f32) {
     match number {
         1 => (3, 28.0, 160.0),
-        2 => (3, 14.0, 120.0),
+        2 => (3, 20.0, 120.0),
         3 => (4, 40.0, 70.0),
-        4 => (4, 6.0, 220.0),
+        4 => (4, 17.0, 220.0),
         5 => (5, 18.0, 30.0),
         6 => (3, 32.0, 200.0),
-        7 => (3, 12.0, 100.0),
+        7 => (3, 27.0, 40.0),
         9 => (1, 30.0, 150.0),
         _ => (2, 26.0, 140.0),
     }
@@ -83,7 +83,7 @@ pub fn daylight(elevation: f32, azimuth: f32, night: bool) -> Daylight {
         elevation: elevation.to_radians(),
         azimuth: azimuth.to_radians(),
         night: night as u32 as f32,
-        ev100: if night { 1.5 } else { 11.0 + 3.2 * height.powf(0.6) },
+        ev100: if night { 2.3 } else { 11.0 + 3.2 * height.powf(0.6) },
     }
 }
 

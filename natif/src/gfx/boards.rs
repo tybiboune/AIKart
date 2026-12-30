@@ -34,7 +34,7 @@ pub fn plan(track: &Track, terrain: &Terrain, site: &mut Site) {
     for k in 2..steps {
         let along = k as f32 * 14.0;
         let t = along / track.length;
-        if along - last < 85.0 || (-3..=3).any(|d| track.walled(wrap(t + d as f32 * 9.0 / track.length))) {
+        if along - last < 85.0 || (-3..=3).any(|d| { let near = wrap(t + d as f32 * 11.0 / track.length); track.walled(near) || track.street_level(near) > 0.0 || track.cliff(near).0 > 0.0 }) {
             continue;
         }
         let f = track.frame(t);
@@ -172,7 +172,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, library: &Librar
             let near_line = along < 62.0 || along > track.length - 46.0;
             let far = (along / 145.0).fract() < 0.17 && ((along / 145.0) as usize + (side > 0.0) as usize) % 2 == 0;
             let straight = track.frame(a).heading.dot(track.frame(wrap(a + 12.0 / track.length)).heading) > 0.965;
-            if !(near_line || far && straight) || track.walled(a) || track.walled(b) || site.lamps.iter().any(|l| l.translation.distance(track.road_point(a, half * side)) < 5.5) {
+            if !(near_line || far && straight) || track.walled(a) || track.walled(b) || track.street_level(a) > 0.0 || track.street_level(b) > 0.0 || track.cliff(a).0 > 0.0 || track.cliff(b).0 > 0.0 || site.lamps.iter().any(|l| l.translation.distance(track.road_point(a, half * side)) < 5.5) {
                 continue;
             }
             // Nothing across the feet of the gantry

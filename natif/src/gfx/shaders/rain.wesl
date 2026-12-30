@@ -31,10 +31,10 @@ fn vertex(in: Drop) -> Out {
     let snow = settings.fall.y;
     let side = settings.fall.z;
     let time = globals.time;
-    var velocity = settings.wind.xyz + vec3(0.0, mix(-13.0 - in.random.w * 3.0, -1.5 - in.random.w * 0.8, snow), 0.0);
+    var velocity = settings.wind.xyz + vec3(0.0, mix(-13.0 - in.random.w * 3.0, -1.3 - in.random.w * 1.3, snow), 0.0);
     var place = in.random.xyz * side + velocity * time;
     // Flakes wander
-    place += vec3(sin(time * 1.3 + in.random.x * 60.0), 0.0, cos(time * 1.1 + in.random.y * 60.0)) * 0.45 * snow;
+    place += vec3(sin(time * 1.3 + in.random.x * 60.0), 0.0, cos(time * 1.1 + in.random.y * 60.0)) * 0.7 * snow;
     let eye = view.world_position;
     let centre = (fract((place - eye) / side) - 0.5) * side + eye;
 
@@ -42,17 +42,19 @@ fn vertex(in: Drop) -> Out {
     let relative = velocity - settings.speed.xyz * 0.6;
     let to = centre - eye;
     let distance = max(length(to), 0.01);
-    let streak = relative * mix(0.022, 0.006, snow);
+    let streak = relative * mix(0.024, 0.007, snow);
     let along = normalize(relative);
     let across = normalize(cross(along, to / distance));
-    let thin = max(mix(0.0028, 0.016, snow), distance * 0.0006);
+    // Flakes of every size, a few big ones made of many
+    let grown = 0.010 + 0.034 * pow(fract(in.random.y * 13.7 + in.random.z * 5.3), 3.0);
+    let thin = max(mix(0.0030, grown, snow), distance * mix(0.00062, 0.0011, snow));
     let half = max(length(streak) * 0.5, thin);
     let world = centre + along * in.position.y * half + across * in.position.x * thin;
     out.position = position_world_to_clip(world);
     out.corner = in.position.xy;
     let rank = fract(in.random.w * 7.31 + in.random.x * 3.1);
     let shown = step(rank, settings.fall.x);
-    out.alpha = shown * smoothstep(0.6, 2.0, distance) * smoothstep(side * 0.5, side * 0.32, distance) * mix(0.26, 0.9, snow);
+    out.alpha = shown * smoothstep(mix(1.0, 0.5, snow), mix(3.6, 1.6, snow), distance) * smoothstep(side * 0.5, side * 0.32, distance) * mix(0.42, 1.0, snow);
     if shown < 0.5 { out.position = vec4(0.0, 0.0, -1.0, 1.0); }
     return out;
 }

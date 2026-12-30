@@ -989,7 +989,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, meshes: &mut Ass
         let f = track.frame(t);
         let p = f.pos + f.left * rng.sign() * (track.width() / 2.0 + SHOULDER_WIDTH + rng.range(1.5, 8.0));
         let y = terrain.ground(track, p.x, p.z);
-        if spots.len() < 10 && !track.walled(t) && y > WATER_LEVEL + 0.5 && (y - f.pos.y).abs() < 4.0 && spots.iter().all(|s| s.distance(p) > 30.0) && site.clear.iter().all(|c| c.0.distance(p.xz()) > c.1 + 1.0) {
+        if spots.len() < 10 && !track.walled(t) && track.street_level(t) <= 0.0 && y > WATER_LEVEL + 0.5 && (y - f.pos.y).abs() < 4.0 && spots.iter().all(|s| s.distance(p) > 30.0) && site.clear.iter().all(|c| c.0.distance(p.xz()) > c.1 + 1.0) {
             spots.push(Vec3::new(p.x, y, p.z));
         }
     }
