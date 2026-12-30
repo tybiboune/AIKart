@@ -279,7 +279,7 @@ impl Profile {
 
     /// Name under which the records of a circuit are kept; none for a circuit drawn at random
     pub fn track_key(level: &LevelSpec) -> Option<String> {
-        (level.number <= super::track::LAST_PREDEFINED && level.kind == LevelKind::Circuit).then(|| level.number.to_string())
+        ((level.number <= super::track::LAST_PREDEFINED || level.number == super::track::CROSSING) && level.kind == LevelKind::Circuit).then(|| level.number.to_string())
     }
     pub fn ghost(&self, level: &LevelSpec) -> Option<Ghost> {
         let r = self.records.get(&Self::track_key(level)?)?;

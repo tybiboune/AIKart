@@ -1,19 +1,20 @@
 //! The land around the circuit: hills, ridges, lakes, always below the road; ground types per vertex.
 use super::noise::{fbm, lerp, smoothstep};
 use super::rng::Rng;
-use super::track::{Layout, ROAD_LIFT, SHOULDER_WIDTH, Style, TERRAIN_SIZE, Track};
+use super::track::{Layout, ROAD_LIFT, SHOULDER_WIDTH, Style, TERRAIN_SIZE, Track, wrap};
 use glam::{Vec3, Vec4};
 
 pub const WATER_LEVEL: f32 = -2.2;
 pub const OUTER_Y: f32 = -0.6;
-pub const SEGMENTS: usize = 600;
-pub const GROUND_CELL: f32 = TERRAIN_SIZE / SEGMENTS as f32;
-const HALF: f32 = TERRAIN_SIZE / 2.0;
+pub const GROUND_CELL: f32 = TERRAIN_SIZE / 600.0;
 /// The ground never comes closer than this below the road surface
 const ROAD_CLEARANCE: f32 = 1.0;
 
 pub struct Terrain {
     pub seed: i32,
+    /// Side of the square, in metres and in cells
+    pub size: f32,
+    pub segments: usize,
     pub heights: Vec<f32>,
     /// Distance to the centre line of the road
     pub distance: Vec<f32>,
@@ -46,23 +47,39 @@ impl Terrain {
                 Style::Plain => 1.0,
             }
         };
-        let row = SEGMENTS + 1;
+        let size = track.size();
+        let segments = (size / GROUND_CELL).round() as usize;
+        let half = size / 2.0;
+        let row = segments + 1;
         let n = track.samples.len();
         let half_width = track.width() / 2.0;
         let cells = parallel_rows(row, |iz| {
-            let z = iz as f32 * GROUND_CELL - HALF;
+            let z = iz as f32 * GROUND_CELL - half;
             (0..row)
                 .map(|ix| {
-                    let x = ix as f32 * GROUND_CELL - HALF;
+                    let x = ix as f32 * GROUND_CELL - half;
                     let (t, distance) = track.closest(x, z);
                     let i = (t * n as f32).round() as usize % n;
                     let base = if track.bridge[i] { track.lower_y[i] } else { track.samples[i].y };
+                    let base = track.land.as_ref().and_then(|_| track.level_around(x, z)).unwrap_or(base);
                     let near = base - 0.6 + fbm(x * 0.04, z * 0.04, seed + 1, 2) * 1.2;
                     let blend = smoothstep(half_width + 6.0, half_width + 65.0, distance);
-                    let far = if blend > 0.0 { far_height(track, relief, seed, x, z) } else { 0.0 };
+                    let far = match &track.land {
+                        _ if blend <= 0.0 => 0.0,
+                        Some(land) => land.height(x, z),
+                        None => far_height(track, relief, seed, x, z),
+                    };
                     let mut h = lerp(near, far, blend);
+                    if let Some(land) = &track.land {
+                        let clear = smoothstep(half_width + 7.0, half_width + 24.0, distance);
+                        if clear > 0.0 {
+                            h += land.crags(x, z, h) * clear;
+                        }
+                    }
                     let edge = x.abs().max(z.abs());
-                    h = lerp(OUTER_Y, h, 1.0 - smoothstep(HALF - 120.0, HALF - 10.0, edge));
+                    h = h.max(tunnel_hill(track, t, distance, x, z).unwrap_or(h));
+                    let outer = track.land.as_ref().map_or(OUTER_Y, |l| l.outer(x, z));
+                    h = lerp(outer, h, 1.0 - smoothstep(half - 120.0, half - 10.0, edge));
                     (h, distance)
                 })
                 .collect()
@@ -73,11 +90,11 @@ impl Terrain {
         for s in 0..n * 2 {
             let p = track.frame(s as f32 / (n * 2) as f32).pos;
             let limit = p.y - ROAD_CLEARANCE;
-            let lo = |v: f32| (((v - radius + HALF) / GROUND_CELL).floor().max(0.0)) as usize;
-            let hi = |v: f32| (((v + radius + HALF) / GROUND_CELL).ceil() as usize).min(SEGMENTS);
+            let lo = |v: f32| (((v - radius + half) / GROUND_CELL).floor().max(0.0)) as usize;
+            let hi = |v: f32| (((v + radius + half) / GROUND_CELL).ceil() as usize).min(segments);
             for iz in lo(p.z)..=hi(p.z) {
                 for ix in lo(p.x)..=hi(p.x) {
-                    let (vx, vz) = (ix as f32 * GROUND_CELL - HALF, iz as f32 * GROUND_CELL - HALF);
+                    let (vx, vz) = (ix as f32 * GROUND_CELL - half, iz as f32 * GROUND_CELL - half);
                     if (vx - p.x).powi(2) + (vz - p.z).powi(2) <= radius * radius {
                         let h = &mut heights[iz * row + ix];
                         *h = h.min(limit);
@@ -85,19 +102,72 @@ impl Terrain {
                 }
             }
         }
-        let mut terrain = Terrain { seed, heights, distance, splat: vec![] };
+        let mut terrain = Terrain { seed, size, segments, heights, distance, splat: vec![] };
         let splat = parallel_rows(row, |iz| (0..row).map(|ix| terrain.ground_type(ix, iz, half_width)).collect());
         terrain.splat = splat;
         terrain
     }
 
+    /// Grades the land along a line of points (railway, lane): cut where it stands above, raised where it lies below,
+    /// on `flat` metres each side, then sloping. `cut` and `fill` tell which of the two is done at each point.
+    /// The surroundings of the road are left alone.
+    pub fn grade(&mut self, track: &Track, line: &[(Vec3, bool, bool)], flat: f32) {
+        const REACH: f32 = 17.0;
+        let row = self.segments + 1;
+        let keep = track.width() / 2.0 + SHOULDER_WIDTH + 9.0;
+        // Nearest point of the line for each vertex around it
+        let mut near: std::collections::HashMap<usize, (f32, usize)> = Default::default();
+        let index = |v: f32| (v + self.size / 2.0) / GROUND_CELL;
+        for (k, (p, ..)) in line.iter().enumerate() {
+            let span = |v: f32| (index(v - REACH).ceil().max(0.0) as usize, (index(v + REACH).floor().max(0.0) as usize).min(self.segments));
+            let ((x0, x1), (z0, z1)) = (span(p.x), span(p.z));
+            for iz in z0..=z1 {
+                for ix in x0..=x1 {
+                    let (x, z) = (ix as f32 * GROUND_CELL - self.size / 2.0, iz as f32 * GROUND_CELL - self.size / 2.0);
+                    let d = (x - p.x).hypot(z - p.z);
+                    if d > REACH {
+                        continue;
+                    }
+                    let e = near.entry(iz * row + ix).or_insert((d, k));
+                    if d < e.0 {
+                        *e = (d, k);
+                    }
+                }
+            }
+        }
+        let mut touched = vec![];
+        for (i, (d, k)) in near {
+            let (p, cut, fill) = line[k];
+            let out = (d - flat).max(0.0);
+            let away = smoothstep(keep, keep + 6.0, self.distance[i]);
+            let old = self.heights[i];
+            let mut h = old;
+            if cut {
+                h = h.min(p.y + out * 0.95);
+            }
+            if fill {
+                h = h.max(p.y - out * 0.62);
+            }
+            if h != old && away > 0.0 {
+                self.heights[i] = lerp(old, h, away);
+                touched.push(i);
+            }
+        }
+        let half_width = track.width() / 2.0;
+        for i in touched {
+            self.splat[i] = self.ground_type(i % row, i / row, half_width);
+        }
+    }
+
     fn ground_type(&self, ix: usize, iz: usize, half_width: f32) -> Vec4 {
-        let (x, z) = (ix as f32 * GROUND_CELL - HALF, iz as f32 * GROUND_CELL - HALF);
-        let i = iz * (SEGMENTS + 1) + ix;
+        let (x, z) = (ix as f32 * GROUND_CELL - self.size / 2.0, iz as f32 * GROUND_CELL - self.size / 2.0);
+        let i = iz * (self.segments + 1) + ix;
         let h = self.heights[i];
         let seed = self.seed;
         let slope = 1.0 - self.normal_at_vertex(ix, iz).y;
-        let rock = (smoothstep(0.12, 0.3, slope) + smoothstep(20.0, 30.0, h) * 0.8).min(1.0);
+        // Steep slopes are bare, and patches of the heights
+        let bare = h + fbm(x / 48.0, z / 48.0, seed + 27, 3) * 34.0;
+        let rock = (smoothstep(0.12, 0.3, slope) + smoothstep(40.0, 58.0, bare) * smoothstep(0.004, 0.05, slope) * 0.9).min(1.0);
         let shore = 1.0 - smoothstep(WATER_LEVEL + 0.4, WATER_LEVEL + 2.0, h);
         let dirt = smoothstep(0.45, 0.7, fbm(x / 35.0, z / 35.0, seed + 21, 3)) * 0.85;
         let verge = 1.0 - smoothstep(half_width + 0.5, half_width + 4.0, self.distance[i]);
@@ -112,9 +182,9 @@ impl Terrain {
     }
 
     pub fn normal_at_vertex(&self, ix: usize, iz: usize) -> Vec3 {
-        let at = |x: usize, z: usize| self.heights[z * (SEGMENTS + 1) + x];
-        let (x0, x1) = (ix.saturating_sub(1), (ix + 1).min(SEGMENTS));
-        let (z0, z1) = (iz.saturating_sub(1), (iz + 1).min(SEGMENTS));
+        let at = |x: usize, z: usize| self.heights[z * (self.segments + 1) + x];
+        let (x0, x1) = (ix.saturating_sub(1), (ix + 1).min(self.segments));
+        let (z0, z1) = (iz.saturating_sub(1), (iz + 1).min(self.segments));
         Vec3::new(
             (at(x0, iz) - at(x1, iz)) / ((x1 - x0) as f32 * GROUND_CELL),
             1.0,
@@ -123,17 +193,17 @@ impl Terrain {
         .normalize()
     }
 
-    fn cell(x: f32, z: f32) -> Option<(usize, usize, f32, f32)> {
-        let (fx, fz) = ((x + HALF) / GROUND_CELL, (z + HALF) / GROUND_CELL);
-        if fx < 0.0 || fz < 0.0 || fx >= SEGMENTS as f32 || fz >= SEGMENTS as f32 {
+    fn cell(&self, x: f32, z: f32) -> Option<(usize, usize, f32, f32)> {
+        let (fx, fz) = ((x + self.size / 2.0) / GROUND_CELL, (z + self.size / 2.0) / GROUND_CELL);
+        if fx < 0.0 || fz < 0.0 || fx >= self.segments as f32 || fz >= self.segments as f32 {
             return None;
         }
         Some((fx as usize, fz as usize, fx.fract(), fz.fract()))
     }
     /// Height of the land, on the very triangles that are drawn
     pub fn height(&self, x: f32, z: f32) -> f32 {
-        let Some((ix, iz, sx, sz)) = Self::cell(x, z) else { return OUTER_Y };
-        let row = SEGMENTS + 1;
+        let Some((ix, iz, sx, sz)) = self.cell(x, z) else { return OUTER_Y };
+        let row = self.segments + 1;
         let i = iz * row + ix;
         let (h00, h10) = (self.heights[i], self.heights[i + 1]);
         let (h01, h11) = (self.heights[i + row], self.heights[i + row + 1]);
@@ -150,8 +220,8 @@ impl Terrain {
             .normalize()
     }
     pub fn splat_at(&self, x: f32, z: f32) -> Vec4 {
-        match Self::cell(x, z) {
-            Some((ix, iz, sx, sz)) => self.splat[(iz + (sz > 0.5) as usize) * (SEGMENTS + 1) + ix + (sx > 0.5) as usize],
+        match self.cell(x, z) {
+            Some((ix, iz, sx, sz)) => self.splat[(iz + (sz > 0.5) as usize) * (self.segments + 1) + ix + (sx > 0.5) as usize],
             None => Vec4::X,
         }
     }
@@ -164,6 +234,26 @@ impl Terrain {
             None => h,
         }
     }
+}
+
+/// Height of the shoulders of the hill that a tunnel goes through: they carry on the mound laid over its vault
+fn tunnel_hill(track: &Track, t: f32, distance: f32, x: f32, z: f32) -> Option<f32> {
+    if !(8.8..46.0).contains(&distance) {
+        return None;
+    }
+    let tunnel = track.tunnels.iter().find(|u| wrap(t - u.start) <= u.len)?;
+    let along = wrap(t - tunnel.start);
+    let into = along.min(tunnel.len - along) * track.length;
+    // Clear of the roads in the open
+    let n = track.samples.len();
+    let open = (0..n)
+        .filter(|&i| !track.in_tunnel(i as f32 / n as f32))
+        .map(|i| (track.samples[i].x - x).hypot(track.samples[i].z - z))
+        .fold(f32::MAX, f32::min);
+    let there = smoothstep(3.0, 16.0, into) * smoothstep(10.0, 27.0, open);
+    let road = track.frame(t).pos.y;
+    let bumps = fbm(x / 17.0, z / 17.0, 71, 2) * 1.4;
+    (there > 0.0).then(|| road + lerp(-5.0, lerp(-4.0, 6.3 + bumps, smoothstep(46.0, 9.0, distance)), there))
 }
 
 fn far_height(track: &Track, relief: f32, seed: i32, x: f32, z: f32) -> f32 {

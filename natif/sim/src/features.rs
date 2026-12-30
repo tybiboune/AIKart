@@ -67,13 +67,13 @@ impl Features {
         }
         let mut taken = vec![];
         if !track.arena {
-            let ramps = ((length / 450.0).round() as usize).clamp(1, 3);
+            let ramps = ((length / 450.0).round() as usize).clamp(1, if length > 2500.0 { 8 } else { 3 });
             for t in find_spots(track, rng, ramps, 70.0, &taken, &box_ts) {
                 let lateral = rng.sign() * (half - RAMP.0 / 2.0 - 1.3).max(0.0);
                 f.ramps.push(Spot { t, lateral });
                 taken.push(t);
             }
-            let pads = ((length / 300.0).round() as usize).clamp(2, 4);
+            let pads = ((length / 300.0).round() as usize).clamp(2, if length > 2500.0 { 16 } else { 4 });
             for t in find_spots(track, rng, pads, 45.0, &taken, &box_ts) {
                 f.pads.push(Spot { t, lateral: rng.sign() * (half - PAD.0 / 2.0 - 0.5) });
                 taken.push(t);

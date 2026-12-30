@@ -1,4 +1,5 @@
 //! The circuit: predefined and random layouts, road frame, tunnels, bridges, puddles.
+use super::crossing::{self, Crossing};
 use super::curve::{Curve, CurveKind, left_of};
 use super::noise::smoothstep;
 use super::rng::Rng;
@@ -27,6 +28,8 @@ const MAX_GRADE: f32 = 0.32;
 const PUDDLE_COLUMNS: usize = 16;
 
 pub const LAST_PREDEFINED: u32 = 7;
+/// Number of the great crossing (8: a circuit drawn at random)
+pub const CROSSING: u32 = 9;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Style {
@@ -40,6 +43,7 @@ pub enum Layout {
     Hairpins,
     Eight,
     Summit,
+    Crossing,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -93,6 +97,8 @@ pub struct Track {
     pub under_bridge: Vec<bool>,
     pub lower_y: Vec<f32>,
     pub peak: Option<Peak>,
+    /// The island of the great crossing
+    pub land: Option<Crossing>,
     frames: Vec<(Vec3, Vec3)>,
     puddles: Vec<u8>,
     pub puddle_rows: usize,
@@ -106,8 +112,8 @@ struct SampleGrid {
     origin: f32,
 }
 impl SampleGrid {
-    fn new(samples: &[Vec3]) -> Self {
-        let columns = (TERRAIN_SIZE / CELL).ceil() as i32 + 8;
+    fn new(samples: &[Vec3], size: f32) -> Self {
+        let columns = (size / CELL).ceil() as i32 + 8;
         let origin = -(columns as f32 / 2.0) * CELL;
         let mut cells = vec![Vec::new(); (columns * columns) as usize];
         for (i, p) in samples.iter().enumerate() {
@@ -131,6 +137,14 @@ impl Track {
             let (points, style) = predefined(&spec);
             return Self::finish(spec, points, CurveKind::Uniform(0.6), style, Layout::Loop, None, 0)
                 .expect("predefined circuits are always valid");
+        }
+        if spec.number == CROSSING {
+            for attempt in 0..40 {
+                let (land, points) = Crossing::new(spec.seed, attempt);
+                if let Some(track) = Self::finish(spec.clone(), points, CurveKind::Centripetal, Style::Hills, Layout::Crossing, None, attempt) {
+                    return track.cross(land);
+                }
+            }
         }
         let mut rng = Rng::phase(spec.seed, "route");
         let roll = rng.f();
@@ -192,15 +206,18 @@ impl Track {
             return None;
         }
         let curve = Curve::new(filtered, kind);
-        let samples: Vec<Vec3> = (0..SAMPLES).map(|i| curve.point(i as f32 / SAMPLES as f32)).collect();
+        let long = layout == Layout::Crossing;
+        let count = if long { (curve.length / 1.5) as usize } else { SAMPLES };
+        let samples: Vec<Vec3> = (0..count).map(|i| curve.point(i as f32 / count as f32)).collect();
         let random = kind == CurveKind::Centripetal;
         if random && (self_overlaps(&samples) || min_radius(&samples, curve.length) < MIN_TURN_RADIUS || too_steep(&samples)) {
             return None;
         }
         let lift = Vec3::Y * ROAD_LIFT;
-        let frames = (0..FRAMES)
+        let entries = if long { FRAMES * 2 } else { FRAMES };
+        let frames = (0..entries)
             .map(|i| {
-                let t = i as f32 / FRAMES as f32;
+                let t = i as f32 / entries as f32;
                 (curve.point(t) + lift, curve.tangent(t))
             })
             .collect();
@@ -210,29 +227,111 @@ impl Track {
             layout,
             length: curve.length,
             arena,
-            grid: SampleGrid::new(&samples),
+            grid: SampleGrid::new(&samples, if long { crossing::SIZE } else { TERRAIN_SIZE }),
             samples,
             tunnels: vec![],
-            bridge: vec![false; SAMPLES],
-            under_bridge: vec![false; SAMPLES],
-            lower_y: vec![f32::INFINITY; SAMPLES],
+            bridge: vec![false; count],
+            under_bridge: vec![false; count],
+            lower_y: vec![f32::INFINITY; count],
             peak,
+            land: None,
             frames,
             puddles: vec![],
             puddle_rows: 0,
             spec,
         };
         track.find_bridges();
-        track.dig_tunnel(&mut Rng::phase(track.spec.seed, &format!("bridges{attempt}")));
+        if !long {
+            track.dig_tunnel(&mut Rng::phase(track.spec.seed, &format!("bridges{attempt}")));
+        }
         track.pour_puddles(&mut Rng::phase(track.spec.seed, "puddles"));
         Some(track)
     }
 
+    /// Bridges over the rivers of the island, tunnels through its hills
+    fn cross(mut self, land: Crossing) -> Track {
+        let n = self.samples.len();
+        let ground: Vec<f32> = self.samples.iter().map(|p| land.height(p.x, p.z)).collect();
+        let over = |i: usize| self.samples[i % n].y - ground[i % n];
+        let mut bridge = vec![false; n];
+        let mut covered = vec![false; n];
+        for i in 0..n {
+            for (list, sign, deep, end) in [(&mut bridge, 1.0, 8.0, 2.6), (&mut covered, -1.0, 13.0, 6.0)] {
+                // Elsewhere than over a river, the road rests on the land that is raised for it
+                let river = sign < 0.0 || over(i) > 17.0 || land.by_a_river(self.samples[i].x, self.samples[i].z);
+                if list[i] || over(i) * sign < deep || !river {
+                    continue;
+                }
+                // The whole gap, up to where the land meets the road again
+                for way in [1, n - 1] {
+                    let mut k = i;
+                    for _ in 0..n / 8 {
+                        list[k] = true;
+                        k = (k + way) % n;
+                        if over(k) * sign < end {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        for i in 0..n {
+            if bridge[i] {
+                self.bridge[i] = true;
+                self.lower_y[i] = self.lower_y[i].min(ground[i] + 0.6);
+            }
+        }
+        let mut i = 0;
+        while i < n {
+            let start = i;
+            while i < n && covered[i] && !bridge[i] {
+                i += 1;
+            }
+            // Never a short one
+            if (i - start) as f32 / n as f32 * self.length > 24.0 {
+                self.tunnels.push(Tunnel { start: start as f32 / n as f32, len: (i - start) as f32 / n as f32 });
+            }
+            i += 1;
+        }
+        self.land = Some(land);
+        self
+    }
+
+    /// Side of the square map
+    pub fn size(&self) -> f32 {
+        if self.layout == Layout::Crossing { crossing::SIZE } else { TERRAIN_SIZE }
+    }
+
+    /// Height of the road under or around a point, shared between the stretches that pass near it
+    pub fn level_around(&self, x: f32, z: f32) -> Option<f32> {
+        const REACH: f32 = 50.0;
+        let g = &self.grid;
+        let cell = |v: f32| ((v - g.origin) / CELL).floor() as i32;
+        let (mut sum, mut total) = (0.0, 0.0);
+        for cz in cell(z - REACH).max(0)..=cell(z + REACH).min(g.columns - 1) {
+            for cx in cell(x - REACH).max(0)..=cell(x + REACH).min(g.columns - 1) {
+                for &i in &g.cells[(cz * g.columns + cx) as usize] {
+                    let i = i as usize;
+                    let p = self.samples[i];
+                    let d2 = (p.x - x).powi(2) + (p.z - z).powi(2);
+                    let fade = 1.0 - d2 / (REACH * REACH);
+                    if fade > 0.0 {
+                        let w = (fade / (d2 + 1.0)).powi(2);
+                        sum += w * if self.bridge[i] { self.lower_y[i] } else { p.y };
+                        total += w;
+                    }
+                }
+            }
+        }
+        (total > 0.0).then(|| sum / total)
+    }
+
     pub fn frame(&self, t: f32) -> Frame {
-        let x = wrap(t) * FRAMES as f32;
-        let i = x as usize % FRAMES;
+        let count = self.frames.len();
+        let x = wrap(t) * count as f32;
+        let i = x as usize % count;
         let f = x - x.floor();
-        let (a, b) = (self.frames[i], self.frames[(i + 1) % FRAMES]);
+        let (a, b) = (self.frames[i], self.frames[(i + 1) % count]);
         let tangent = a.1.lerp(b.1, f).normalize_or(Vec3::Z);
         let heading = Vec3::new(tangent.x, 0.0, tangent.z).normalize_or(Vec3::Z);
         Frame { pos: a.0.lerp(b.0, f), tangent, heading, left: left_of(heading) }
@@ -246,7 +345,8 @@ impl Track {
         if self.arena { ARENA_WIDTH } else { TRACK_WIDTH }
     }
     fn index(&self, t: f32) -> usize {
-        (wrap(t) * SAMPLES as f32).round() as usize % SAMPLES
+        let count = self.samples.len();
+        (wrap(t) * count as f32).round() as usize % count
     }
     pub fn on_bridge(&self, t: f32) -> bool {
         self.bridge[self.index(t)]
@@ -263,10 +363,11 @@ impl Track {
 
     /// Progress of a kart: searched near its last known one, so crossings never confuse it
     pub fn progress(&self, p: Vec3, last: f32) -> f32 {
-        let reach = (14.0 / self.length * FRAMES as f32).ceil() as i32;
-        let start = (wrap(last) * FRAMES as f32) as i32;
+        let count = self.frames.len();
+        let reach = (14.0 / self.length * count as f32).ceil() as i32;
+        let start = (wrap(last) * count as f32) as i32;
         let d2 = |i: i32| {
-            let q = self.frames[i.rem_euclid(FRAMES as i32) as usize].0;
+            let q = self.frames[i.rem_euclid(count as i32) as usize].0;
             (q.x - p.x).powi(2) + (q.z - p.z).powi(2)
         };
         let (mut best, mut best_d) = (start, d2(start));
@@ -292,12 +393,12 @@ impl Track {
             }
         }
         // Between two table entries: projected on the segment
-        let i = best.rem_euclid(FRAMES as i32) as usize;
+        let i = best.rem_euclid(count as i32) as usize;
         let (c, tangent) = self.frames[i];
         let h = Vec3::new(tangent.x, 0.0, tangent.z).normalize_or(Vec3::Z);
         let along = (p.x - c.x) * h.x + (p.z - c.z) * h.z;
-        let cell = self.length / FRAMES as f32;
-        wrap(i as f32 / FRAMES as f32 + (along / cell).clamp(-0.6, 0.6) / FRAMES as f32)
+        let cell = self.length / count as f32;
+        wrap(i as f32 / count as f32 + (along / cell).clamp(-0.6, 0.6) / count as f32)
     }
 
     /// Closest sample of the centre line on the horizontal plane: (t, distance)
@@ -305,7 +406,7 @@ impl Track {
         let g = &self.grid;
         let (cx, cz) = (((x - g.origin) / CELL).floor() as i32, ((z - g.origin) / CELL).floor() as i32);
         let (mut best, mut best_d) = (0usize, f32::INFINITY);
-        for r in 0..=5i32 {
+        for r in 0..=if self.land.is_some() { 24 } else { 5i32 } {
             for dz in -r..=r {
                 let row = cz + dz;
                 if row < 0 || row >= g.columns {
@@ -342,7 +443,7 @@ impl Track {
                 }
             }
         }
-        (best as f32 / SAMPLES as f32, best_d.sqrt())
+        (best as f32 / self.samples.len() as f32, best_d.sqrt())
     }
 
     /// Position on the road of any point of the map: (t, signed lateral offset)
@@ -356,11 +457,12 @@ impl Track {
     }
 
     fn find_bridges(&mut self) {
-        let min_separation = (SAMPLES as f32 * 0.06).ceil() as usize;
-        for i in 0..SAMPLES {
+        let count = self.samples.len();
+        let min_separation = (count as f32 * 0.06).ceil() as usize;
+        for i in 0..count {
             let a = self.samples[i];
-            for j in 0..SAMPLES {
-                let along = i.abs_diff(j).min(SAMPLES - i.abs_diff(j));
+            for j in 0..count {
+                let along = i.abs_diff(j).min(count - i.abs_diff(j));
                 let b = self.samples[j];
                 if along < min_separation || b.y > a.y - BRIDGE_CLEARANCE + 0.5 {
                     continue;
@@ -679,7 +781,7 @@ fn random_points(rng: &mut Rng, style: Style, layout: Layout, attempt: f32) -> (
                 Vec3::new(x, 1.7 + top * (-(x * x + z * z) / (sigma * sigma)).exp(), z)
             })
         }
-        Layout::Loop | Layout::Hairpins => {
+        Layout::Loop | Layout::Hairpins | Layout::Crossing => {
             let hairpins = layout == Layout::Hairpins;
             let mut fingers = vec![];
             if hairpins {

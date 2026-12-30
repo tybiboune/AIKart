@@ -6,8 +6,9 @@ use super::textures::Layer;
 use super::Library;
 use crate::game::{Level, Race};
 use aikart_sim::noise::{fbm, lerp, smoothstep};
-use aikart_sim::terrain::{Terrain, GROUND_CELL, OUTER_Y, SEGMENTS};
-use aikart_sim::track::{bank_profile, wrap, Track, BANK_DROP, BANK_REACH, SHOULDER_DROP, TERRAIN_SIZE};
+use aikart_sim::crossing::Crossing;
+use aikart_sim::terrain::{Terrain, GROUND_CELL, OUTER_Y};
+use aikart_sim::track::{bank_profile, wrap, Track, BANK_DROP, BANK_REACH, SHOULDER_DROP};
 use bevy::prelude::*;
 
 const TILE: usize = 60;
@@ -34,11 +35,11 @@ pub fn spawn(commands: &mut Commands, race: &Race, library: &Library, meshes: &m
     let land = materials.add(ground_material(
         library,
         [Layer::Grass, Layer::Meadow, Layer::Dirt, Layer::Rock],
-        [0.34, 0.27, 0.3, 0.13],
+        [0.34, 0.27, 0.3, 0.15],
         1.0,
         1.0,
     ));
-    let count = SEGMENTS / TILE;
+    let count = terrain.segments / TILE;
     for tz in 0..count {
         for tx in 0..count {
             commands.spawn((Level, Mesh3d(meshes.add(tile(terrain, tx * TILE, tz * TILE))), MeshMaterial3d(land.clone())));
@@ -61,7 +62,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, library: &Library, meshes: &m
         1.0,
         1.0,
     ));
-    for mesh in horizon(terrain) {
+    for mesh in horizon(terrain, track.land.as_ref()) {
         commands.spawn((Level, Mesh3d(meshes.add(mesh)), MeshMaterial3d(far.clone()), bevy::light::NotShadowCaster));
     }
 }
@@ -71,11 +72,11 @@ fn tile(terrain: &Terrain, x0: usize, z0: usize) -> Mesh {
     let row = TILE as u32 + 1;
     for iz in z0..=z0 + TILE {
         for ix in x0..=x0 + TILE {
-            let i = iz * (SEGMENTS + 1) + ix;
+            let i = iz * (terrain.segments + 1) + ix;
             let p = Vec3::new(
-                ix as f32 * GROUND_CELL - TERRAIN_SIZE / 2.0,
+                ix as f32 * GROUND_CELL - terrain.size / 2.0,
                 terrain.heights[i],
-                iz as f32 * GROUND_CELL - TERRAIN_SIZE / 2.0,
+                iz as f32 * GROUND_CELL - terrain.size / 2.0,
             );
             s.vertex(p, terrain.normal_at_vertex(ix, iz), Vec2::ZERO, terrain.splat[i]);
         }
@@ -185,24 +186,29 @@ fn ridges(x: f32, z: f32, seed: i32) -> f32 {
 }
 
 /// Height of the land beyond the playable square: meadows, then forested hills, then mountains
-fn horizon_height(seed: i32, x: f32, z: f32) -> f32 {
-    let d = x.abs().max(z.abs()) - TERRAIN_SIZE / 2.0;
+pub fn horizon_height(seed: i32, size: f32, land: Option<&Crossing>, x: f32, z: f32) -> f32 {
+    let d = x.abs().max(z.abs()) - size / 2.0;
     let r = x.hypot(z);
     let hills = (fbm(x / 420.0, z / 420.0, seed + 201, 5) * 0.5 + 0.5).powf(1.5) * 120.0;
     let range = smoothstep(-0.3, 0.4, fbm(x / 3600.0, z / 3600.0, seed + 203, 2));
     let foot = smoothstep(1500.0, 6800.0, r);
     let mountains = if foot > 0.0 { ridges(x, z, seed + 202).powf(1.05) * 1350.0 * foot * lerp(0.35, 1.0, range) } else { 0.0 };
-    OUTER_Y + smoothstep(0.0, 700.0, d) * hills + mountains
+    match land {
+        // An island has the open sea on one side
+        Some(land) => land.outer(x, z) + (smoothstep(0.0, 700.0, d) * hills + mountains) * land.inland(x, z),
+        None => OUTER_Y + smoothstep(0.0, 700.0, d) * hills + mountains,
+    }
 }
 
 /// Rings of quads widening from the edge of the terrain to the horizon, cut into sectors
-fn horizon(terrain: &Terrain) -> Vec<Mesh> {
+fn horizon(terrain: &Terrain, land: Option<&Crossing>) -> Vec<Mesh> {
     const RINGS: usize = 200;
     const SIDE: usize = 256; // points per side of the square
     const SECTORS: usize = 16;
     let seed = terrain.seed;
     let around = SIDE * 4;
-    let half = TERRAIN_SIZE / 2.0;
+    let size = terrain.size;
+    let half = size / 2.0;
     let radius = move |j: usize| half * (11_000.0f32 / half).powf((j as f32 / (RINGS - 1) as f32).powf(0.92));
     let point = move |j: usize, i: usize| {
         let i = i % around;
@@ -216,7 +222,7 @@ fn horizon(terrain: &Terrain) -> Vec<Mesh> {
         // From a square to a circle as the rings widen
         let round = smoothstep(0.0, 44.0, j as f32);
         let p = square.lerp(square.normalize(), round) * radius(j);
-        Vec3::new(p.x, horizon_height(seed, p.x, p.y), p.y)
+        Vec3::new(p.x, horizon_height(seed, size, land, p.x, p.y), p.y)
     };
     let step = around / SECTORS;
     let sector = move |k: usize| {

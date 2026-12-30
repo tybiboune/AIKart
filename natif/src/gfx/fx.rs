@@ -296,10 +296,10 @@ impl Effects {
                 } else {
                     self.last[slot] = None;
                 }
-                for _ in 0..rounds as usize {
+                for round in 0..rounds as usize {
                     // Spread along the way covered since the last picture, or the smoke comes out in beads
                     let wheel = contact;
-                    let contact = contact - b.vel * dt * self.rng.f();
+                    let contact = contact - b.vel * dt * (round as f32 + self.rng.f()) / rounds;
                     if grounded && b.slide > 0.35 && !b.off_road && wet < 0.4 && self.rng.chance(0.4 + b.slide * 0.6) {
                         self.smoke(contact + up * 0.16, b.vel * 0.3 + up * 0.5 + left * s * 0.5, Vec4::new(0.74, 0.74, 0.76, 0.1 + b.slide * 0.16), 0.42, 1.3);
                     }
@@ -399,10 +399,16 @@ pub fn update(
     let gust = 0.7 + race.world.weather.sky.storm * 2.5;
     for (t, mut chimney) in &mut chimneys {
         let away = t.translation.distance(camera.translation);
-        chimney.owed += dt * 3.2;
+        chimney.owed += dt * chimney.rate;
         while chimney.owed >= 1.0 {
             chimney.owed -= 1.0;
-            if away < 190.0 {
+            if chimney.size > 1.5 && away < 420.0 {
+                // The steam engine: thick puffs thrown up, that the wind then carries off
+                let d = fx.dir();
+                let (seed, k) = (fx.rng.f(), fx.rng.range(0.75, 1.25));
+                let grey = fx.rng.range(0.5, 0.8);
+                fx.emit(Puff { pos: t.translation + d * 0.12, vel: Vec3::new(0.9 * gust, 6.5, 0.5 * gust) + d * 0.7, color: Vec4::new(grey, grey, grey * 1.02, 0.42), size: 0.4, grow: 1.5, age: 0.0, life: 3.6 * k, gravity: -0.25, drag: 1.1, seed, glow: false, stretch: 0.0 });
+            } else if away < 190.0 {
                 let d = fx.dir();
                 let (seed, k) = (fx.rng.f(), fx.rng.range(0.8, 1.2));
                 fx.emit(Puff { pos: t.translation + d * 0.06, vel: Vec3::new(0.5 * gust, 1.5, 0.3 * gust) + d * 0.16, color: Vec4::new(0.62, 0.62, 0.64, 0.24), size: 0.24, grow: 0.62, age: 0.0, life: 6.0 * k, gravity: -0.12, drag: 0.16, seed, glow: false, stretch: 0.0 });

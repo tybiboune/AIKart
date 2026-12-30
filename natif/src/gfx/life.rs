@@ -6,7 +6,7 @@ use super::shape::Shape;
 use crate::game::{Level, Race};
 use aikart_sim::noise::{lerp, smoothstep};
 use aikart_sim::rng::Rng;
-use aikart_sim::track::{SHOULDER_WIDTH, TERRAIN_SIZE};
+use aikart_sim::track::SHOULDER_WIDTH;
 use aikart_sim::world::Phase;
 use bevy::light::NotShadowCaster;
 use bevy::material::OpaqueRendererMethod;
@@ -45,7 +45,9 @@ fn facing(at: Vec3, front: Vec3) -> Transform {
     Transform::from_translation(at).with_rotation(Quat::from_rotation_y(front.x.atan2(front.z)))
 }
 
-const STAND: Vec3 = Vec3::new(24.0, 0.0, 7.0);
+/// Distance from the line to the gantry
+pub const GANTRY: f32 = 15.0;
+pub const STAND: Vec3 = Vec3::new(24.0, 0.0, 7.0);
 const ROWS: usize = 6;
 
 /// Where the stands fit: beside the first straight, on ground that is not too steep
@@ -95,11 +97,26 @@ fn stand() -> (Shape, Shape) {
         let seat = if r % 2 == 0 { rgb(0.55, 0.03, 0.1) } else { rgb(0.75, 0.2, 0.03) };
         solid.add(&block(Vec3::new(STAND.x - 0.6, 0.08, 0.38), Vec3::new(0.0, y + 0.38, z - 0.2), seat), Transform::IDENTITY);
     }
-    // Panels in front, in the colours of the game
-    for k in 0..8 {
-        let color = [rgb(0.8, 0.03, 0.12), rgb(0.85, 0.85, 0.85), rgb(0.9, 0.24, 0.03), rgb(0.03, 0.03, 0.05)][k % 4];
-        solid.add(&block(Vec3::new(STAND.x / 8.0 - 0.04, 0.85, 0.08), Vec3::new((k as f32 - 3.5) * STAND.x / 8.0, 0.55, -0.04), color), Transform::IDENTITY);
+    // The flanks: dark cladding on a steel frame with a stripe of colour that climbs with the steps, instead of bare concrete
+    for s in [-1.0f32, 1.0] {
+        for r in 0..ROWS {
+            let (y, z) = (0.9 + r as f32 * 0.45, -(r as f32) * 0.95 - 0.6);
+            let x = s * (half + 0.03);
+            solid.add(&block(Vec3::new(0.06, y + 13.1, 0.955), Vec3::new(x, (y - 13.1) / 2.0 - 0.06, z), if r % 2 == 0 { rgb(0.032, 0.036, 0.05) } else { rgb(0.04, 0.045, 0.062) }), Transform::IDENTITY);
+            solid.add(&block(Vec3::new(0.08, 0.26, 0.955), Vec3::new(x, y - 0.28, z), rgb(0.72, 0.04, 0.12)), Transform::IDENTITY);
+            solid.add(&block(Vec3::new(0.08, 0.07, 0.955), Vec3::new(x, y - 0.5, z), rgb(0.85, 0.84, 0.8)), Transform::IDENTITY);
+        }
+        let back = -(ROWS as f32) * 0.95 - 0.12;
+        let top = 0.9 + ROWS as f32 * 0.45;
+        metal.add(&pole(Vec3::new(s * half, 1.45, 0.0), Vec3::new(s * half, top + 0.75, back), 0.03, steel), Transform::IDENTITY);
+        for r in 0..=ROWS / 2 {
+            let f = (r * 2) as f32 / ROWS as f32;
+            let foot = Vec3::new(s * half, lerp(0.9, top, f), back * f);
+            metal.add(&pole(foot, foot + Vec3::Y * 0.65, 0.022, steel), Transform::IDENTITY);
+        }
     }
+    // Low wall in front, that carries the advertisements
+    solid.add(&block(Vec3::new(STAND.x, 0.93, 0.08), Vec3::new(0.0, 0.55, -0.045), rgb(0.03, 0.03, 0.05)), Transform::IDENTITY);
     let back = -(ROWS as f32) * 0.95 - 0.4;
     metal.add(&pole(Vec3::new(-half, 1.45, 0.0), Vec3::new(half, 1.45, 0.0), 0.03, steel), Transform::IDENTITY);
     for k in 0..=6 {
@@ -117,48 +134,34 @@ fn stand() -> (Shape, Shape) {
 }
 
 fn person(rng: &mut Rng, cheering: bool) -> Shape {
-    let shirts = [0xd62839u32, 0xf4a259, 0x2a6fdb, 0xf2f2f2, 0x2f9e5b, 0xffd23f, 0x7b2cbf, 0x22303c, 0xff7a3d, 0x17a2b8];
+    // Mostly quiet clothes, and here and there the bright colours of a supporter
+    let shirts = [0xb63a42u32, 0xc99a6b, 0x4a6b94, 0xe4e0d8, 0x5d7f63, 0xd9b54c, 0x5f4a72, 0x2b333c, 0xc4683c, 0x4d8790, 0x8b8f93, 0xece7dc, 0x36425a, 0x7a5a48, 0xa9b8c4, 0x1f2226];
     let hex = |c: u32| Color::srgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8).to_linear().to_vec4();
-    let shirt = hex(shirts[rng.below(shirts.len())]);
+    let shade = rng.range(0.7, 1.12);
+    let shirt = (hex(shirts[rng.below(shirts.len())]).truncate() * shade).extend(1.0);
+    let trousers = hex([0x23304au32, 0x2b2b2e, 0x5a4a3a, 0x6f7276, 0x39455c][rng.below(5)]);
     let skin = hex([0xf1c9a5u32, 0xe0ac7e, 0xb97a4f, 0x8a5533, 0x5a3823][rng.below(5)]);
     let hair = hex([0x1b1411u32, 0x3a2618, 0x6d4a2a, 0xb58a4a, 0x8d8d8d, 0xc8102e][rng.below(6)]);
     let mut p = Shape::lathe_y(&[(0.0, 0.15), (0.12, 0.2), (0.42, 0.19), (0.56, 0.13), (0.6, 0.05)], 8).smooth(1.2).tinted(shirt);
     p.add(&Shape::sphere(0.115, 8).tinted(skin), Transform::from_xyz(0.0, 0.73, 0.0));
     p.add(&Shape::sphere(0.122, 8).tinted(hair), Transform::from_xyz(0.0, 0.76, -0.025));
+    // A cap in the colours of the race for some
+    if rng.chance(0.28) {
+        let cap = hex([0xd3303du32, 0xf08a24, 0xf2efe8, 0x23262c][rng.below(4)]);
+        p.add(&Shape::lathe_y(&[(0.0, 0.128), (0.05, 0.12), (0.1, 0.07), (0.115, 0.0)], 10).smooth(1.2).tinted(cap), Transform::from_xyz(0.0, 0.775, -0.012));
+        p.add(&Shape::rounded_box(Vec3::new(0.15, 0.014, 0.1), 0.006).tinted(cap), Transform::from_xyz(0.0, 0.785, 0.14));
+    }
     for s in [-1.0f32, 1.0] {
         let shoulder = Vec3::new(0.18 * s, 0.5, 0.0);
         let hand = if cheering { Vec3::new((0.25 + rng.f() * 0.15) * s, 0.95 + rng.f() * 0.12, 0.12) } else { Vec3::new(0.2 * s, 0.18, 0.2) };
         p.add(&Shape::tube(&[shoulder, shoulder.lerp(hand, 0.5) + Vec3::X * 0.05 * s, hand], |f| 0.05 - f * 0.012, 5).tinted(if cheering { skin } else { shirt }), Transform::IDENTITY);
     }
     // Knees: they are seated or stand on the step
-    p.add(&Shape::rounded_box(Vec3::new(0.34, 0.16, 0.42), 0.05).tinted(rgb(0.04, 0.05, 0.09)), Transform::from_xyz(0.0, 0.02, 0.16));
-    p
-}
-
-/// "AI KART" built from bars; one unit high, its middle at zero
-fn lettering() -> Shape {
-    let glyphs: [(&[[f32; 4]], f32); 7] = [
-        (&[[0.0, 0.0, 0.36, 1.0], [0.36, 1.0, 0.72, 0.0], [0.16, 0.34, 0.56, 0.34]], 0.98),
-        (&[[0.0, 0.0, 0.0, 1.0]], 0.62),
-        (&[[0.0, 0.0, 0.0, 1.0], [0.02, 0.42, 0.56, 1.0], [0.2, 0.6, 0.6, 0.0]], 0.84),
-        (&[[0.0, 0.0, 0.36, 1.0], [0.36, 1.0, 0.72, 0.0], [0.16, 0.34, 0.56, 0.34]], 0.98),
-        (&[[0.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.4, 1.0], [0.4, 1.0, 0.56, 0.86], [0.56, 0.86, 0.56, 0.64], [0.56, 0.64, 0.4, 0.48], [0.4, 0.48, 0.0, 0.48], [0.3, 0.48, 0.6, 0.0]], 0.82),
-        (&[[0.0, 1.0, 0.72, 1.0], [0.36, 0.0, 0.36, 1.0]], 0.72),
-        (&[], 0.0),
-    ];
-    let width: f32 = glyphs.iter().map(|g| g.1).sum();
-    let mut out = Shape::default();
-    let mut x = -width / 2.0;
-    for (bars, step) in glyphs {
-        for [ax, ay, bx, by] in bars.iter().copied() {
-            let (a, b) = (Vec2::new(x + ax, ay - 0.5), Vec2::new(x + bx, by - 0.5));
-            let bar = Shape::rounded_box(Vec3::new(a.distance(b) + 0.17, 0.17, 0.12), 0.035);
-            let d = b - a;
-            out.add(&bar, Transform::from_translation(((a + b) / 2.0).extend(0.0)).with_rotation(Quat::from_rotation_z(d.y.atan2(d.x))));
-        }
-        x += step;
+    for s in [-1.0f32, 1.0] {
+        let leg = [Vec3::new(0.09 * s, 0.03, 0.0), Vec3::new(0.11 * s, 0.05, 0.36), Vec3::new(0.11 * s, -0.36, 0.4)];
+        p.add(&Shape::tube(&leg, |f| 0.082 - f * 0.024, 6).tinted(trousers), Transform::IDENTITY);
     }
-    out
+    p
 }
 
 /// The gantry over the start line; +Z looks at the drivers on the grid
@@ -284,25 +287,12 @@ pub fn spawn(commands: &mut Commands, race: &Race, finishes: &Finishes, meshes: 
     }
 
     if !track.arena {
-        // Gantry, just after the line
-        let f = track.frame(1.2 / track.length);
+        // Gantry, far enough after the line to be read from the grid
+        let f = track.frame(GANTRY / track.length);
         let at = facing(f.pos, -f.heading);
         let (solid, frame) = gantry(half + SHOULDER_WIDTH + 0.9);
         commands.spawn((Level, at, Mesh3d(meshes.add(solid.mesh())), MeshMaterial3d(matt.clone())));
         commands.spawn((Level, at, Mesh3d(meshes.add(frame.mesh())), MeshMaterial3d(metal.clone())));
-        let glow = 1.0 - race.daylight.night * 0.9975;
-        let letters = materials.add(StandardMaterial {
-            base_color: Color::srgb(1.0, 0.3, 0.12),
-            emissive: LinearRgba::rgb(7000.0 * glow, 1000.0 * glow, 160.0 * glow),
-            emissive_exposure_weight: 1.0,
-            opaque_render_method: OpaqueRendererMethod::Forward,
-            ..default()
-        });
-        let text = meshes.add(lettering().mesh());
-        for turn in [0.0, PI] {
-            let place = at * Transform::from_rotation(Quat::from_rotation_y(turn)) * Transform::from_xyz(0.0, 6.55, 0.36).with_scale(Vec3::new(1.15, 1.15, 1.0));
-            commands.spawn((Level, place, Mesh3d(text.clone()), MeshMaterial3d(letters.clone())));
-        }
         let lens = meshes.add(Shape::sphere(0.24, 20).mesh());
         for k in 0..5 {
             let material = materials.add(StandardMaterial { base_color: Color::srgb(0.03, 0.03, 0.03), perceptual_roughness: 0.2, emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, ..default() });
@@ -370,7 +360,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, finishes: &Finishes, meshes: 
     let (top, blades) = (meshes.add(top.mesh()), meshes.add(blades.mesh()));
     let mut spots: Vec<(f32, Vec3)> = (0..500)
         .filter_map(|_| {
-            let (x, z) = (rng.centered() * TERRAIN_SIZE * 0.88, rng.centered() * TERRAIN_SIZE * 0.88);
+            let (x, z) = (rng.centered() * terrain.size * 0.88, rng.centered() * terrain.size * 0.88);
             let h = terrain.height(x, z);
             (h > 6.0 && terrain.normal(x, z).y > 0.8 && track.closest(x, z).1 > 85.0).then_some((h, Vec3::new(x, h, z)))
         })

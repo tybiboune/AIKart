@@ -41,6 +41,11 @@ const METAL = 6;
 const LAMP = 7;
 const LACQUER = 8;
 const TAIL = 9;
+const GRAVEL = 10;
+const ASPHALT = 11;
+const PATCH_BLACK = 12;
+const PATCH_BROWN = 13;
+const MATT = 14;
 
 /// The room behind a pane: a box seen through the window, whatever the angle
 fn room(pane: vec2<f32>, ray: vec3<f32>, id: f32, stained: f32) -> vec3<f32> {
@@ -111,6 +116,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if kind == STONE { layer = 9u; scale = 0.36; }
     if kind == TILES { layer = 10u; scale = 0.5; }
     if kind == WOOD { layer = 11u; scale = 0.55; }
+    if kind == GRAVEL { layer = 5u; scale = 0.4; }
+    if kind == ASPHALT { layer = 4u; scale = 0.3; }
     let uv = in.uv * scale;
     let texel = textureSampleGrad(albedo_maps, albedo_sampler, uv, layer, s1 * scale * mip, s2 * scale * mip);
     let surface = textureSampleGrad(surface_maps, albedo_sampler, uv, layer, s1 * scale * mip, s2 * scale * mip);
@@ -123,7 +130,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var tn = vec3(0.0, 0.0, 1.0);
     var glow = vec3(0.0);
     var porosity = 0.3;
-    if kind == PLASTER || kind == STONE || kind == TILES || kind == WOOD {
+    if kind == PLASTER || kind == STONE || kind == TILES || kind == WOOD || kind == GRAVEL || kind == ASPHALT {
         color = tint * texel.rgb;
         rough = surface.b;
         ao = surface.a;
@@ -150,6 +157,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let dirt = smoothstep(0.9, 0.2, in.uv.y + fine.x * 0.4) * 0.45;
         color = mix(color, vec3(0.16, 0.13, 0.10), dirt);
         rough = mix(rough, 0.8, dirt);
+    }
+    if kind == MATT { rough = 0.94; reflectance = 0.25; color *= 0.88 + fine.y * 0.2; }
+    if kind == PATCH_BLACK || kind == PATCH_BROWN {
+        let patch_ = smoothstep(0.5, 0.525, textureSample(noise_map, noise_sampler, in.uv * 0.21).x);
+        let dark = select(vec3(0.016, 0.014, 0.013), vec3(0.21, 0.075, 0.025), kind == PATCH_BROWN);
+        color = mix(color, dark, patch_);
+        rough = 0.85;
+        reflectance = 0.3;
     }
     if kind == LAMP {
         glow = tint * mix(0.0, 60.0, night);
@@ -190,7 +205,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     // Snow on the roofs, the sills and the ledges
     let settle = settings.climate.ground.y;
-    if settle > 0.001 && kind != LAMP && kind != GLASS && kind != TAIL {
+    if settle > 0.001 && kind != LAMP && kind != GLASS && kind != TAIL && kind < PATCH_BLACK {
         let snow = smoothstep(0.0, 0.3, settle * 1.3 - (1.0 - smoothstep(0.35, 0.75, n.y)) * 1.3 - fine.x * 0.25);
         let s = textureSampleGrad(albedo_maps, albedo_sampler, p.xz * 0.22, 7u, q1.xz * 0.22, q2.xz * 0.22);
         color = mix(color, s.rgb, snow);

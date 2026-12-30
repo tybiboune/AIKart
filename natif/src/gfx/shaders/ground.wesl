@@ -96,6 +96,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if weights[k] < 0.02 { weights[k] = 0.0; continue; }
         let s = settings.scale[k];
         layers[k] = sample_layer(settings.layers[k], uv * s, gx * s, gy * s, pick);
+        // Bare rock: beds of stone on the cliffs, old weathered blocks on what lies flat
+        if settings.layers[k] == 3u && side == 0u {
+            let flat_ = smoothstep(0.66, 0.8, n.y + (fine.x - 0.5) * 0.16);
+            if flat_ > 0.0 {
+                let old = sample_layer(12u, uv * s * 1.6, gx * s * 1.6, gy * s * 1.6, pick);
+                layers[k].color = mix(layers[k].color, old.color, flat_);
+                layers[k].surface = mix(layers[k].surface, old.surface, flat_);
+            }
+        }
         // Far away, a larger version of the same material replaces the fine one
         let far = smoothstep(25.0, 120.0, distance) * 0.6;
         if far > 0.01 {

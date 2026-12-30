@@ -31,8 +31,10 @@ pub enum Layer {
     Masonry = 9,
     Tiles = 10,
     Planks = 11,
+    /// Lichen-covered stone, for the rock seen from above
+    Boulder = 12,
 }
-const LAYERS: [Layer; 12] = [
+const LAYERS: [Layer; 13] = [
     Layer::Grass,
     Layer::Meadow,
     Layer::Dirt,
@@ -45,6 +47,7 @@ const LAYERS: [Layer; 12] = [
     Layer::Masonry,
     Layer::Tiles,
     Layer::Planks,
+    Layer::Boulder,
 ];
 
 /// One texel of a surface. Colours are sRGB values in 0..1.
@@ -264,32 +267,85 @@ fn dirt(size: usize) -> Canvas {
     })
 }
 
-fn rock(size: usize) -> Canvas {
-    Canvas::new(size, |u, v| {
-        let wx = fbm_tiled(u * 4.0, v * 4.0, 4, 61, 4) * 0.16;
-        let wy = fbm_tiled(u * 4.0, v * 4.0, 4, 62, 4) * 0.16;
-        // Strata, tilted and broken by two families of cracks
-        let layers = fbm_tiled((u + wx) * 2.0, (v + wy) * 10.0, 2, 64, 5);
-        let ridge = 1.0 - fbm_tiled((u + wx) * 7.0, (v + wy) * 7.0, 7, 65, 5).abs() * 2.0;
-        let (d1, d2, id) = cells_tiled((u + wx * 0.9) * 6.0, (v + wy * 0.9) * 6.0, 6, 66);
-        let (e1, e2, id2) = cells_tiled((u - wy * 0.7) * 19.0, (v + wx * 0.7) * 19.0, 19, 67);
-        let crack = 1.0 - smoothstep(0.0, 0.07, d2 - d1);
-        let small = 1.0 - smoothstep(0.0, 0.09, e2 - e1);
-        let grain = fbm_tiled(u * 110.0, v * 110.0, 110, 68, 4);
-        let h = 0.45 + (id - 0.5) * 0.34 + (id2 - 0.5) * 0.1 + layers * 0.14 + ridge * 0.09 + grain * 0.045
-            - crack * 0.3
-            - small * 0.09;
-        let warm = fbm_tiled(u * 3.0, v * 3.0, 3, 69, 4) * 0.5 + 0.5;
-        let base = mix(hex(0x6f6b65), hex(0x948b7e), warm + layers * 0.35);
-        let lichen = smoothstep(0.28, 0.5, fbm_tiled(u * 9.0, v * 9.0, 9, 70, 5)) * smoothstep(0.35, 0.6, h);
-        let color = mix(base * (0.92 + grain * 0.2 + (id2 - 0.5) * 0.16), hex(0x9a9a70), lichen * 0.35);
-        Texel {
-            color: color * (1.0 - crack * 0.45 - small * 0.18),
-            height: h.clamp(0.0, 1.0),
-            rough: 0.84 + grain * 0.08,
-            ao: (1.0 - crack * 0.6 - small * 0.25).max(0.2),
-        }
-    })
+/// Decodes a picture shipped with the game
+fn picture(bytes: &[u8], extension: &str) -> Image {
+    Image::from_buffer(bytes, bevy::image::ImageType::Extension(extension), default(), true, ImageSampler::Default, RenderAssetUsages::all()).expect("picture of the game")
+}
+
+/// A painted surface: its relief is read from its light and shade, once the broad differences of colour are removed
+fn painted(bytes: &[u8], light: f32) -> Canvas {
+    let image = picture(bytes, "jpg");
+    let n = image.width() as usize;
+    let data = image.data.expect("decoded picture");
+    let step = data.len() / (n * n);
+    let color: Vec<Vec3> = (0..n * n).map(|i| Vec3::new(data[i * step] as f32, data[i * step + 1] as f32, data[i * step + 2] as f32) / 255.0).collect();
+    let grey: Vec<f32> = color.iter().map(|c| c.dot(Vec3::new(0.3, 0.59, 0.11))).collect();
+    // Average over a square around each point, in two passes that wrap around the edges
+    let blur = |from: &[f32], reach: usize| -> Vec<f32> {
+        let pass = |from: &[f32], along: usize, across: usize| -> Vec<f32> {
+            let mut out = vec![0.0; n * n];
+            for line in 0..n {
+                let at = |k: usize| from[line * across + (k % n) * along];
+                let mut sum: f32 = (0..=2 * reach).map(|k| at(k + n - reach)).sum();
+                for k in 0..n {
+                    out[line * across + k * along] = sum / (2 * reach + 1) as f32;
+                    sum += at(k + reach + 1) - at(k + n - reach);
+                }
+            }
+            out
+        };
+        pass(&pass(from, 1, n), n, 1)
+    };
+    let (fine, broad, wide) = (blur(&grey, 2), blur(&grey, 28), blur(&grey, 120));
+    let mean = grey.iter().sum::<f32>() / (n * n) as f32;
+    let texels = (0..n * n)
+        .map(|i| {
+            let relief = (fine[i] - broad[i]) * 1.5 + (grey[i] - fine[i]) * 0.5 + (broad[i] - wide[i]) * 0.9;
+            let hollow = smoothstep(0.0, -0.16, fine[i] - broad[i]);
+            Texel {
+                // The large light and dark areas would betray the repetition from afar
+                color: color[i] * light * (1.0 + (mean / wide[i].max(0.05) - 1.0) * 0.8),
+                height: (0.5 + relief).clamp(0.0, 1.0),
+                rough: 0.86 - (grey[i] - mean) * 0.2,
+                ao: 1.0 - hollow * 0.55,
+            }
+        })
+        .collect();
+    Canvas { size: n, texels }
+}
+
+/// A picture with all its smaller versions, so that it does not sparkle from afar
+fn with_levels(image: Image) -> Image {
+    let (w, h) = (image.width() as usize, image.height() as usize);
+    let mut level = image.data.expect("decoded picture");
+    let mut data = level.clone();
+    let (mut a, mut b, mut mips) = (w, h, 1);
+    while a > 1 && b > 1 {
+        let (na, nb) = (a / 2, b / 2);
+        level = parallel_rows(nb, |y| {
+            (0..na)
+                .flat_map(|x| {
+                    let p = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(i, j)| ((2 * y + j) * a + 2 * x + i) * 4);
+                    let alpha = p.map(|k| level[k + 3] as f32 / 255.0);
+                    let sum = alpha.iter().sum::<f32>();
+                    let c = |k: usize| if sum <= 0.0 { level[p[0] + k] } else { byte(to_srgb((0..4).map(|q| to_linear(level[p[q] + k] as f32 / 255.0) * alpha[q]).sum::<f32>() / sum)) };
+                    [c(0), c(1), c(2), byte(sum / 4.0)]
+                })
+                .collect()
+        });
+        data.extend(&level);
+        (a, b, mips) = (na, nb, mips + 1);
+    }
+    let size = Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 };
+    let mut out = self::image(size, TextureDimension::D2, TextureFormat::Rgba8UnormSrgb, mips, data);
+    out.sampler = repeat_sampler(8);
+    out
+}
+pub fn adverts() -> Image {
+    with_levels(picture(include_bytes!("../../art/textures/panneaux.jpg"), "jpg"))
+}
+pub fn logo() -> Image {
+    with_levels(picture(include_bytes!("../../art/textures/logo.png"), "png"))
 }
 
 fn asphalt(size: usize) -> Canvas {
@@ -488,6 +544,7 @@ fn relief(layer: Layer) -> f32 {
         Layer::Masonry => 30.0,
         Layer::Tiles => 46.0,
         Layer::Planks => 16.0,
+        Layer::Boulder => 26.0,
     }
 }
 
@@ -645,7 +702,8 @@ fn ground_arrays() -> (Image, Image) {
             Layer::Grass => grass(LAYER_SIZE),
             Layer::Meadow => meadow(LAYER_SIZE),
             Layer::Dirt => dirt(LAYER_SIZE),
-            Layer::Rock => rock(LAYER_SIZE),
+            Layer::Rock => painted(include_bytes!("../../art/textures/falaise.jpg"), 0.9),
+            Layer::Boulder => painted(include_bytes!("../../art/textures/roche-moussue.jpg"), 0.95),
             Layer::Asphalt => asphalt(LAYER_SIZE),
             Layer::Gravel => gravel(LAYER_SIZE),
             Layer::Concrete => concrete(LAYER_SIZE),

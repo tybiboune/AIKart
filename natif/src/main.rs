@@ -10,7 +10,7 @@ mod ui;
 use bevy::prelude::*;
 use bevy::render::settings::{PowerPreference, RenderCreation, WgpuSettings};
 use bevy::render::RenderPlugin;
-use bevy::window::{PresentMode, WindowMode, WindowResolution};
+use bevy::window::{ExitCondition, PresentMode, WindowMode, WindowResolution};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -32,8 +32,8 @@ fn main() {
     let window = Window {
         title: "AI Kart".into(),
         resolution: WindowResolution::new(1920, 1080).with_scale_factor_override(1.0),
-        present_mode: if capturing { PresentMode::AutoNoVsync } else { PresentMode::AutoVsync },
-        mode: if capturing { WindowMode::Windowed } else { WindowMode::BorderlessFullscreen(MonitorSelection::Primary) },
+        present_mode: PresentMode::AutoVsync,
+        mode: WindowMode::BorderlessFullscreen(MonitorSelection::Primary),
         ..default()
     };
     let render = RenderPlugin {
@@ -41,8 +41,14 @@ fn main() {
         ..default()
     };
     let mut app = App::new();
-    app.add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }).set(render))
-        .init_resource::<game::View>()
+    let engine = DefaultPlugins.set(render);
+    if capturing {
+        // No window at all: the pictures are drawn off screen, whoever uses the computer sees nothing of it
+        app.add_plugins(engine.set(WindowPlugin { primary_window: None, exit_condition: ExitCondition::DontExit, ..default() }).disable::<bevy::winit::WinitPlugin>());
+    } else {
+        app.add_plugins(engine.set(WindowPlugin { primary_window: Some(window), ..default() }));
+    }
+    app.init_resource::<game::View>()
         .init_resource::<game::PlayerInput>()
         .init_resource::<game::Happened>()
         .init_resource::<game::Paused>()

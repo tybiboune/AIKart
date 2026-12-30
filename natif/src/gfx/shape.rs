@@ -340,15 +340,4 @@ impl Shape {
         let ring = [Vec3::X * radius, Vec3::new((TAU / segments as f32).cos(), 0.0, (TAU / segments as f32).sin()) * radius];
         Shape::grid(&rows, true).outward(&ring).smooth(3.0)
     }
-    /// A flat card facing +z, standing on its bottom edge
-    pub fn card(width: f32, height: f32, uv: Rect) -> Self {
-        let mut s = Shape::default();
-        let w = width / 2.0;
-        let a = s.vertex(Vec3::new(-w, 0.0, 0.0), Vec3::Z, Vec2::new(uv.min.x, uv.max.y), Vec4::ONE);
-        let b = s.vertex(Vec3::new(w, 0.0, 0.0), Vec3::Z, Vec2::new(uv.max.x, uv.max.y), Vec4::ONE);
-        let c = s.vertex(Vec3::new(w, height, 0.0), Vec3::Z, Vec2::new(uv.max.x, uv.min.y), Vec4::ONE);
-        let d = s.vertex(Vec3::new(-w, height, 0.0), Vec3::Z, Vec2::new(uv.min.x, uv.min.y), Vec4::ONE);
-        s.quad(a, b, c, d);
-        s
-    }
 }

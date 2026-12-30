@@ -5,7 +5,7 @@ use crate::game::Race;
 use aikart_sim::noise::smoothstep;
 use aikart_sim::rng::Rng;
 use aikart_sim::terrain::WATER_LEVEL;
-use aikart_sim::track::{Style, BANK_REACH, SHOULDER_WIDTH, TERRAIN_SIZE};
+use aikart_sim::track::{Style, BANK_REACH, SHOULDER_WIDTH};
 use bevy::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -38,10 +38,27 @@ pub struct Site {
     pub lawn: Vec<(Vec2, f32)>,
     /// Shrubs planted by the inhabitants: foot, height
     pub shrubs: Vec<(Vec3, f32)>,
+    /// Railway, country lane, and the meadows of the herds
+    pub rail: Option<super::country::Path>,
+    pub rail_bed: Vec<super::country::Bed>,
+    pub lane_bed: Vec<super::country::Bed>,
+    pub lane: Option<super::country::Path>,
+    pub herds: Vec<Vec3>,
+    /// Foot of the billboards, +z towards those who read them
+    pub billboards: Vec<Transform>,
 }
 
 impl Site {
-    pub fn plan(race: &Race) -> Site {
+    /// Everything is placed on the land as it was made, then the railway and the lane grade it
+    pub fn plan(race: &mut Race) -> Site {
+        let mut site = Self::settle(race);
+        if !race.world.track.arena {
+            let world = &mut race.world;
+            super::country::plan(&world.track, &mut world.terrain, &mut site);
+        }
+        site
+    }
+    fn settle(race: &Race) -> Site {
         let (track, terrain) = (&race.world.track, &race.world.terrain);
         let mut site = Site::default();
         for s in life::stands(race) {
@@ -54,7 +71,7 @@ impl Site {
         let stands = life::stands(race);
         let mountain = track.style == Style::Mountain;
         let edge = track.width() / 2.0 + SHOULDER_WIDTH + BANK_REACH;
-        let limit = TERRAIN_SIZE / 2.0 - 60.0;
+        let limit = terrain.size / 2.0 - 60.0;
         // How far the ground moves under a building
         let uneven = |p: Vec3, r: f32| {
             let h: Vec<f32> = [(-r, -r), (r, -r), (r, r), (-r, r), (0.0, 0.0)].iter().map(|(x, z)| terrain.height(p.x + x, p.z + z)).collect();
@@ -76,16 +93,14 @@ impl Site {
         let ground = |p: Vec3| Vec3::new(p.x, terrain.height(p.x, p.z), p.z);
         let turned = |p: Vec3, front: Vec3| Transform::from_translation(ground(p)).with_rotation(Quat::from_rotation_y(front.x.atan2(front.z)));
 
-        // The hamlet: the stretch of road along which most houses find flat ground
-        let mut best: (f32, Site) = (0.0, Site::default());
+        // Houses on both sides of a stretch of road, wherever they find flat ground, and how well they fill it
         let slope = if mountain { 5.5 } else { 3.4 };
-        for first in 0..48 {
-            let from = first as f32 / 48.0;
+        let settle = |from: f32, metres: f32, gap: f32, seed: u32| {
             let mut trial = Site::default();
             let mut score = 0.0;
-            let mut pick = Rng::new(track.spec.seed * 977 + first);
+            let mut pick = Rng::new(seed);
             let mut slot = 0.0;
-            while slot < 150.0 {
+            while slot < metres {
                 let t = (from + slot / track.length).rem_euclid(1.0);
                 if track.in_tunnel(t) || track.on_bridge(t) {
                     slot += 9.0;
@@ -107,23 +122,45 @@ impl Site {
                         score += [1.6, 1.0, 0.7][row] + church as u32 as f32 * 1.5;
                     }
                 }
-                slot += 19.0;
+                slot += gap;
             }
+            (score, trial)
+        };
+        // The towns and villages of an island are known; elsewhere, the hamlet goes where most houses fit
+        if let Some(land) = &track.land {
+            for (k, place) in land.places().enumerate() {
+                let n = track.samples.len();
+                let inside = |i: usize| track.samples[i % n].xz().distance(place.at) < place.radius * 0.95;
+                let Some(first) = (0..n).find(|i| inside(*i) && !inside(i + n - 1)) else { continue };
+                let count = (first..first + n).take_while(|i| inside(*i)).count();
+                let metres = count as f32 / n as f32 * track.length;
+                let gap = if place.town { 15.5 } else { 18.0 };
+                let mut found = settle(first as f32 / n as f32, metres, gap, track.spec.seed * 977 + k as u32).1.plots;
+                site.plots.append(&mut found);
+            }
+        }
+        let mut best: (f32, Site) = (0.0, Site::default());
+        for first in 0..if track.land.is_some() { 0 } else { 48 } {
+            let from = first as f32 / 48.0;
+            let (mut score, trial) = settle(from, 150.0, 19.0, track.spec.seed * 977 + first);
             // Seen from the start as little as from anywhere else, but never on the line itself
             score *= smoothstep(0.0, 0.06, (from + 75.0 / track.length - 1.0).abs().min(from + 0.03));
             if score > best.0 {
                 best = (score, trial);
             }
         }
-        site.plots = best.1.plots;
-        site.plots.truncate(22);
+        best.1.plots.truncate(22);
+        site.plots.append(&mut best.1.plots);
+        let lone = if track.land.is_some() { 26 } else { 6 };
+        let settled = site.plots.len();
 
         // Farms on their own, and a windmill on a height
-        for k in 0..400 {
-            if site.plots.len() > 27 {
+        for k in 0..if track.land.is_some() { 4000 } else { 400 } {
+            if site.plots.len() >= (settled + lone).max(if track.land.is_some() { 0 } else { 28 }) {
                 break;
             }
-            let p = Vec3::new(rng.centered() * 620.0, 0.0, rng.centered() * 620.0);
+            let room = terrain.size - 280.0;
+            let p = Vec3::new(rng.centered() * room, 0.0, rng.centered() * room);
             let (t, d) = track.closest(p.x, p.z);
             if !(edge + 14.0..120.0).contains(&d) || !fits(&site, p, 9.0, slope, edge + 2.0) {
                 continue;
@@ -210,6 +247,7 @@ impl Site {
         for w in &site.walls {
             site.clear.extend(w.iter().map(|p| (p.xz(), 0.5)));
         }
+        super::boards::plan(track, terrain, &mut site);
         site
     }
 }

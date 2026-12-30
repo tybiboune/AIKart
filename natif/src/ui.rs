@@ -5,7 +5,7 @@ use crate::gfx::{Redress, Shaders};
 use aikart_sim::noise::lerp;
 use aikart_sim::profile::{clock, daily, Championship, Profile, Report, ROUNDS};
 use aikart_sim::rng::Rng;
-use aikart_sim::track::{LevelKind, LevelSpec, Track};
+use aikart_sim::track::{LevelKind, LevelSpec, Track, CROSSING};
 use aikart_sim::vehicle::{VehicleKind, KART_COLORS};
 use aikart_sim::weather::{scenario_named, SCENARIOS};
 use aikart_sim::world::{Event, Mode, Phase, RaceConfig};
@@ -35,7 +35,7 @@ enum Choice {
 }
 /// Circuit drawn at random
 const RANDOM: u32 = 8;
-const CIRCUITS: [&str; 8] = ["Prairie", "Ovale vallonné", "Les hauteurs", "Coucher de soleil", "Grand Prix", "Col alpin", "Montagnes russes", "Aléatoire"];
+const CIRCUITS: [&str; 9] = ["Prairie", "Ovale vallonné", "Les hauteurs", "Coucher de soleil", "Grand Prix", "Col alpin", "Montagnes russes", "Aléatoire", "La grande traversée"];
 
 #[derive(Resource)]
 pub struct Ui {
@@ -150,7 +150,7 @@ fn setup(mut commands: Commands, mut fonts: ResMut<Assets<Font>>, script: Res<cr
         screen,
         drawn: None,
         choice: Choice::Mode(Mode::Race),
-        circuit: script.level.clamp(1, RANDOM),
+        circuit: script.level.clamp(1, CROSSING),
         seed: script.seed,
         weather: Some(0),
         night: script.night,
@@ -198,7 +198,7 @@ impl Ui {
         };
         let ghost = if mode == Mode::TimeTrial { profile.ghost(&level) } else { None };
         // Circuits drawn at random have their own hour too
-        let (_, elevation, azimuth) = if level.number < RANDOM {
+        let (_, elevation, azimuth) = if level.number != RANDOM {
             circuit(level.number)
         } else {
             let mut rng = Rng::phase(level.seed, "hour");
@@ -364,15 +364,17 @@ fn follow_race(
     time: Res<Time>,
     mut paused: ResMut<Paused>,
     script: Res<crate::capture::Script>,
-    mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
+    mut cursor: Option<Single<&mut CursorOptions, With<PrimaryWindow>>>,
 ) {
     let Some(race) = race else { return };
     let ui = ui.bypass_change_detection();
     let w = &race.world;
     paused.0 = matches!(ui.screen, Screen::Pause);
     let pointing = !matches!(ui.screen, Screen::Race | Screen::Hidden | Screen::Loading);
-    if cursor.visible != pointing {
-        cursor.visible = pointing;
+    if let Some(cursor) = &mut cursor {
+        if cursor.visible != pointing {
+            cursor.visible = pointing;
+        }
     }
     if ui.screen == Screen::Loading {
         ui.calm = if shaders.waiting() == 0 && shaders.total() > 40 { ui.calm + 1 } else { 0 };
@@ -442,6 +444,7 @@ fn orbit(ui: Res<Ui>, race: Option<Res<Race>>, mut view: ResMut<View>, time: Res
 
 struct Pen<'a> {
     font: &'a FontSource,
+    logo: Handle<Image>,
 }
 impl Pen<'_> {
     fn text(&self, s: impl Into<String>, size: f32, weight: u16, color: Color) -> impl Bundle {
@@ -490,6 +493,7 @@ fn draw(
     save: Res<Save>,
     race: Option<Res<Race>>,
     fonts: Res<Fonts>,
+    library: Res<crate::gfx::Library>,
     old: Query<Entity, With<Root>>,
     mut images: ResMut<Assets<Image>>,
 ) {
@@ -500,7 +504,7 @@ fn draw(
     let ui = ui.bypass_change_detection();
     ui.drawn = Some(ui.screen);
     old.iter().for_each(|e| commands.entity(e).despawn());
-    let pen = Pen { font: &fonts.0 };
+    let pen = Pen { font: &fonts.0, logo: library.logo.clone() };
     let full = Node { width: Val::Percent(100.0), height: Val::Percent(100.0), position_type: PositionType::Absolute, ..default() };
     match ui.screen {
         Screen::Hidden => {}
@@ -553,13 +557,7 @@ fn overlay<'a>(commands: &'a mut Commands, full: Node) -> EntityCommands<'a> {
 }
 
 fn title(p: &mut ChildSpawnerCommands, pen: &Pen, size: f32) {
-    p.spawn(row(size * 0.16)).with_children(|p| {
-        p.spawn((round(Node { padding: UiRect::axes(Val::Px(size * 0.16), Val::Px(size * 0.02)), ..default() }, size * 0.14), sunset(TAU / 8.0)))
-            .with_children(|p| {
-                p.spawn(pen.text("AI", size, 700, Color::WHITE));
-            });
-        p.spawn(pen.text("KART", size, 700, INK));
-    });
+    p.spawn((Node { height: Val::Px(size * 1.35), width: Val::Px(size * 1.35 * 992.0 / 224.0), ..default() }, ImageNode::new(pen.logo.clone())));
 }
 
 fn mode_text(choice: Choice) -> (&'static str, &'static str, [&'static str; 3]) {
@@ -753,7 +751,7 @@ fn menu(p: &mut ChildSpawnerCommands, pen: &Pen, ui: &Ui, profile: &Profile, rac
         p.spawn((pen.text(name, 46.0, 700, INK), TextShadow { offset: Vec2::splat(2.0), color: Color::srgba(0.0, 0.0, 0.0, 0.5) }));
         let mut line = format!("{:.0} m", w.track.length);
         if !w.config.mode.endless() && !w.track.arena {
-            line += &format!(" · {} tours", w.config.laps);
+            line += &if w.config.laps == 1 { " · un seul tour".into() } else { format!(" · {} tours", w.config.laps) };
         }
         if let Some(r) = &profile.rival {
             line += &format!(" · rival : {}", r.name);
@@ -1045,7 +1043,7 @@ fn rehearse(mut commands: Commands, ui: Res<Ui>, race: Option<Res<Race>>, shader
         }
         list.push(Action::Menu);
     }
-    list.extend((1..=RANDOM).map(Action::Circuit));
+    list.extend((1..=CROSSING).map(Action::Circuit));
     list.extend(VehicleKind::ALL.map(Action::Vehicle));
     list.extend([Action::Colour(1), Action::Colour(12), Action::Night]);
     list.extend([Action::Weather(1); 3]);

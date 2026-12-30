@@ -14,6 +14,13 @@ pub const METAL: f32 = 6.0;
 pub const LAMP: f32 = 7.0;
 pub const LACQUER: f32 = 8.0;
 pub const TAIL: f32 = 9.0;
+pub const GRAVEL: f32 = 10.0;
+pub const ASPHALT: f32 = 11.0;
+/// Hide with black or brown patches
+pub const PATCH_BLACK: f32 = 12.0;
+pub const PATCH_BROWN: f32 = 13.0;
+/// Wool, cloth, rubber, skin
+pub const MATT: f32 = 14.0;
 
 pub fn hex(c: u32, kind: f32) -> Vec4 {
     Color::srgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8).to_linear().to_vec3().extend(kind)

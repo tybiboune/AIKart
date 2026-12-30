@@ -8,6 +8,7 @@ use aikart_sim::weather::scenario_named;
 use aikart_sim::world::{Controls, STEP};
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
+use bevy::render::render_resource::{TextureFormat, TextureUsages};
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 
 #[derive(Resource, Clone, Debug)]
@@ -94,12 +95,42 @@ struct Progress {
     done: u32,
 }
 
+/// What the camera draws on when there is no window
+#[derive(Resource)]
+pub struct Canvas(pub Handle<Image>);
+impl FromWorld for Canvas {
+    fn from_world(world: &mut World) -> Self {
+        let mut image = Image::new_target_texture(1920, 1080, TextureFormat::Rgba8UnormSrgb, None);
+        image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+        Self(world.resource_mut::<Assets<Image>>().add(image))
+    }
+}
+
 pub struct CapturePlugin;
 impl Plugin for CapturePlugin {
     fn build(&self, app: &mut App) {
+        // A steady clock: the pictures do not depend on what else the computer is doing
+        let step = std::time::Duration::from_secs_f64(1.0 / 30.0);
         app.add_plugins((FrameTimeDiagnosticsPlugin::default(), bevy::render::diagnostic::RenderDiagnosticsPlugin))
+            .add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(std::time::Duration::from_millis(45)))
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(step))
+            .init_resource::<Canvas>()
             .insert_resource(Progress { shot: 0, frames: 0, raced: 0.0, slow: 0.0, done: 0 })
             .add_systems(Update, run.before(crate::game::advance));
+        // Without a window nothing holds the game back: on a busy graphics card the pictures waiting to be drawn would
+        // pile up until the memory is full. The next one only starts when this one is finished.
+        if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
+            render.add_systems(bevy::render::Render, one_at_a_time.in_set(bevy::render::RenderSystems::Cleanup));
+        }
+    }
+}
+
+fn one_at_a_time(device: Res<bevy::render::renderer::RenderDevice>) {
+    use bevy::render::render_resource::PollType;
+    // A card that does not answer any more will not come back: better to give up than to insist
+    if device.poll(PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(20)) }).is_err() {
+        error!("capture: the graphics card does not answer, giving up");
+        std::process::exit(3);
     }
 }
 
@@ -149,6 +180,7 @@ fn run(
     shaders: Res<crate::gfx::Shaders>,
     mut ready: Local<u32>,
     clock: Res<Time<Real>>,
+    canvas: Res<Canvas>,
 ) {
     let Some(folder) = &script.folder else { return };
     if script.ui.as_deref() == Some("parcours") {
@@ -224,7 +256,7 @@ fn run(
         passes.sort_by(|a, b| b.0.total_cmp(&a.0));
         let list: Vec<String> = passes.iter().filter(|p| p.0 > 0.15).map(|p| format!("{} {:.2}", p.1, p.0)).collect();
         info!("capture: graphics card {:.1} ms = {}", passes.iter().map(|p| p.0).sum::<f64>(), list.join(", "));
-        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
+        commands.spawn(Screenshot::image(canvas.0.clone())).observe(save_to_disk(path));
         progress.shot += 1;
         progress.frames = 0;
         progress.slow = 0.0;

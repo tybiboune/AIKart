@@ -1,5 +1,6 @@
 //! The game's logic, without any rendering: deterministic, fixed step, testable alone.
 pub mod ai;
+pub mod crossing;
 pub mod curve;
 pub mod features;
 pub mod items;

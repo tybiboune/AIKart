@@ -57,8 +57,8 @@ fn question() -> Shape {
         })
         .chain([Vec3::new(0.0, -0.06, 0.0), Vec3::new(0.0, -0.13, 0.0)])
         .collect();
-    let mut s = Shape::tube(&arc, |_| 0.042, 12);
-    s.add(&Shape::sphere(0.05, 16), Transform::from_xyz(0.0, -0.25, 0.0));
+    let mut s = Shape::tube(&arc, |_| 0.066, 12);
+    s.add(&Shape::sphere(0.078, 16), Transform::from_xyz(0.0, -0.27, 0.0));
     s
 }
 
@@ -74,17 +74,17 @@ pub fn spawn(commands: &mut Commands, race: &Race, meshes: &mut Assets<Mesh>, ma
 
     // Item boxes: a glass cube in a frame of light, around a question mark
     let glass = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.32, 0.55, 1.0, 0.24),
+        base_color: Color::srgba(0.16, 0.12, 0.55, 0.42),
         alpha_mode: AlphaMode::Blend,
         perceptual_roughness: 0.05,
         reflectance: 0.8,
         double_sided: true,
         cull_mode: None,
-        emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(180.0, 320.0, 900.0) * g,
+        emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(60.0, 50.0, 420.0) * g,
         ..default()
     });
     let light = materials.add(StandardMaterial { base_color: Color::srgb(0.75, 0.45, 1.0), emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(9000.0, 2600.0, 16000.0) * g, perceptual_roughness: 0.3, ..default() });
-    let mark = materials.add(StandardMaterial { base_color: Color::WHITE, emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(15000.0, 12000.0, 4800.0) * g, perceptual_roughness: 0.3, ..default() });
+    let mark = materials.add(StandardMaterial { base_color: Color::WHITE, emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(17000.0, 11500.0, 1500.0) * g, perceptual_roughness: 0.3, ..default() });
     let cube = meshes.add(Shape::rounded_box(Vec3::splat(0.96), 0.1).mesh());
     let mut frame = Shape::default();
     for axis in 0..3 {
@@ -103,7 +103,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, meshes: &mut Assets<Mesh>, ma
         commands.spawn((Level, BoxMark(i), Transform::from_translation(b.pos), Visibility::default())).with_children(|p| {
             p.spawn((Mesh3d(cube.clone()), MeshMaterial3d(glass.clone()), NotShadowCaster));
             p.spawn((Mesh3d(frame.clone()), MeshMaterial3d(light.clone())));
-            p.spawn((Mesh3d(question.clone()), MeshMaterial3d(mark.clone()), Transform::from_scale(Vec3::splat(1.15))));
+            p.spawn((Mesh3d(question.clone()), MeshMaterial3d(mark.clone()), Transform::from_scale(Vec3::splat(1.3))));
         });
     }
 

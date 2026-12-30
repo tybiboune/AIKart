@@ -8,8 +8,8 @@ use super::Library;
 use crate::game::{Level, Race};
 use aikart_sim::noise::{fbm, smoothstep};
 use aikart_sim::rng::Rng;
-use aikart_sim::terrain::{Terrain, SEGMENTS, WATER_LEVEL};
-use aikart_sim::track::{Layout, Style, Track, BANK_REACH, SHOULDER_WIDTH, TERRAIN_SIZE};
+use aikart_sim::terrain::{Terrain, OUTER_Y, WATER_LEVEL};
+use aikart_sim::track::{Layout, Style, Track, BANK_REACH, SHOULDER_WIDTH};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::{NoFrustumCulling, VisibilityRange};
 use bevy::light::NotShadowCaster;
@@ -218,7 +218,7 @@ struct Placed {
 }
 
 /// Chooses places by trying points at random and keeping them according to the land
-fn scatter(rng: &mut Rng, tries: usize, spacing: f32, taken: &mut Vec<(Vec2, f32)>, keep: impl Fn(f32, f32, &mut Rng) -> Option<Transform>) -> Vec<Placed> {
+fn scatter(rng: &mut Rng, room: f32, tries: usize, spacing: f32, taken: &mut Vec<(Vec2, f32)>, keep: impl Fn(f32, f32, &mut Rng) -> Option<Transform>) -> Vec<Placed> {
     let mut grid: std::collections::HashMap<(i32, i32), Vec<usize>> = Default::default();
     let cell = |p: Vec2| ((p.x / 8.0).floor() as i32, (p.y / 8.0).floor() as i32);
     for (i, (p, _)) in taken.iter().enumerate() {
@@ -226,7 +226,7 @@ fn scatter(rng: &mut Rng, tries: usize, spacing: f32, taken: &mut Vec<(Vec2, f32
     }
     let mut out = vec![];
     for _ in 0..tries {
-        let (x, z) = (rng.centered() * 860.0, rng.centered() * 860.0);
+        let (x, z) = (rng.centered() * room, rng.centered() * room);
         let p = Vec2::new(x, z);
         let (cx, cz) = cell(p);
         let free = (-1..=1).all(|j| {
@@ -295,7 +295,14 @@ pub fn spawn(
         d > half + SHOULDER_WIDTH + BANK_REACH * 0.55 + margin
     };
     // Woods: clumps drawn by a broad noise, thinning at their edges
-    let woods = move |x: f32, z: f32| smoothstep(-0.2, 0.22, fbm(x / 95.0, z / 95.0, seed + 41, 3));
+    let woods = move |x: f32, z: f32| {
+        let even = smoothstep(-0.2, 0.22, fbm(x / 95.0, z / 95.0, seed + 41, 3));
+        track.land.as_ref().map_or(even, |l| l.woods(x, z, even))
+    };
+    // On a large map the trees are only thick where they are seen from the road
+    let room = terrain.size - 40.0;
+    let wide = (terrain.size / 900.0).powi(2);
+    let seen = |x: f32, z: f32| if track.land.is_some() { 0.12 + 0.88 * smoothstep(330.0, 90.0, track.closest(x, z).1) } else { 1.0 };
 
     let kinds: [(Species, usize, f32, f32); 4] = if mountain {
         [(Species::Fir, 14000, 1.5, 0.8), (Species::Oak, 1200, 2.6, 1.5), (Species::Birch, 1800, 1.6, 1.2), (Species::Bush, 6000, 0.7, 0.4)]
@@ -322,7 +329,7 @@ pub fn spawn(
                     .collect()
             })
             .collect();
-        let mut places = scatter(&mut rng, tries, spacing, &mut taken, |x, z, rng| {
+        let mut places = scatter(&mut rng, room, (tries as f32 * wide) as usize, spacing, &mut taken, |x, z, rng| {
             let h = ground_at(x, z);
             let n = terrain.normal(x, z);
             if h < WATER_LEVEL + 0.8 || n.y < 0.72 || !clearing(x, z, margin) {
@@ -335,7 +342,7 @@ pub fn spawn(
                 Species::Birch => 0.03 + w * (1.0 - w) * 2.2,
                 Species::Bush => 0.1 + w * (1.0 - w) * 2.6,
             };
-            rng.chance(chance).then(|| {
+            rng.chance(chance * seen(x, z)).then(|| {
                 let size = rng.range(0.75, 1.25);
                 Transform::from_xyz(x, h - 0.06, z)
                     .with_rotation(Quat::from_rotation_y(rng.f() * TAU))
@@ -347,8 +354,42 @@ pub fn spawn(
             places.extend(site.shrubs.iter().map(|(p, h)| Placed { at: Transform::from_translation(*p).with_scale(Vec3::splat(*h)).with_rotation(Quat::from_rotation_y(p.x * 7.0)) }));
         }
         let far = if species == Species::Bush { [34.0, 80.0, 240.0] } else { [52.0, 150.0, 4000.0] };
+        // Woods on the hills beyond the map: the simplest trees, their crowns only
+        if matches!(species, Species::Fir | Species::Oak) {
+            let mut far_rng = Rng::phase(track.spec.seed, if species == Species::Fir { "far firs" } else { "far oaks" });
+            let hills = |x: f32, z: f32| super::land::horizon_height(seed, terrain.size, track.land.as_ref(), x, z);
+            let inner = terrain.size / 2.0;
+            let mut planted = 0;
+            for _ in 0..26_000 {
+                if planted >= 3200 {
+                    break;
+                }
+                let (a, r) = (far_rng.f() * TAU, inner + 25.0 + far_rng.f().powf(1.5) * 2600.0);
+                let (x, z) = (a.cos() * r * 1.2, a.sin() * r * 1.2);
+                if x.abs().max(z.abs()) < inner + 20.0 {
+                    continue;
+                }
+                let grove = smoothstep(0.02, 0.2, fbm(x / 330.0, z / 330.0, seed + 61, 3)) + smoothstep(0.25, 0.4, fbm(x / 90.0, z / 90.0, seed + 62, 2)) * 0.3;
+                let h = hills(x, z);
+                let steep = (hills(x + 14.0, z) - h).abs().max((hills(x, z + 14.0) - h).abs()) / 14.0;
+                let fir = smoothstep(20.0, 150.0, h + fbm(x / 200.0, z / 200.0, seed + 63, 2) * 160.0);
+                let kind = if species == Species::Fir { 0.15 + fir * 0.85 } else { 0.9 - fir * 0.8 };
+                if h < OUTER_Y - 0.5 || h > 360.0 || steep > 0.62 || !far_rng.chance(grove * kind) {
+                    continue;
+                }
+                planted += 1;
+                let size = far_rng.range(1.1, 1.9);
+                let at = Transform::from_xyz(x, h - 0.8, z).with_rotation(Quat::from_rotation_y(far_rng.f() * TAU)).with_scale(Vec3::splat(size));
+                commands.spawn((Level, Mesh3d(variants[planted % 4][2].1.clone()), MeshMaterial3d(leaf.clone()), at, NotShadowCaster));
+            }
+        }
         for (i, p) in places.iter().enumerate() {
+            let from_road = track.closest(p.at.translation.x, p.at.translation.z).1;
             for (d, (wood_mesh, leaf_mesh)) in variants[i % 4].iter().enumerate() {
+                // Never seen from that close
+                if track.land.is_some() && from_road > far[d] * 1.12 + 25.0 {
+                    continue;
+                }
                 let near = if d == 0 { 0.0 } else { far[d - 1] };
                 let blend = |x: f32| x..x * 1.12;
                 let range = VisibilityRange { start_margin: if d == 0 { 0.0..0.0 } else { blend(near) }, end_margin: blend(far[d]), use_aabb: false };
@@ -364,7 +405,7 @@ pub fn spawn(
     // Boulders on the slopes and in the meadows
     let stone = grounds.add(ground_material(library, [Layer::Grass, Layer::Meadow, Layer::Dirt, Layer::Rock], [0.34, 0.27, 0.3, 0.42], 0.0, 1.0));
     let stones: Vec<Handle<Mesh>> = (0..6).map(|k| meshes.add(boulder(40 + k).mesh())).collect();
-    let rocks = scatter(&mut rng, if mountain { 1500 } else { 800 }, 0.8, &mut taken, |x, z, rng| {
+    let rocks = scatter(&mut rng, room, (if mountain { 1500.0 } else { 800.0 } * wide) as usize, 0.8, &mut taken, |x, z, rng| {
         let n = terrain.normal(x, z);
         if !clearing(x, z, 0.5) || !rng.chance(0.14 + (1.0 - n.y) * 2.2) {
             return None;
@@ -391,12 +432,14 @@ pub fn spawn(
     // Grass: three densities of the same tile
     let (heights, growth) = land_maps(track, terrain, site);
     let heights = images.add(heights);
+    // The sea goes on to the horizon
+    let sea = if track.land.is_some() { 24_000.0 } else { terrain.size };
     commands.spawn((
         Level,
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(TERRAIN_SIZE, TERRAIN_SIZE))),
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(sea, sea))),
         MeshMaterial3d(water.add(WaterMaterial {
             base: default(),
-            extension: Water { heights: heights.clone(), noise: library.noise.clone(), settings: WaterSettings { climate: default(), land: Vec4::new(TERRAIN_SIZE, WATER_LEVEL, 0.0, 0.0) } },
+            extension: Water { heights: heights.clone(), noise: library.noise.clone(), settings: WaterSettings { climate: default(), land: Vec4::new(terrain.size, WATER_LEVEL, 0.0, 0.0) } },
         })),
         Transform::from_xyz(0.0, WATER_LEVEL, 0.0),
         NotShadowCaster,
@@ -405,7 +448,7 @@ pub fn spawn(
         heights,
         growth: images.add(growth),
         noise: library.noise.clone(),
-        settings: GrassSettings { climate: default(), land: Vec4::new(TERRAIN_SIZE, GRASS_TILE, 0.0085, 110.0), karts: [Vec4::new(0.0, -900.0, 0.0, 0.0); 8] },
+        settings: GrassSettings { climate: default(), land: Vec4::new(terrain.size, GRASS_TILE, 0.0085, 110.0), karts: [Vec4::new(0.0, -900.0, 0.0, 0.0); 8] },
     };
     let material = grass.add(GrassMaterial {
         base: StandardMaterial { double_sided: true, cull_mode: None, ..default() },
@@ -424,28 +467,41 @@ pub fn spawn(
 
 /// Heights of the land, and what grows where: r density, g height of the grass, b extra height of embankments / 16
 fn land_maps(track: &Track, terrain: &Terrain, site: &super::site::Site) -> (Image, Image) {
-    let row = SEGMENTS + 1;
+    let row = terrain.segments + 1;
+    let side = terrain.size;
     let half = track.width() / 2.0;
     let size = Extent3d { width: row as u32, height: row as u32, depth_or_array_layers: 1 };
     let heights: Vec<u8> = terrain.heights.iter().flat_map(|h| h.to_le_bytes()).collect();
-    const N: usize = 1200;
+    let n = terrain.segments * 2;
     // Where the grass is worn away
-    let mut worn = vec![0u8; N * N];
-    let metre = N as f32 / TERRAIN_SIZE;
+    let mut worn = vec![0u8; n * n];
+    let metre = n as f32 / side;
     for (p, r) in &site.bare {
-        let (cx, cz, reach) = ((p.x + TERRAIN_SIZE / 2.0) * metre, (p.y + TERRAIN_SIZE / 2.0) * metre, r * metre);
-        for j in (cz - reach).max(0.0) as usize..=((cz + reach) as usize).min(N - 1) {
-            for i in (cx - reach).max(0.0) as usize..=((cx + reach) as usize).min(N - 1) {
+        let (cx, cz, reach) = ((p.x + side / 2.0) * metre, (p.y + side / 2.0) * metre, r * metre);
+        for j in (cz - reach).max(0.0) as usize..=((cz + reach) as usize).min(n - 1) {
+            for i in (cx - reach).max(0.0) as usize..=((cx + reach) as usize).min(n - 1) {
                 if (i as f32 + 0.5 - cx).hypot(j as f32 + 0.5 - cz) <= reach + 0.4 {
-                    worn[j * N + i] = 1;
+                    worn[j * n + i] = 1;
                 }
             }
         }
     }
-    let growth = aikart_sim::terrain::parallel_rows(N, |j| {
-        (0..N)
+    // Where it is mown, 0..1
+    let mut mown = vec![0f32; n * n];
+    for (p, r) in &site.lawn {
+        let (cx, cz) = ((p.x + side / 2.0) * metre, (p.y + side / 2.0) * metre);
+        for j in (cz - r * metre).max(0.0) as usize..=((cz + r * metre) as usize).min(n - 1) {
+            for i in (cx - r * metre).max(0.0) as usize..=((cx + r * metre) as usize).min(n - 1) {
+                let d = (i as f32 + 0.5 - cx).hypot(j as f32 + 0.5 - cz) / metre;
+                let m = &mut mown[j * n + i];
+                *m = m.max(smoothstep(*r, r - 3.0, d));
+            }
+        }
+    }
+    let growth = aikart_sim::terrain::parallel_rows(n, |j| {
+        (0..n)
             .flat_map(|i| {
-                let (x, z) = ((i as f32 + 0.5) / N as f32 * TERRAIN_SIZE - TERRAIN_SIZE / 2.0, (j as f32 + 0.5) / N as f32 * TERRAIN_SIZE - TERRAIN_SIZE / 2.0);
+                let (x, z) = ((i as f32 + 0.5) / metre - side / 2.0, (j as f32 + 0.5) / metre - side / 2.0);
                 let s = terrain.splat_at(x, z);
                 let h = terrain.height(x, z);
                 let (t, d) = track.closest(x, z);
@@ -464,19 +520,17 @@ fn land_maps(track: &Track, terrain: &Terrain, site: &super::site::Site) -> (Ima
                 if edge < 0.4 || (track.walled(t) && edge < 1.5) {
                     density = 0.0;
                 }
-                if worn[j * N + i] > 0 {
+                if worn[j * n + i] > 0 {
                     density = 0.0;
                 }
-                for (p, r) in &site.lawn {
-                    tall *= 1.0 - 0.8 * smoothstep(*r, r - 3.0, p.distance(Vec2::new(x, z)));
-                }
+                tall *= 1.0 - 0.8 * mown[j * n + i];
                 let b = |v: f32| (v.clamp(0.0, 1.0) * 65535.0) as u16;
                 [b(density), b(tall), b(lift), 65535].into_iter().flat_map(|v| v.to_le_bytes())
             })
             .collect()
     });
     let mut a = Image::new(size, TextureDimension::D2, heights, TextureFormat::R32Float, RenderAssetUsages::RENDER_WORLD);
-    let extent = Extent3d { width: N as u32, height: N as u32, depth_or_array_layers: 1 };
+    let extent = Extent3d { width: n as u32, height: n as u32, depth_or_array_layers: 1 };
     let mut b = Image::new(extent, TextureDimension::D2, growth, TextureFormat::Rgba16Unorm, RenderAssetUsages::RENDER_WORLD);
     a.sampler = clamp_sampler();
     b.sampler = clamp_sampler();
@@ -550,7 +604,7 @@ pub fn mow(
             let centre = (Vec2::new(key.0 as f32, key.1 as f32) + 0.5) * GRASS_TILE;
             let to = centre - eye;
             let d = to.length();
-            if d > 112.0 || centre.x.abs().max(centre.y.abs()) > TERRAIN_SIZE / 2.0 - 4.0 {
+            if d > 112.0 || centre.x.abs().max(centre.y.abs()) > race.world.terrain.size / 2.0 - 4.0 {
                 continue;
             }
             if d > GRASS_TILE * 1.6 && !looking_down && to.dot(ahead) / d < cone {

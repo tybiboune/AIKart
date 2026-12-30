@@ -163,15 +163,41 @@ impl Model {
         // Legs, going under the dash
         for s in [-1.0, 1.0] {
             let leg = [v(s * 0.1, 0.02, -0.02), v(s * 0.15, 0.17, 0.34), v(s * 0.13, 0.04, 0.72)];
-            put(self, Finish::Matt, Shape::tube(&curve(&leg, 7), |f| 0.095 - f * 0.03, 14), suit);
+            // Folds of the cloth at the hip and behind the knee
+            let fold = |f: f32| 1.0 + 0.05 * (f * 40.0).sin() * (-((f - 0.45) * 7.0).powi(2)).exp() + 0.04 * (f * 46.0).sin() * (-(f * 6.0).powi(2)).exp();
+            put(self, Finish::Matt, Shape::tube(&curve(&leg, 14), |f| (0.095 - f * 0.03) * fold(f), 18), suit);
+            // Stripe down the side, knee pad, boot
+            let side: Vec<Vec3> = curve(&leg, 7).into_iter().map(|p| p + v(s * 0.052, 0.012, 0.0)).collect();
+            put(self, Finish::Matt, Shape::tube(&side, |f| 0.045 - f * 0.012, 8), accent);
+            put(self, Finish::Matt, Shape::sphere(0.062, 16).moved(Transform::from_xyz(s * 0.15, 0.195, 0.35).with_scale(v(1.0, 0.75, 1.25))), CARBON);
+            put(self, Finish::Matt, block((0.1, 0.13, 0.24), 0.045).moved(Transform::from_xyz(s * 0.13, 0.03, 0.78).with_rotation(Quat::from_rotation_x(-0.5))), BLACK);
+        }
+        // Collar, and the padded shoulders
+        put(self, Finish::Matt, Shape::lathe_y(&[(0.0, 0.1), (0.05, 0.088), (0.09, 0.08), (0.1, 0.07)], 20).smooth(0.8).moved(Transform::from_xyz(0.0, 0.53, -0.245)), accent);
+        for s in [-1.0, 1.0] {
+            put(self, Finish::Matt, Shape::sphere(0.085, 18).moved(Transform::from_xyz(s * 0.205, 0.5, -0.245).with_scale(v(1.15, 0.78, 1.0))), accent);
         }
         // Arms to the steering wheel
         let hub = (self.steering.0 - at) / size;
         for s in [-1.0, 1.0] {
             let hand = hub + v(s * 0.165, 0.02, -0.01);
             let arm = [v(s * 0.22, 0.5, -0.25), v(s * 0.33, 0.3, -0.06), hand + v(s * 0.02, -0.02, -0.08)];
-            put(self, Finish::Matt, Shape::tube(&curve(&arm, 8), |f| 0.068 - f * 0.024, 14), suit);
-            put(self, Finish::Matt, Shape::sphere(0.052, 14).moved(Transform::from_translation(hand).with_scale(v(0.9, 1.15, 1.2))), accent);
+            let fold = |f: f32| 1.0 + 0.07 * (f * 44.0).sin() * (-((f - 0.5) * 6.0).powi(2)).exp();
+            put(self, Finish::Matt, Shape::tube(&curve(&arm, 14), |f| (0.068 - f * 0.024) * fold(f), 18), suit);
+            let side: Vec<Vec3> = curve(&arm, 7).into_iter().map(|p| p + v(s * 0.026, 0.016, 0.0)).collect();
+            put(self, Finish::Matt, Shape::tube(&side[..side.len() - 2], |f| 0.05 - f * 0.018, 8), accent);
+            // Glove: cuff, back of the hand, fingers and thumb closed on the rim
+            let along = Quat::from_rotation_x(-self.steering.1) * Vec3::Z;
+            let over = along.cross(Vec3::X).normalize();
+            let wrist = (hand - arm[1]).normalize();
+            put(self, Finish::Matt, Shape::tube(&[hand - wrist * 0.125, hand - wrist * 0.06], |f| 0.054 - f * 0.008, 14), WHITE);
+            put(self, Finish::Matt, Shape::sphere(0.044, 16).moved(Transform::from_translation(hand - wrist * 0.035 + over * 0.012).with_scale(v(0.85, 0.85, 1.25))), accent);
+            for k in 0..4 {
+                let c = hand + along * (k as f32 - 1.5) * 0.024 + v(-s * 0.004, 0.0, 0.0);
+                let bent: Vec<Vec3> = (0..=6).map(|j| { let a = -0.5 + j as f32 / 6.0 * 3.9; c + (Vec3::X * s * a.cos() + over * a.sin()) * 0.032 }).collect();
+                put(self, Finish::Matt, Shape::tube(&bent, |f| 0.0135 - f * 0.003, 8), accent);
+            }
+            put(self, Finish::Matt, Shape::tube(&[hand - along * 0.03 - v(s * 0.02, 0.0, 0.0), hand + along * 0.012 - v(s * 0.04, 0.0, 0.0)], |_| 0.0145, 8), accent);
         }
         // Steering wheel, around its own axis
         let bone = Bone::Steering;
@@ -199,6 +225,18 @@ impl Model {
                     .collect()
             })
             .collect();
+        // Its rubber seal, the pivots, the vents and the small wing behind
+        let rim = |row: usize| visor[row].iter().map(|p| *p * 1.006).collect::<Vec<_>>();
+        for row in [0, 8] {
+            self.put(Finish::Matt, h, Shape::tube(&rim(row), |_| 0.0065 * size, 8), BLACK);
+        }
+        for s in [-1.0f32, 1.0] {
+            self.put(Finish::Metal, h, Shape::sphere(0.021, 14).moved(Transform::from_scale(Vec3::splat(size)) * Transform::from_xyz(s * 0.171, 0.012, 0.03).with_scale(v(0.5, 1.0, 1.0))), grey(0.3));
+            for k in 0..2 {
+                self.put(Finish::Matt, h, block((0.036, 0.009, 0.012), 0.003).moved(Transform::from_scale(Vec3::splat(size)) * Transform::from_xyz(s * 0.045, -0.095 - k as f32 * 0.02, 0.172 - k as f32 * 0.004)), BLACK);
+            }
+        }
+        self.put(Finish::Paint, h, block((0.2, 0.014, 0.075), 0.006).moved(Transform::from_scale(Vec3::splat(size)) * Transform::from_xyz(0.0, 0.1, -0.205).with_rotation(Quat::from_rotation_x(0.35))), accent);
         self.put(Finish::Glass, h, Shape::grid(&visor, false).smooth(3.0), Vec4::ONE);
         // A band of the vehicle's colour over the crown
         let band: Vec<Vec<Vec3>> = (0..=24)

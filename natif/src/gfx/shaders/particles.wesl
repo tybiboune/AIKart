@@ -26,16 +26,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if r > 1.0 { discard; }
     let age = in.uv_b.y;
     let glow = settings.options.x;
-    let n = textureSample(noise_map, noise_sampler, in.uv * 0.23 + vec2(in.uv_b.x, in.uv_b.x * 3.7) + age * 0.05);
-    let puff = n.x * 0.7 + n.y * 0.3;
-    var alpha = smoothstep(1.0, 0.15, r + (0.5 - puff) * 1.1);
-    alpha *= mix(1.0, smoothstep(age - 0.25, age + 0.25, puff + 0.25), 0.8);
+    // Each puff is turned its own way, and unfolds as it ages
+    let a = in.uv_b.x * 6.283 + age * (in.uv_b.x - 0.5) * 1.6;
+    let turned = vec2(q.x * cos(a) - q.y * sin(a), q.x * sin(a) + q.y * cos(a)) * (1.0 - age * 0.22);
+    let n = textureSample(noise_map, noise_sampler, turned * 0.14 + vec2(in.uv_b.x, in.uv_b.x * 3.7) + age * 0.05);
+    let curl = textureSample(noise_map, noise_sampler, turned * 0.43 + n.xy * 0.18 + vec2(in.uv_b.x * 5.1, in.uv_b.x));
+    let puff = n.x * 0.55 + curl.y * 0.45;
+    let body = (1.0 - r * r) * 1.3 - (1.0 - puff) * (0.95 + age * 0.6);
+    var alpha = smoothstep(0.0, 0.62, body);
     if glow > 0.5 { alpha = pow(1.0 - r, 1.8); }
     var soft = 1.0;
 @if(DEPTH_PREPASS) {
     let behind = -depth_ndc_to_view_z(prepass_depth(in.position, 0u));
     let here = -depth_ndc_to_view_z(in.position.z);
-    soft = saturate((behind - here) / mix(0.6, 0.12, glow)) * saturate((here - 0.3) / 1.2);
+    soft = saturate((behind - here) / mix(0.6, 0.12, glow)) * saturate((here - mix(1.2, 0.3, glow)) / mix(3.5, 1.2, glow));
 }
     alpha *= in.color.a * soft;
     if glow > 0.5 {

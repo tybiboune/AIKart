@@ -30,7 +30,7 @@ pub struct Chase {
     ready: bool,
 }
 
-pub fn spawn(mut commands: Commands, script: Res<crate::capture::Script>) {
+pub fn spawn(mut commands: Commands, script: Res<crate::capture::Script>, canvas: Option<Res<crate::capture::Canvas>>) {
     let camera = commands.spawn((
         Camera3d::default(),
         Hdr,
@@ -76,6 +76,9 @@ pub fn spawn(mut commands: Commands, script: Res<crate::capture::Script>) {
             },
         ),
     )).id();
+    if let Some(canvas) = canvas {
+        commands.entity(camera).insert((bevy::camera::RenderTarget::Image(canvas.0.clone().into()), IsDefaultUiCamera, bevy::camera::ShadowLodOrigin));
+    }
     for effect in &script.off {
         let mut c = commands.entity(camera);
         match effect.as_str() {

@@ -16,6 +16,9 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 #[derive(Component)]
 pub(crate) struct Chimney {
     pub owed: f32,
+    /// Puffs per second, and how big they are
+    pub rate: f32,
+    pub size: f32,
 }
 #[derive(Component)]
 pub(crate) struct Sails;
@@ -560,7 +563,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, meshes: &mut Ass
                 put(full, Some(near()));
                 put(house(plot.seed, chalet, false).0, Some(far()));
                 for p in smoke {
-                    commands.spawn((Level, Chimney { owed: plot.seed as f32 % 7.0 * 0.1 }, Transform::from_translation(plot.at.transform_point(p))));
+                    commands.spawn((Level, Chimney { owed: plot.seed as f32 % 7.0 * 0.1, rate: 3.2, size: 1.0 }, Transform::from_translation(plot.at.transform_point(p))));
                 }
             }
             Kind::Barn => put(barn(plot.seed), None),

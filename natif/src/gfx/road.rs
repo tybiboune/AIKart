@@ -6,6 +6,7 @@ use super::shape::Shape;
 use super::textures::{clamp_sampler, Layer};
 use super::Library;
 use crate::game::{Level, Race};
+use aikart_sim::noise::{lerp, smoothstep};
 use aikart_sim::track::{wrap, Track, KERB_FRACTION, TUNNEL_CENTRE, TUNNEL_RADIUS};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
@@ -98,7 +99,7 @@ pub fn spawn(
         }
     }
     for (start, len) in runs(track, |t| track.on_bridge(t)) {
-        let (deck, rails) = bridge_meshes(track, start, len);
+        let (deck, rails) = bridge_meshes(track, &race.world.terrain, start, len);
         commands.spawn((Level, Mesh3d(meshes.add(deck)), MeshMaterial3d(concrete.clone())));
         commands.spawn((Level, Mesh3d(meshes.add(rails)), MeshMaterial3d(rail.clone())));
     }
@@ -302,13 +303,17 @@ fn tunnel_meshes(track: &Track, start: f32, len: f32) -> (Mesh, Mesh, Mesh) {
         }
         lining.add(&s.smooth(0.5), Transform::IDENTITY);
     }
-    let mound = sweep(track, start - 1.2 / track.length, len + 2.4 / track.length, 3.0, |_| {
-        let mut points: Vec<(f32, f32, Vec4)> = vec![(25.0, -15.0, Vec4::new(0.5, 0.5, 0.0, 0.0)), (17.0, -7.0, Vec4::new(0.5, 0.5, 0.0, 0.0))];
+    // Past the portals its flanks widen, and run into the hill
+    let mound = sweep(track, start - 1.2 / track.length, len + 2.4 / track.length, 3.0, |f| {
+        let deep = smoothstep(4.0, 17.0, f.min(1.0 - f) * len * track.length);
+        let (foot, flank) = (lerp(-15.0, -6.0, deep), lerp(-7.0, 4.4, deep));
+        let mut points: Vec<(f32, f32, Vec4)> = vec![(25.0, foot, Vec4::new(0.5, 0.5, 0.0, 0.0)), (lerp(17.0, 14.0, deep), flank, Vec4::new(0.5, 0.5, 0.0, 0.0))];
         points.extend(outer.iter().filter(|(_, y)| *y > 1.5).map(|(x, y)| {
-            (x * 1.22, y * 1.03 + 0.25, Vec4::new(0.55, 0.45, 0.0, 0.0))
+            let high = y * 1.03 + 0.25;
+            (x * 1.22, high.max(lerp(high, 5.9, deep)), Vec4::new(0.55, 0.45, 0.0, 0.0))
         }));
-        points.push((-17.0, -7.0, Vec4::new(0.5, 0.5, 0.0, 0.0)));
-        points.push((-25.0, -15.0, Vec4::new(0.5, 0.5, 0.0, 0.0)));
+        points.push((-lerp(17.0, 14.0, deep), flank, Vec4::new(0.5, 0.5, 0.0, 0.0)));
+        points.push((-25.0, foot, Vec4::new(0.5, 0.5, 0.0, 0.0)));
         points
     })
     .with_grid_normals();
@@ -337,7 +342,7 @@ fn with_outward(s: Shape) -> Shape {
     s
 }
 
-fn bridge_meshes(track: &Track, start: f32, len: f32) -> (Mesh, Mesh) {
+fn bridge_meshes(track: &Track, terrain: &aikart_sim::terrain::Terrain, start: f32, len: f32) -> (Mesh, Mesh) {
     let half = track.width() / 2.0;
     let edge = half + 0.45;
     let deck = [
@@ -355,7 +360,10 @@ fn bridge_meshes(track: &Track, start: f32, len: f32) -> (Mesh, Mesh) {
     let mut s = with_outward(sweep(track, start, len, 1.5, |_| deck.iter().map(|(x, y)| (*x, *y, CONCRETE)).collect()).smooth(0.35));
     // Piers, except above the road that passes under
     let metres = len * track.length;
-    let count = (metres / 9.0) as usize;
+    let deepest = (0..40).map(|k| track.frame(wrap(start + len * k as f32 / 40.0)).pos).map(|p| p.y - terrain.height(p.x, p.z)).fold(0.0, f32::max);
+    // Taller piers stand further apart, and are stouter
+    let tall = deepest > 16.0;
+    let count = (metres / if tall { 21.0 } else { 9.0 }) as usize;
     for k in 0..=count {
         let t = wrap(start + len * k as f32 / count.max(1) as f32);
         let f = track.frame(t);
@@ -370,8 +378,17 @@ fn bridge_meshes(track: &Track, start: f32, len: f32) -> (Mesh, Mesh) {
         }
         let rotation = Transform::default().looking_to(f.heading, Vec3::Y).rotation;
         for side in [-1.0, 1.0] {
-            let p = f.pos + f.left * side * half * 0.55 - Vec3::Y * 9.0;
-            s.add(&Shape::rounded_box(Vec3::new(0.9, 16.2, 0.9), 0.14), Transform::from_translation(p).with_rotation(rotation));
+            let top = f.pos + f.left * side * half * 0.55 - Vec3::Y * 0.9;
+            let high = (top.y - terrain.height(top.x, top.z).min(terrain.height(f.pos.x, f.pos.z)) + 2.0).max(4.0);
+            let wide = if tall { 1.5 } else { 0.9 };
+            s.add(&Shape::rounded_box(Vec3::new(wide, high, wide), 0.14), Transform::from_translation(top - Vec3::Y * high / 2.0).with_rotation(rotation));
+        }
+        // Ties between the two legs of the high ones
+        let drop = f.pos.y - terrain.height(f.pos.x, f.pos.z);
+        for j in 1..(drop / 9.0) as usize + 1 {
+            if tall && (j as f32) * 9.0 < drop - 2.0 {
+                s.add(&Shape::rounded_box(Vec3::new(half * 1.1, 1.0, 1.0), 0.1), Transform::from_translation(f.pos - Vec3::Y * (j as f32 * 9.0)).with_rotation(rotation));
+            }
         }
         s.add(
             &Shape::rounded_box(Vec3::new(track.width() * 0.9, 0.7, 1.2), 0.08),

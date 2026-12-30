@@ -195,6 +195,15 @@ pub fn follow_weather(
     *sun.1 = Transform::default().looking_to(-daylight.to_sun(), Vec3::Y);
 
     let colour = sun_colour(daylight.elevation);
+    // In fine weather the sunlit ground sends warm light back into the shade, which the blue sky alone would turn navy
+    if daylight.night <= 0.5 {
+        let warm = colour * Vec3::new(1.0, 0.8, 0.48) * lux::RAW_SUNLIGHT * daylight.elevation.sin().max(0.05).powf(0.8) * (1.0 - overcast) * (1.0 - daylight.night) * 0.021;
+        let veil = Vec3::new(0.75, 0.87, 1.0) * covered * 5200.0;
+        let sum = warm + veil;
+        let top = sum.max_element().max(1.0);
+        ambient.brightness = top;
+        ambient.color = Color::linear_rgb(sum.x / top, sum.y / top, sum.z / top);
+    }
     let radiance = colour * lux::RAW_SUNLIGHT * strength;
     let height = daylight.elevation.sin().max(0.02);
     let clear = Vec3::new(0.42, 0.56, 0.82) * radiance * height.powf(0.55) * 0.085;

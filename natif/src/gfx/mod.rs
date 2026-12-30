@@ -1,6 +1,8 @@
 //! Everything that is drawn.
 
+pub mod boards;
 pub mod camera;
+pub mod country;
 pub mod fx;
 pub mod kart;
 pub mod land;
@@ -36,6 +38,8 @@ pub struct Library {
     pub foliage_surface: Handle<Image>,
     pub bark: Handle<Image>,
     pub bark_surface: Handle<Image>,
+    pub adverts: Handle<Image>,
+    pub logo: Handle<Image>,
 }
 impl FromWorld for Library {
     fn from_world(world: &mut World) -> Self {
@@ -53,6 +57,8 @@ impl FromWorld for Library {
             foliage_surface: images.add(set.foliage_surface),
             bark: images.add(set.bark),
             bark_surface: images.add(set.bark_surface),
+            adverts: images.add(textures::adverts()),
+            logo: images.add(textures::logo()),
         }
     }
 }
@@ -112,7 +118,7 @@ impl Plugin for GraphicsPlugin {
                 (
                     build_level.run_if(resource_exists_and_changed::<Race>),
                     redress.run_if(resource_exists_and_changed::<Redress>),
-                    (kart::pose, camera::chase, plants::mow, sky::follow_weather, props::animate, powers::animate, life::animate, village::animate, fx::update).chain(),
+                    (kart::pose, camera::chase, plants::mow, sky::follow_weather, props::animate, powers::animate, life::animate, village::animate, country::vehicles, country::creatures, fx::update).chain(),
                     (weather_materials::<GroundMaterial>, weather_materials::<RoadMaterial>, weather_materials::<GrassMaterial>, weather_materials::<WaterMaterial>, weather_materials::<FoliageMaterial>, weather_materials::<BuildingMaterial>),
                 )
                     .chain()
@@ -152,7 +158,7 @@ fn prepare(world: &mut World) {
 #[allow(clippy::too_many_arguments)]
 fn build_level(
     mut commands: Commands,
-    race: Res<Race>,
+    mut race: ResMut<Race>,
     library: Res<Library>,
     finishes: Res<kart::Finishes>,
     old: Query<Entity, With<Level>>,
@@ -173,7 +179,8 @@ fn build_level(
     let start = std::time::Instant::now();
     old.iter().for_each(|e| commands.entity(e).despawn());
     let on = |part: &str| !script.off.iter().any(|o| o == part);
-    let site = site::Site::plan(&race);
+    let race = race.bypass_change_detection();
+    let site = site::Site::plan(race);
     let masonry = buildings.add(village::building_material(&library));
     land::spawn(&mut commands, &race, &library, &mut meshes, &mut grounds);
     if on("road") {
@@ -190,6 +197,13 @@ fn build_level(
     }
     if on("village") {
         village::spawn(&mut commands, &race, &site, &mut meshes, &masonry);
+    }
+    commands.remove_resource::<country::Traffic>();
+    if on("country") && !race.world.track.arena {
+        country::spawn(&mut commands, &race, &site, &mut meshes, &masonry);
+    }
+    if on("boards") {
+        boards::spawn(&mut commands, &race, &site, &library, &mut meshes, &mut standard, &masonry);
     }
     if on("life") {
         life::spawn(&mut commands, &race, &finishes, &mut meshes, &mut standard);
