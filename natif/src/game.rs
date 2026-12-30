@@ -4,6 +4,7 @@ use crate::gfx::sky::Daylight;
 use aikart_sim::track::{LevelKind, LevelSpec};
 use aikart_sim::vehicle::VehicleKind;
 use aikart_sim::world::{Controls, Event, Mode, Pose, RaceConfig, World as Sim, STEP};
+use bevy::input::gamepad::{GamepadRumbleIntensity, GamepadRumbleRequest};
 use bevy::prelude::*;
 
 /// Belongs to the current circuit: removed when it changes
@@ -144,3 +145,48 @@ pub fn advance(time: Res<Time>, race: Option<ResMut<Race>>, input: Res<PlayerInp
     race.blend = race.left / STEP;
 }
 
+
+/// What the hands feel: knocks, kerbs, grass, the charge of a drift, the kick of a turbo
+pub fn rumble(race: Option<Res<Race>>, happened: Res<Happened>, paused: Res<Paused>, pads: Query<Entity, With<Gamepad>>, mut requests: MessageWriter<GamepadRumbleRequest>, time: Res<Time>, mut next: Local<f32>) {
+    let (Some(race), Some(gamepad)) = (race, pads.iter().next()) else { return };
+    if paused.0 {
+        return;
+    }
+    let mut shake = |strong: f32, weak: f32, seconds: f32| {
+        requests.write(GamepadRumbleRequest::Add {
+            duration: std::time::Duration::from_secs_f32(seconds),
+            intensity: GamepadRumbleIntensity { strong_motor: strong.min(1.0), weak_motor: weak.min(1.0) },
+            gamepad,
+        });
+    };
+    for e in &happened.0 {
+        match e {
+            Event::Bump { strength, player: true, .. } => shake(0.25 + strength * 0.07, 0.2, 0.18),
+            Event::Land { kart: 0, strength } => shake(strength * 0.09, 0.1, 0.14),
+            Event::MiniTurbo { kart: 0 } | Event::Pad { kart: 0 } | Event::Slipstream { kart: 0 } | Event::Launch { kart: 0, .. } => shake(0.3, 0.7, 0.3),
+            Event::Boost { kart: 0 } => shake(0.5, 0.9, 0.6),
+            Event::Spin { kart: 0 } | Event::Fall { kart: 0 } => shake(0.9, 0.6, 0.5),
+            _ => {}
+        }
+    }
+    *next -= time.delta_secs();
+    if *next <= 0.0 {
+        *next = 0.08;
+        let b = &race.world.karts[0].body;
+        let pace = (b.forward.abs() / 26.0).min(1.0);
+        let (strong, weak) = if b.airborne {
+            (0.0, 0.0)
+        } else if b.off_road {
+            (0.28 * pace, 0.2 * pace)
+        } else if b.kerb {
+            (0.05, 0.4 * pace)
+        } else if b.drift != 0.0 {
+            (0.0, 0.1 + 0.09 * b.drift_level as f32)
+        } else {
+            (0.0, 0.0)
+        };
+        if strong + weak > 0.02 {
+            shake(strong, weak, 0.1);
+        }
+    }
+}

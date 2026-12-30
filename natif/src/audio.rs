@@ -422,6 +422,15 @@ fn notes(e: &Event, race: &Race) -> Option<(Vec<Note>, Option<Vec3>)> {
             (v, at(*kart))
         }
         Event::Pad { kart } => (vec![tone(Saw, 220.0, 1800.0, 0.0, 0.25, 0.1), noise(Band, 800.0, 4000.0, 2.0, 0.0, 0.01, 0.35, 0.3)], at(*kart)),
+        Event::Trick { kart } => (melody(Triangle, &[784.0, 1175.0, 1568.0, 2349.0], 0.0, 0.045, 0.16, 0.17), at(*kart)),
+        Event::Slipstream { kart } => (whoosh(0.8), at(*kart)),
+        Event::Launch { kart, perfect } => {
+            let mut v = whoosh(if *perfect { 1.0 } else { 0.5 });
+            if *perfect {
+                v.push(tone(Saw, 160.0, 1400.0, 0.0, 0.35, 0.12));
+            }
+            (v, at(*kart))
+        }
         Event::Boost { kart } if *kart != 0 => (whoosh(0.6), at(*kart)),
         Event::Oil { pos } => (vec![noise(Low, 1400.0, 200.0, 1.0, 0.0, 0.005, 0.3, 0.5), tone(Sine, 320.0, 70.0, 0.0, 0.25, 0.35), tone(Sine, 180.0, 60.0, 0.12, 0.2, 0.25)], Some(*pos)),
         Event::ShieldUp { kart } => (vec![tone(Sine, 400.0, 1400.0, 0.0, 0.6, 0.18).trembling(25.0, 18.0), tone(Triangle, 800.0, 2800.0, 0.0, 0.5, 0.07)], at(*kart)),

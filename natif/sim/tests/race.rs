@@ -142,3 +142,38 @@ fn a_step_is_cheap() {
     println!("un pas de simulation : {each:.1} µs");
     assert!(each < 1000.0);
 }
+
+/// Skilled rivals throw their karts into the bends, and stay on the road
+#[test]
+fn skilled_rivals_drift() {
+    let results: Vec<(usize, usize, usize, f32)> = std::thread::scope(|s| {
+        let runs: Vec<_> = (1..=LAST_PREDEFINED)
+            .map(|level| {
+                s.spawn(move || {
+                    let mut c = config(level, level, Mode::Race, None);
+                    c.skill = 1.6;
+                    let mut w = World::new(c);
+                    autopilot(&mut w);
+                    let (mut drifts, mut turbos, mut falls) = (0, 0, 0);
+                    let mut before = vec![(0.0, 0.0); w.karts.len()];
+                    for _ in 0..(240.0 / STEP) as usize {
+                        w.step(&Controls::default());
+                        falls += w.events.drain(..).filter(|e| matches!(e, Event::Fall { .. })).count();
+                        for (k, old) in w.karts.iter().zip(&mut before) {
+                            drifts += (old.0 == 0.0 && k.body.drift != 0.0) as usize;
+                            turbos += (old.0 != 0.0 && k.body.drift == 0.0 && k.body.mini_turbo > old.1) as usize;
+                            *old = (k.body.drift, k.body.mini_turbo);
+                        }
+                        if w.phase == Phase::Finished {
+                            break;
+                        }
+                    }
+                    (drifts, turbos, falls, w.time)
+                })
+            })
+            .collect();
+        runs.into_iter().map(|r| r.join().unwrap()).collect()
+    });
+    println!("drifts, turbos, falls, seconds: {results:?}");
+    assert!(results.iter().map(|r| r.1).sum::<usize>() > 20, "no turbo from a drift: {results:?}");
+}

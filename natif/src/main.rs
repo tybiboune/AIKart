@@ -50,7 +50,7 @@ fn main() {
         .add_plugins((gfx::GraphicsPlugin, ui::UiPlugin))
         .add_systems(Startup, first_race)
         .add_systems(PreUpdate, game::read_keys.after(bevy::input::InputSystems))
-        .add_systems(Update, game::advance);
+        .add_systems(Update, (game::advance, game::rumble.after(game::advance)));
     if capturing {
         app.add_plugins(capture::CapturePlugin);
     } else {

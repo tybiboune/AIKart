@@ -3,7 +3,7 @@
 use super::rng::Rng;
 use super::track::{LevelKind, LevelSpec, Style};
 use super::vehicle::{KART_COLORS, VehicleKind};
-use super::weather::{SCENARIOS, scenario_named};
+use super::weather::SCENARIOS;
 use super::world::{Ghost, Mode, World};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
@@ -381,6 +381,7 @@ pub fn clock(seconds: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::weather::scenario_named;
 
     #[test]
     fn difficulty_follows_the_player() {

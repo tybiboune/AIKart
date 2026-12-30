@@ -12,8 +12,8 @@ pub const BRAKING: f32 = 30.0;
 pub const MAX_SPEED: f32 = 26.0;
 pub const MAX_REVERSE: f32 = 8.0;
 pub const DRAG: f32 = 0.45;
-pub const SIDE_DRAG: f32 = 7.0;
-pub const STEER_ACCEL: f32 = 9.0;
+pub const SIDE_DRAG: f32 = 8.5;
+pub const STEER_ACCEL: f32 = 11.0;
 pub const MAX_STEER: f32 = 1.9;
 pub const KART_RADIUS: f32 = 1.0;
 const OFF_ROAD_DRAG: f32 = 5.0;
@@ -22,10 +22,15 @@ const MAX_WHEEL_ANGLE: f32 = FRAC_PI_6;
 /// A little heavier than real: hops stay short and karts feel planted
 const GRAVITY: f32 = 22.0;
 pub const DRIFT_MIN_SPEED: f32 = 10.0;
+/// Share of the full lock a drift turns by itself, and what the wheel adds or takes away
+pub const DRIFT_TURN: f32 = 0.56;
+pub const DRIFT_RANGE: f32 = 0.42;
 /// Seconds of drifting for the blue, orange and purple sparks
-const DRIFT_LEVELS: [f32; 3] = [0.9, 1.9, 3.0];
-const MINI_TURBO_TIME: [f32; 3] = [0.45, 0.8, 1.2];
-const MINI_TURBO_ACCEL: f32 = 16.0;
+const DRIFT_LEVELS: [f32; 3] = [0.8, 1.7, 2.8];
+const MINI_TURBO_TIME: [f32; 3] = [0.6, 1.05, 1.6];
+const MINI_TURBO_ACCEL: f32 = 19.0;
+/// A figure performed in the air lasts this long
+pub const TRICK_TIME: f32 = 0.55;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Surface {
@@ -111,11 +116,23 @@ pub struct Body {
     pub shield: f32,
     pub magnet: f32,
     pub coins: u32,
+    /// 0..1: how long it has been in the wake of another kart
+    pub draft: f32,
+    /// In the air because the driver hopped, not because the road fell away
+    pub hopped: bool,
+    drift_held: bool,
+    /// Seconds left of the figure under way, and which one (-2..2)
+    pub trick: f32,
+    pub trick_kind: i32,
+    /// A figure was performed since the wheels left the road: pays a turbo on landing
+    pub tricked: bool,
     // Animation
     pub tilt: Quat,
     pub wheel_angle: f32,
     pub wheel_spin: f32,
     pub braking: bool,
+    /// Extra angle of the bodywork in a drift
+    pub swing: f32,
 }
 
 /// Height added by the jump ramps: (height, slope) at a point of the road
@@ -181,10 +198,17 @@ impl Body {
             shield: 0.0,
             magnet: 0.0,
             coins: 0,
+            draft: 0.0,
+            hopped: false,
+            drift_held: false,
+            trick: 0.0,
+            trick_kind: 0,
+            tricked: false,
             tilt: Quat::IDENTITY,
             wheel_angle: 0.0,
             wheel_spin: 0.0,
             braking: false,
+            swing: 0.0,
         }
     }
     pub fn spec(&self) -> &'static VehicleSpec {
@@ -207,6 +231,24 @@ impl Body {
         self.pos = f.pos + f.left * lateral;
         self.ground_y = self.pos.y;
         self.rot = Quat::from_rotation_y(f.heading.x.atan2(f.heading.z));
+    }
+
+    /// A push of the turbo; never shortens the one under way
+    pub fn push(&mut self, seconds: f32, level: usize) {
+        if self.mini_turbo < seconds {
+            self.mini_turbo = seconds;
+            self.mini_turbo_level = level;
+        }
+    }
+    /// Starts a figure if the kart has left the road for good
+    pub fn start_trick(&mut self, rng: &mut Rng) -> bool {
+        let ready = self.airborne && !self.hopped && !self.tricked && !self.falling && (0.06..0.7).contains(&self.air_time);
+        if ready {
+            self.tricked = true;
+            self.trick = TRICK_TIME;
+            self.trick_kind = if rng.chance(0.5) { 1 } else { 2 } * rng.sign() as i32;
+        }
+        ready
     }
 
     /// Hit by something: spins round and loses most of its speed
@@ -300,6 +342,17 @@ impl Body {
         }
         if edge <= shoulder {
             self.surface = Surface::Shoulder;
+            // A drifting wheel is caught before the drop; only a real mistake goes over it
+            let sign = lateral.signum();
+            let outward = self.vel.dot(f.left) * sign;
+            if !self.airborne && (0.0..8.0).contains(&outward) {
+                let depth = (edge / shoulder - 0.25).max(0.0) / 0.75;
+                self.vel -= f.left * (sign * outward * (14.0 * depth * dt).min(1.0));
+                let nose = self.heading().dot(f.left) * sign;
+                if nose > 0.0 && self.forward > 2.0 {
+                    self.rot *= Quat::from_rotation_y(-sign * nose.min(2.6 * depth * dt));
+                }
+            }
             self.normal = (normal + f.left * (lateral.signum() * SHOULDER_DROP / shoulder)).normalize();
             return road - 0.04 - SHOULDER_DROP * edge / shoulder;
         }
@@ -320,7 +373,7 @@ impl Body {
         if self.surface == Surface::Air {
             // Over the edge: tumbles down the embankment
             self.falling = true;
-            self.fall_timer = 1.6;
+            self.fall_timer = 1.15;
             self.tumble = rng.centered() * 3.0 + self.steer_rate * 0.5;
             self.roll = self.lateral.signum() * rng.range(1.5, 3.5);
             self.vy = self.vy.max(1.0);
@@ -371,7 +424,7 @@ impl Body {
         if self.mini_turbo > 0.0 {
             self.mini_turbo -= dt;
             fwd += MINI_TURBO_ACCEL * dt;
-            top = top.max(input.max_speed * (1.12 + 0.05 * self.mini_turbo_level as f32));
+            top = top.max(input.max_speed * (1.15 + 0.05 * self.mini_turbo_level as f32));
         }
         // Climbs slow the kart down, descents speed it up
         if !self.airborne {
@@ -387,17 +440,23 @@ impl Body {
 
         // --- Drift: the kart hops, swings its tail out and slides round the bend ---
         let steer = input.steer.clamp(-1.0, 1.0);
-        if input.drift && self.drift == 0.0 && !self.airborne && steer.abs() > 0.3 && fwd > DRIFT_MIN_SPEED {
+        let pressed = input.drift && !self.drift_held;
+        self.drift_held = input.drift;
+        if pressed && !self.airborne && fwd > 4.0 {
+            self.vy += 3.3 * spec.gravity.sqrt();
+            self.airborne = true;
+            self.hopped = true;
+        } else if pressed {
+            self.start_trick(rng);
+        }
+        if input.drift && self.drift == 0.0 && (!self.airborne || self.hopped) && steer.abs() > 0.25 && fwd > DRIFT_MIN_SPEED {
             self.drift = steer.signum();
             self.drift_charge = 0.0;
             self.drift_level = 0;
-            self.vy = 3.2 * spec.gravity.sqrt();
-            self.airborne = true;
         }
         if self.drift != 0.0 && (!input.drift || fwd < DRIFT_MIN_SPEED * 0.7 || on_shoulder) {
             if !input.drift && self.drift_level > 0 && !on_shoulder {
-                self.mini_turbo = MINI_TURBO_TIME[self.drift_level - 1];
-                self.mini_turbo_level = self.drift_level;
+                self.push(MINI_TURBO_TIME[self.drift_level - 1], self.drift_level);
             }
             self.stop_drift();
         }
@@ -409,14 +468,16 @@ impl Body {
         // --- Steering: only turns when moving, reversed when going backwards ---
         let speed_factor = (fwd / 7.0).clamp(-1.0, 1.0);
         let mut target = if self.drift != 0.0 {
-            self.drift * MAX_STEER * (0.62 + 0.38 * steer * self.drift)
+            self.drift * MAX_STEER * (DRIFT_TURN + DRIFT_RANGE * steer * self.drift)
         } else {
             steer * MAX_STEER * (1.0 - (fwd.abs() / 80.0).min(0.3))
         };
         if self.airborne {
-            target *= 0.35;
+            target *= if self.hopped { 0.9 } else { 0.45 };
         }
-        let response = STEER_ACCEL * (1.0 - 0.6 * slippery) * if self.airborne { 0.4 } else { 1.0 };
+        // The nose answers at once, and comes back straight even faster
+        let back = target * self.steer_rate < 0.0 || target.abs() < self.steer_rate.abs();
+        let response = STEER_ACCEL * if back { 1.5 } else { 1.0 } * (1.0 - 0.6 * slippery) * if self.airborne && !self.hopped { 0.5 } else { 1.0 };
         self.steer_rate = lerp(self.steer_rate, target, (response * dt).min(1.0));
         // Catching a slide: the nose follows it a little unless the driver already counter-steers
         let mut assist = 0.0;
@@ -439,8 +500,8 @@ impl Body {
             * (1.0 + slippery)
             * if self.drift != 0.0 { 1.6 } else { 1.0 }
             * dt;
-        let grip_rate = grip * if self.drift != 0.0 { 0.42 } else { 1.0 };
-        let max_force = 24.0 * (1.0 - 0.5 * slippery) * (1.0 - 0.4 * grass);
+        let grip_rate = grip * if self.drift != 0.0 { 0.38 } else { 1.0 };
+        let max_force = 30.0 * (1.0 - 0.5 * slippery) * (1.0 - 0.4 * grass);
         let reduction = (side - side * (-grip_rate * dt).exp()).abs().min(max_force * dt);
         side -= side.signum() * reduction;
 
@@ -464,6 +525,12 @@ impl Body {
             }
             self.pos.y = ahead;
             self.vy = ground_vy;
+            if self.tricked {
+                self.push(0.55 + 0.6 * self.air_time.min(1.0), 2);
+            }
+            self.tricked = false;
+            self.trick = 0.0;
+            self.hopped = false;
             self.airborne = false;
             self.air_time = 0.0;
         } else {
@@ -527,6 +594,9 @@ impl Body {
     }
 
     fn animate(&mut self, steer: f32, dt: f32) {
+        self.trick = (self.trick - dt).max(0.0);
+        let swing = self.drift * (0.2 + 0.1 * steer * self.drift);
+        self.swing = lerp(self.swing, swing, (if self.drift != 0.0 { 6.0 } else { 9.0 } * dt).min(1.0));
         let up = self.rot.inverse() * if self.airborne { Vec3::Y } else { self.normal };
         let rate = if self.airborne { 3.0 } else { 10.0 };
         self.tilt = self.tilt.slerp(Quat::from_rotation_arc(Vec3::Y, up), (rate * dt).min(1.0));

@@ -1,7 +1,7 @@
 //! The opponents. Each drives with the same physics as the player: a driver only works out where to be on the
 //! road and how fast, then steers at a point ahead on that line and works the throttle and the brake.
 use super::features::{COIN_SPEED, Features};
-use super::physics::{ACCELERATION, Body, Input, MAX_STEER, Surface};
+use super::physics::{ACCELERATION, Body, DRIFT_RANGE, DRIFT_TURN, Input, MAX_STEER, Surface};
 use super::rng::Rng;
 use super::track::{Track, wrap};
 use glam::Vec3;
@@ -251,7 +251,13 @@ impl Driver {
         let aim_angle = to.dot(left).atan2(to.dot(forward));
         let wanted = 2.0 * aim_angle.sin() * speed.abs().max(4.0) / reach;
         let can = MAX_STEER * (1.0 - (speed.abs() / 80.0).min(0.3)) * (speed.abs() / 7.0).clamp(0.3, 1.0);
-        let mut steer = (wanted / can).clamp(-1.0, 1.0);
+        let mut steer = if body.drift != 0.0 && !body.airborne {
+            // In a drift the kart turns by itself: the wheel only opens or closes the curve
+            let turn = body.drift * wanted / MAX_STEER;
+            body.drift * ((turn - DRIFT_TURN) / DRIFT_RANGE).clamp(-1.0, 1.0)
+        } else {
+            (wanted / can).clamp(-1.0, 1.0)
+        };
         if let Some(Mistake::Wobble(left, phase)) = self.mistake {
             steer = (steer + (left * 9.0 + phase).sin() * 0.7).clamp(-1.0, 1.0);
         }
@@ -290,11 +296,18 @@ impl Driver {
 
         // --- Drift: a skilled driver drifts through the sharp bends for the mini-turbo ---
         let minded = if spec.drift_rate > 1.0 { 0.25 } else { 0.0 };
-        let sharp = angle > if minded > 0.0 { 0.12 } else { 0.16 } && speed > 14.0 && !walls && slippery < 0.6;
-        if !self.drifting && !backwards && sharp && racing_line + minded > 0.35 && steer.abs() > 0.35 {
-            self.drifting = rng.chance((racing_line + minded) * 4.0 * dt);
+        let sharp = angle > if minded > 0.0 { 0.1 } else { 0.13 } && speed > 14.0 && !walls && slippery < 0.6;
+        let bend_side = inside.signum();
+        // Worth it only if the bend lasts long enough to charge the turbo
+        let later = track.frame(wrap(t + speed * 1.2 / length));
+        let lasting = later.tangent.dot(here.left) * bend_side > 0.45;
+        if !self.drifting && !backwards && sharp && racing_line + minded > 0.35 && wanted * bend_side > 0.2 * MAX_STEER && lasting && danger == 0.0 {
+            self.drifting = rng.chance((racing_line + minded) * 5.0 * dt);
+            if self.drifting {
+                steer = bend_side * steer.abs().max(0.4);
+            }
         }
-        if self.drifting && (angle < 0.07 || steer * body.drift < -0.5 || body.surface != Surface::Road) {
+        if self.drifting && (angle < 0.06 || body.drift != 0.0 && wanted * body.drift < -0.6 || body.surface != Surface::Road) {
             self.drifting = false;
         }
 

@@ -384,6 +384,9 @@ fn follow_race(
     for e in &happened.0 {
         match e {
             Event::Message(text) => ui.say(text.clone(), 2.6),
+            Event::Launch { kart: 0, perfect } => ui.say(if *perfect { "DÉPART CANON !" } else { "Bon départ !" }, 1.4),
+            Event::Slipstream { kart: 0 } => ui.say("ASPIRATION !", 1.0),
+            Event::Trick { kart: 0 } => ui.say("FIGURE ! Turbo à la réception", 1.0),
             Event::CoinRush { kart: 0 } => ui.say("SÉRIE COMPLÈTE ! Turbo pièces", 1.8),
             Event::Eliminated { kart } if *kart > 0 => ui.say(format!("{} est éliminé !", w.karts[*kart].name), 2.4),
             Event::Lap { time, best, left } => ui.say(
@@ -569,7 +572,7 @@ fn mode_text(choice: Choice) -> (&'static str, &'static str, [&'static str; 3]) 
         Choice::Mode(Mode::Race) => (
             "Course",
             "La course classique : sois le premier à passer la ligne.",
-            ["Roule dans les cubes pour gagner un objet, Espace pour l'utiliser.", "Maintiens Maj en virage pour déraper, relâche pour un turbo.", "Prends les 5 pièces d'une rangée d'un coup : turbo pièces !"],
+            ["Espace : objet ramassé dans les cubes. Les 5 pièces d'une rangée : turbo.", "Maj en virage : dérapage, relâche pour un turbo. Maj en l'air : figure.", "Colle-toi derrière un rival : aspiration. Accélère au dernier bip : départ canon."],
         ),
         Choice::Mode(Mode::TimeTrial) => (
             "Contre-la-montre",

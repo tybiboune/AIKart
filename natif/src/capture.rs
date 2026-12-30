@@ -25,6 +25,8 @@ pub struct Script {
     /// Fixed views, one picture each (`x,y,z,tx,ty,tz/x,y,...`)
     pub eyes: Vec<[f32; 6]>,
     pub name: String,
+    /// Waits for a moment of the race: derapage, figure, turbo, aspiration
+    pub when: Option<String>,
     /// Screen of the interface to show: menu, course, pause, resultats, chargement
     pub ui: Option<String>,
     /// Shield, magnet and rain cloud put on the karts
@@ -53,6 +55,7 @@ impl Script {
             distance: get("--distance").and_then(|s| s.parse().ok()).unwrap_or(7.5),
             eyes: get("--eye").map(|s| s.split('/').filter_map(|v| numbers(v.into()).try_into().ok()).collect()).unwrap_or_default(),
             ui: get("--ui"),
+            when: get("--when"),
             power: args.iter().any(|a| a == "--power"),
             battle: args.iter().any(|a| a == "--battle"),
             trial: args.iter().any(|a| a == "--trial"),
@@ -66,6 +69,10 @@ impl Script {
             c.weather = scenario_named(name).or(c.weather);
         }
         c.night = self.night;
+        if self.when.is_some() {
+            // A skilled driver drifts, tucks in behind the others and does figures
+            c.skill = 1.7;
+        }
         if self.battle {
             c.mode = aikart_sim::world::Mode::Battle;
             c.level = aikart_sim::track::LevelSpec { number: 1, kind: aikart_sim::track::LevelKind::Arena, seed: self.seed, style: None };
@@ -94,6 +101,39 @@ impl Plugin for CapturePlugin {
             .insert_resource(Progress { shot: 0, frames: 0, raced: 0.0, slow: 0.0, done: 0 })
             .add_systems(Update, run.before(crate::game::advance));
     }
+}
+
+fn autopilot(world: &mut aikart_sim::world::World) {
+    if world.karts[0].driver.is_none() {
+        world.karts[0].driver = Some(Driver::new(&mut Rng::new(5), PERSONALITIES[0], 0.05));
+        world.start_countdown();
+    }
+}
+
+fn is_moment(script: &Script, b: &aikart_sim::physics::Body) -> bool {
+    match script.when.as_deref() {
+        Some("derapage") => b.drift != 0.0 && b.drift_level >= 1 && !b.airborne,
+        Some("figure") => (0.15..0.4).contains(&b.trick),
+        Some("turbo") => (0.2..0.5).contains(&b.mini_turbo) && b.drift == 0.0,
+        Some("aspiration") => b.draft > 0.75,
+        _ => true,
+    }
+}
+
+/// Runs the same race without drawing it, to know when the awaited moment comes
+fn rehearse(script: &Script, from: f32) -> f32 {
+    let mut race = script.race(u32::MAX);
+    autopilot(&mut race.world);
+    while race.world.clock < 400.0 {
+        race.world.step(&Controls::default());
+        race.world.events.clear();
+        if race.world.time > from && is_moment(script, &race.world.karts[script.kart].body) {
+            info!("capture: {} at {:.1} s", script.when.as_deref().unwrap_or(""), race.world.time);
+            return race.world.time;
+        }
+    }
+    warn!("capture: the moment never comes");
+    from
 }
 
 /// The player's kart is driven by the computer; the race is wound forward to each date, then
@@ -145,7 +185,10 @@ fn run(
     // Shaders are compiled during the first frames
     let warm = 0;
     if progress.frames == warm + 1 {
-        let target = script.times[progress.shot.min(script.times.len() - 1)];
+        let mut target = script.times[progress.shot.min(script.times.len() - 1)];
+        if script.when.is_some() {
+            target = rehearse(&script, target) + 0.1;
+        }
         while race.world.time < target - 1.2 && race.world.clock < 600.0 && race.world.phase != aikart_sim::world::Phase::Finished {
             race.world.step(&Controls::default());
             race.world.events.clear();
@@ -167,10 +210,11 @@ fn run(
             progress.slow = progress.slow.max(ms as f32);
         }
     }
-    if progress.frames > warm + 40 && *ready > 30 && race.world.clock >= progress.raced + 1.2 - STEP {
+    let moment = is_moment(&script, &race.world.karts[script.kart].body) || progress.frames > 600;
+    if moment && progress.frames > warm + 40 && *ready > 30 && race.world.clock >= progress.raced + 1.2 - STEP {
         let path = format!("{folder}/{}-{}.png", script.name, progress.shot);
         let mean = diagnostics.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).and_then(|d| d.average()).unwrap_or(0.0);
-        info!("capture {path}: mean {mean:.2} ms, worst {:.2} ms, kart at {:?}", progress.slow, race.world.karts[script.kart].body.pos);
+        info!("capture {path}: mean {mean:.2} ms, worst {:.2} ms, kart at {:?}, drift {} level {}, {} frames", progress.slow, race.world.karts[script.kart].body.pos, race.world.karts[script.kart].body.drift, race.world.karts[script.kart].body.drift_level, progress.frames);
         // Time spent by the graphics card on each pass, the heaviest first
         let mut passes: Vec<(f64, String)> = diagnostics
             .iter()

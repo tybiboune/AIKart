@@ -724,7 +724,16 @@ pub fn pose(
     for (root, mut at, mut visible) in &mut roots {
         let k = &karts[root.0];
         let pose = race.pose(root.0);
-        *at = Transform::from_translation(pose.pos).with_rotation(pose.rot * k.body.tilt);
+        *at = Transform::from_translation(pose.pos).with_rotation(pose.rot * k.body.tilt * Quat::from_rotation_y(k.body.swing));
+        if k.body.trick > 0.0 {
+            // A full turn in the air, on the spot or on its side, about the middle of the vehicle
+            let f = 1.0 - k.body.trick / aikart_sim::physics::TRICK_TIME;
+            let angle = f * f * (3.0 - 2.0 * f) * std::f32::consts::TAU * (k.body.trick_kind as f32).signum();
+            let turn = if k.body.trick_kind.abs() == 1 { Quat::from_rotation_y(angle) } else { Quat::from_rotation_z(angle) };
+            let middle = Vec3::Y * 0.75;
+            at.translation = at.translation + at.rotation * (middle - turn * middle);
+            at.rotation *= turn;
+        }
         let blink = k.respawn > 0.0 && (now * 9.0).fract() < 0.4;
         *visible = if k.out || blink || (view.alone && root.0 > 0) || (root.0 != view.kart && hides(pose.pos + Vec3::Y * 0.8)) { Visibility::Hidden } else { Visibility::Inherited };
     }

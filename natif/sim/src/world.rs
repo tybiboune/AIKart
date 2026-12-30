@@ -65,6 +65,12 @@ pub enum Event {
     Pad { kart: usize },
     Boost { kart: usize },
     MiniTurbo { kart: usize },
+    /// Shot out of the wake of another kart
+    Slipstream { kart: usize },
+    /// A figure begins in the air
+    Trick { kart: usize },
+    /// Throttle at the right moment on the grid (true: perfect)
+    Launch { kart: usize, perfect: bool },
     Oil { pos: Vec3 },
     ShieldUp { kart: usize },
     ShieldBreak { kart: usize },
@@ -204,6 +210,8 @@ pub struct World {
     next_lap: usize,
     pub last_out: Option<usize>,
     pub final_rank: Option<usize>,
+    /// Countdown left when the player put the throttle down for good
+    revs: Option<f32>,
     pub wrong_way: f32,
     rng: Rng,
 }
@@ -236,6 +244,7 @@ impl World {
             next_lap: 0,
             last_out: None,
             final_rank: None,
+            revs: None,
             wrong_way: 0.0,
             rng: Rng::phase(seed, "karts"),
             config,
@@ -370,9 +379,11 @@ impl World {
             }
             Phase::Countdown(left) => {
                 let next = left - dt;
+                self.revs = (controls.throttle > 0.3).then(|| self.revs.unwrap_or(next));
                 if next <= 0.0 {
                     self.phase = Phase::Racing;
                     self.events.push(Event::Go);
+                    self.launch();
                 } else {
                     if next.ceil() < left.ceil() {
                         self.events.push(Event::Count(next.ceil() as u32));
@@ -392,11 +403,54 @@ impl World {
         }
         self.features.update(dt);
         self.move_karts(controls, dt);
+        self.draft(dt);
         self.collide();
         self.pick_up();
         self.update_items(dt);
         if self.phase == Phase::Racing {
             self.referee(dt);
+        }
+    }
+
+    /// Throttle put down in the last second of the countdown: a flying start
+    fn launch(&mut self) {
+        for i in 0..self.karts.len() {
+            let revs = match &self.karts[i].driver {
+                Some(_) => self.rng.chance(0.3 * self.config.skill).then(|| self.rng.range(0.2, 1.6)),
+                None => self.revs,
+            };
+            let Some(at) = revs.filter(|r| *r < 1.7) else { continue };
+            let perfect = (0.15..0.95).contains(&at);
+            self.karts[i].body.push(if perfect { 1.0 } else { 0.45 }, 1);
+            self.events.push(Event::Launch { kart: i, perfect });
+        }
+    }
+
+    /// Air is thinner behind another kart: a second in its wake throws the follower forward
+    fn draft(&mut self, dt: f32) {
+        if self.phase == Phase::Finished {
+            return;
+        }
+        let bodies: Vec<(Vec3, bool)> = self.karts.iter().map(|k| (k.body.pos, !k.out && !k.body.falling && k.body.forward > 10.0)).collect();
+        for i in 0..self.karts.len() {
+            let player = self.karts[i].driver.is_none();
+            let b = &self.karts[i].body;
+            let nose = b.heading();
+            let side = b.rot * Vec3::X;
+            let behind = !self.karts[i].out
+                && b.forward > 13.0
+                && b.mini_turbo <= 0.0
+                && bodies.iter().enumerate().any(|(j, (p, moving))| {
+                    let to = *p - b.pos;
+                    j != i && *moving && (2.2..15.0).contains(&to.dot(nose)) && to.dot(side).abs() < 1.7 && to.y.abs() < 2.5
+                });
+            let b = &mut self.karts[i].body;
+            b.draft = (b.draft + if behind { dt * if player { 1.0 } else { 0.55 } } else { -1.6 * dt }).max(0.0);
+            if b.draft >= 1.0 {
+                b.draft = 0.0;
+                b.push(1.15, 1);
+                self.events.push(Event::Slipstream { kart: i });
+            }
         }
     }
 
@@ -445,7 +499,7 @@ impl World {
                 } else {
                     straight_use = None;
                     if k.respawn > 0.0 {
-                        k.slowdown = 1.5;
+                        k.slowdown = 0.7;
                         continue;
                     }
                     if controls.use_item
@@ -481,7 +535,10 @@ impl World {
                     }
                     input
                 };
-                let (was_falling, turbo) = (k.body.falling, k.body.mini_turbo);
+                let (was_falling, turbo, tricked) = (k.body.falling, k.body.mini_turbo, k.body.tricked);
+                if k.driver.is_some() && k.body.air_time > 0.15 && self.rng.chance(1.5 * skill * dt) {
+                    k.body.start_trick(&mut self.rng);
+                }
                 let fell = k.body.step(&ground, &input, dt, &mut self.rng);
                 if fell {
                     let t = k.body.t;
@@ -494,6 +551,9 @@ impl World {
                     self.events.push(Event::Respawn { kart: i });
                 } else if k.body.falling && !was_falling {
                     self.events.push(Event::Fall { kart: i });
+                }
+                if k.body.tricked && !tricked {
+                    self.events.push(Event::Trick { kart: i });
                 }
                 if k.body.mini_turbo > turbo + 0.1 {
                     self.events.push(Event::MiniTurbo { kart: i });

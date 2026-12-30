@@ -236,7 +236,13 @@ impl Effects {
                     }
                 }
                 Event::ShieldBreak { kart } => self.burst(world.karts[*kart].body.pos + Vec3::Y * 0.7, world.karts[*kart].body.vel * 0.6, 30, 5.0, Vec3::new(0.25, 0.7, 1.0) * 60_000.0, 0.035),
-                Event::MiniTurbo { kart } | Event::Boost { kart } | Event::Pad { kart } => {
+                Event::Trick { kart } => {
+                    let k = &world.karts[*kart];
+                    for tint in [Vec3::new(1.0, 0.75, 0.2), Vec3::new(0.3, 0.8, 1.0), Vec3::new(1.0, 0.3, 0.7)] {
+                        self.burst(k.body.pos + Vec3::Y * 0.7, k.body.vel * 0.95, 9, 4.5, tint * 70_000.0, 0.03);
+                    }
+                }
+                Event::MiniTurbo { kart } | Event::Launch { kart, .. } | Event::Slipstream { kart } | Event::Boost { kart } | Event::Pad { kart } => {
                     let k = &world.karts[*kart];
                     let back = k.body.rot * Vec3::NEG_Z;
                     self.burst(k.body.pos + back * 1.5 + Vec3::Y * 0.4, k.body.vel * 0.7, 18, 3.0, Vec3::new(1.0, 0.5, 0.1) * 70_000.0, 0.03);
@@ -262,7 +268,7 @@ impl Effects {
                 continue;
             }
             let pose = race.pose(i);
-            let rot = pose.rot * b.tilt;
+            let rot = pose.rot * b.tilt * Quat::from_rotation_y(b.swing);
             let (left, back, up) = (rot * Vec3::X, rot * Vec3::NEG_Z, rot * Vec3::Y);
             let speed = b.vel.length();
             let pace = (speed / 26.0).min(1.4);
@@ -291,8 +297,11 @@ impl Effects {
                     self.last[slot] = None;
                 }
                 for _ in 0..rounds as usize {
-                    if grounded && b.slide > 0.35 && !b.off_road && wet < 0.4 && self.rng.chance(b.slide * 0.75) {
-                        self.smoke(contact + up * 0.12, b.vel * 0.22 + up * 0.6, Vec4::new(0.72, 0.72, 0.74, 0.2 + b.slide * 0.22), 0.3, 1.15);
+                    // Spread along the way covered since the last picture, or the smoke comes out in beads
+                    let wheel = contact;
+                    let contact = contact - b.vel * dt * self.rng.f();
+                    if grounded && b.slide > 0.35 && !b.off_road && wet < 0.4 && self.rng.chance(0.4 + b.slide * 0.6) {
+                        self.smoke(contact + up * 0.16, b.vel * 0.3 + up * 0.5 + left * s * 0.5, Vec4::new(0.74, 0.74, 0.76, 0.1 + b.slide * 0.16), 0.42, 1.3);
                     }
                     if grounded && b.off_road && self.rng.chance(pace * 0.8) {
                         let dust = if snow > 0.3 { Vec4::new(0.85, 0.88, 0.94, 0.4) } else { Vec4::new(0.36, 0.29, 0.19, 0.34 * (1.0 - wet * 0.8)) };
@@ -303,11 +312,21 @@ impl Effects {
                         self.smoke(contact + up * 0.18, b.vel * 0.42 + throw, Vec4::new(0.72, 0.77, 0.82, 0.13 + b.puddle * 0.3), 0.34, 0.75);
                     }
                     // Drift sparks: their colour tells the level of the coming turbo
-                    if b.drift != 0.0 && grounded && b.drift_level > 0 && self.rng.chance(0.7) {
+                    if b.drift != 0.0 && grounded && b.drift_level > 0 {
                         let color = [Vec3::new(0.2, 0.55, 1.0), Vec3::new(1.0, 0.45, 0.06), Vec3::new(0.85, 0.2, 1.0)][(b.drift_level - 1).min(2)] * 80_000.0;
                         let d = self.dir();
-                        self.spark(contact + up * 0.05, b.vel * 0.55 + back * 2.0 + left * s * 1.4 + up * 1.6 + d * 1.1, color, 0.022, 0.32, 0.04);
+                        self.spark(contact + up * 0.05, b.vel * 0.62 + back * 2.0 + left * s * 1.6 + up * 2.4 + d * 1.5, color, 0.03, 0.42, 0.045);
+                        // The glow of the sparks under the wheel
+                        self.spark(wheel + up * 0.1, b.vel, color * 0.05 * b.drift_level as f32, 0.34, 0.035, 0.0);
                     }
+                }
+            }
+            // In the wake of another kart the air streams past, faster and faster
+            if b.draft > 0.15 && self.rng.chance(b.draft) {
+                for _ in 0..rounds as usize {
+                    let a = self.rng.f() * std::f32::consts::TAU;
+                    let from = pose.pos + rot * Vec3::new(a.cos() * 1.35, 0.8 + a.sin() * 0.75, 2.6);
+                    self.spark(from, b.vel * 0.45 - rot * Vec3::Z * 9.0, Vec3::new(0.75, 0.9, 1.0) * 9_000.0 * b.draft, 0.016, 0.3, 0.09);
                 }
             }
             if k.boosting() {

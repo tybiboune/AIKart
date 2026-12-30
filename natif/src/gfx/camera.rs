@@ -20,6 +20,13 @@ pub struct Chase {
     position: Vec3,
     fov: f32,
     tunnel: f32,
+    /// Lean into the bends, and its speed
+    roll: f32,
+    /// Sinks when the kart lands, then comes back
+    bob: Vec2,
+    shake: f32,
+    look: f32,
+    boost: f32,
     ready: bool,
 }
 
@@ -116,19 +123,40 @@ pub fn chase(
         chase.ready = true;
     }
     let ease = |rate: f32| 1.0 - (-rate * dt).exp();
-    chase.heading = chase.heading.lerp(flat, ease(5.2)).normalize_or(flat);
+    let b = &kart.body;
+    // In a drift the eye keeps to where the kart goes, not where it points: the slide shows
+    let going = b.vel.with_y(0.0).normalize_or(flat);
+    let sliding = (b.drift.abs() * 0.75).max(if going.dot(flat) < 0.9 { 0.3 } else { 0.0 });
+    let wanted = if speed > 5.0 && b.forward > 0.0 { flat.lerp(going, sliding).normalize_or(flat) } else { flat };
+    chase.heading = chase.heading.lerp(wanted, ease(6.0)).normalize_or(flat);
+    chase.boost = lerp(chase.boost, boost, ease(if boost > chase.boost { 9.0 } else { 2.6 }));
+    let boost = chase.boost;
+    let yaw_rate = b.steer_rate * pace.min(1.0);
+    chase.roll = lerp(chase.roll, (yaw_rate * 0.022 + b.drift * 0.022) * (1.0 - chase.tunnel * 0.5), ease(3.5));
+    chase.look = lerp(chase.look, yaw_rate * 1.1 + b.drift * 0.6, ease(3.0));
+    if b.landing > 1.0 {
+        chase.bob.y -= b.landing.min(10.0) * 0.16;
+    }
+    chase.bob.y += (-170.0 * chase.bob.x - 15.0 * chase.bob.y) * dt;
+    chase.bob.x = (chase.bob.x + chase.bob.y * dt).clamp(-0.6, 0.6);
+    let rough = b.off_road as u32 as f32 * pace * 0.35 + boost * 0.16;
+    chase.shake = lerp(chase.shake, rough, ease(6.0)).max((b.impact * 0.09).min(1.0));
     let follow = Vec3::new(ease(26.0), ease(11.0), ease(26.0));
     chase.position += (pose.pos - chase.position) * follow;
     chase.tunnel = lerp(chase.tunnel, inside, ease(3.0));
-    chase.fov = lerp(chase.fov, 60.0 + pace * 9.0 + boost * 13.0, ease(5.0));
+    chase.fov = lerp(chase.fov, 60.0 + pace.min(1.2) * 11.0 + boost * 14.0, ease(6.0));
 
     let distance = lerp(view.distance, 4.8, chase.tunnel) - boost * 0.7;
     let height = lerp(0.9 + view.distance * 0.27, 2.2, chase.tunnel);
-    let mut eye = chase.position - chase.heading * distance + Vec3::Y * height;
+    let now = time.elapsed_secs();
+    let tremor = Vec3::new((now * 61.0).sin() + (now * 37.0).sin(), (now * 53.0).sin() + (now * 71.0).cos(), 0.0) * 0.022 * chase.shake;
+    let across = Vec3::Y.cross(chase.heading);
+    let mut eye = chase.position - chase.heading * distance + Vec3::Y * (height + chase.bob.x) - across * chase.look * 0.35 + across * tremor.x + Vec3::Y * tremor.y;
     let floor = world.terrain.ground(&world.track, eye.x, eye.z) + 0.7;
     eye.y = eye.y.max(floor);
-    let target = chase.position + chase.heading * (3.2 + pace * 1.5) + Vec3::Y * 1.0;
+    let target = chase.position + chase.heading * (3.2 + pace * 1.5) + Vec3::Y * (1.0 + chase.bob.x * 0.6) + across * chase.look * 0.75 + across * tremor.y * 0.6;
     **at = Transform::from_translation(eye).looking_at(target, Vec3::Y);
+    at.rotate_local_z(chase.roll);
     if let Some(fixed) = view.fixed {
         **at = fixed;
     }

@@ -1,6 +1,0 @@
-{
-  "dependencies": {
-    "@napi-rs/canvas": "^1.2.1",
-    "pngjs": "^7.0.0"
-  }
-}
