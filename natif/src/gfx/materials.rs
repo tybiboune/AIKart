@@ -209,6 +209,52 @@ impl Weathered for FoliageMaterial {
 }
 
 #[derive(ShaderType, Clone, Copy, Debug)]
+pub struct CarSettings {
+    pub climate: Climate,
+    /// x: 0 lacquer, 1 chrome, 2 gold; y: 1 under a vault; z: light the gold gives by itself (cd/m2)
+    pub options: Vec4,
+}
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct Car {
+    #[texture(103)]
+    #[sampler(104)]
+    pub noise: Handle<Image>,
+    #[uniform(105)]
+    pub settings: CarSettings,
+}
+impl MaterialExtension for Car {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://aikart/gfx/shaders/car.wesl".into()
+    }
+    fn deferred_fragment_shader() -> ShaderRef {
+        "embedded://aikart/gfx/shaders/car.wesl".into()
+    }
+}
+pub type CarMaterial = ExtendedMaterial<StandardMaterial, Car>;
+impl Weathered for CarMaterial {
+    fn climate(&mut self) -> &mut Climate {
+        &mut self.extension.settings.climate
+    }
+}
+/// What shines on the vehicles, and the gold of the coins
+#[derive(Resource)]
+pub struct Shine {
+    pub lacquer: Handle<CarMaterial>,
+    pub chrome: Handle<CarMaterial>,
+    pub gold: Handle<CarMaterial>,
+}
+impl FromWorld for Shine {
+    fn from_world(world: &mut World) -> Self {
+        let noise = world.resource::<super::Library>().noise.clone();
+        let mut materials = world.resource_mut::<Assets<CarMaterial>>();
+        let mut kind = |x: f32| {
+            materials.add(CarMaterial { base: StandardMaterial::default(), extension: Car { noise: noise.clone(), settings: CarSettings { climate: Climate::default(), options: Vec4::new(x, 0.0, 0.0, 0.0) } } })
+        };
+        Self { lacquer: kind(0.0), chrome: kind(1.0), gold: kind(2.0) }
+    }
+}
+
+#[derive(ShaderType, Clone, Copy, Debug)]
 pub struct WaterSettings {
     pub climate: Climate,
     pub land: Vec4,

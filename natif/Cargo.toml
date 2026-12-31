@@ -33,3 +33,7 @@ codegen-units = 1
 panic = "abort"
 strip = true
 debug = false
+
+# Le jeu lui-même se compile en plusieurs morceaux, réunis ensuite par « thin » : trois fois moins d'attente
+[profile.release.package.aikart]
+codegen-units = 8

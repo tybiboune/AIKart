@@ -360,7 +360,7 @@ impl Effects {
                     }
                     if grounded && (wet > 0.25 || b.puddle > 0.2) && drops > 0 && self.rng.chance(pace * (0.35 + wet * 0.4 + b.puddle)) {
                         let throw = up * (1.4 + b.puddle * 2.2) * pace + left * s * b.puddle * 2.4;
-                        self.smoke(contact + up * 0.18, b.vel * 0.42 + throw, Vec4::new(0.72, 0.77, 0.82, 0.08 + wet * 0.09 + b.puddle * 0.3), 0.26 + wet * 0.10, 0.75 + wet * 0.45);
+                        self.smoke(contact + up * 0.34 + back * 0.55, b.vel * 0.42 + throw, Vec4::new(0.72, 0.77, 0.82, 0.08 + wet * 0.09 + b.puddle * 0.3), 0.26 + wet * 0.10, 0.75 + wet * 0.45);
                     }
                     // The fan of water torn from the road by the tyre: sheets first, then the drops they break into
                     if grounded && wet > 0.3 && !sheltered && pace > 0.25 {
@@ -391,11 +391,11 @@ impl Effects {
                 }
             }
             // In the wake of another kart the air streams past, faster and faster
-            if b.draft > 0.15 && self.rng.chance(b.draft) {
+            if b.draft > 0.15 && self.rng.chance(b.draft * 0.5) {
                 for _ in 0..rounds as usize {
                     let a = self.rng.f() * std::f32::consts::TAU;
-                    let from = pose.pos + rot * Vec3::new(a.cos() * 1.35, 0.8 + a.sin() * 0.75, 2.6);
-                    self.spark(from, b.vel * 0.45 - rot * Vec3::Z * 9.0, Vec3::new(0.75, 0.9, 1.0) * 9_000.0 * b.draft, 0.016, 0.3, 0.09);
+                    let from = pose.pos + rot * Vec3::new(a.cos() * 1.75, 0.9 + a.sin() * 0.85, 2.6);
+                    self.spark(from, b.vel * 0.45 - rot * Vec3::Z * 9.0, Vec3::new(0.75, 0.9, 1.0) * 1_500.0 * b.draft, 0.012, 0.22, 0.05);
                 }
             }
             if k.boosting() {
@@ -468,7 +468,8 @@ pub fn update(
     let gust = 0.7 + race.world.weather.sky.storm * 2.5;
     for (t, mut chimney) in &mut chimneys {
         let away = t.translation.distance(camera.translation);
-        chimney.owed += dt * chimney.rate;
+        // Many thin puffs that melt together: a few thick ones float off like balls
+        chimney.owed += dt * chimney.rate * if chimney.size > 1.5 { 1.0 } else { 2.4 };
         while chimney.owed >= 1.0 {
             chimney.owed -= 1.0;
             if chimney.size > 1.5 && away < 420.0 {
@@ -480,7 +481,7 @@ pub fn update(
             } else if away < 190.0 {
                 let d = fx.dir();
                 let (seed, k) = (fx.rng.f(), fx.rng.range(0.8, 1.2));
-                fx.emit(Puff { pos: t.translation + d * 0.06, vel: Vec3::new(0.5 * gust, 1.5, 0.3 * gust) + d * 0.16, color: Vec4::new(0.62, 0.62, 0.64, 0.24), size: 0.24, grow: 0.62, age: 0.0, life: 6.0 * k, gravity: -0.12, drag: 0.16, seed, glow: false, stretch: 0.0 });
+                fx.emit(Puff { pos: t.translation + d * 0.06, vel: Vec3::new(0.5 * gust, 1.5, 0.3 * gust) + d * 0.16, color: Vec4::new(0.62, 0.62, 0.64, 0.12), size: 0.26, grow: 0.80, age: 0.0, life: 4.6 * k, gravity: -0.12, drag: 0.16, seed, glow: false, stretch: 0.0 });
             }
         }
     }

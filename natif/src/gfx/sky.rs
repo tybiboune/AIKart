@@ -274,7 +274,7 @@ pub fn follow_weather(
     let grey = grey * Vec3::ONE.lerp(Vec3::new(0.42, 0.62, 1.15), daylight.night);
     // The sun is still in it: mist shines far more than a closed sky
     let gilded = mist * (1.0 - overcast) * (1.0 - daylight.night);
-    let grey = grey * lerp(1.0, 9.0, gilded) * Vec3::ONE.lerp(Vec3::new(0.94, 0.98, 1.02), gilded);
+    let grey = grey * lerp(1.0, 9.0, gilded) * Vec3::ONE.lerp(Vec3::new(1.05, 0.99, 0.90), gilded);
     let spread = Vec3::new(1.0, 0.68, 0.36) * 17_000.0 * gilded * height.powf(0.35);
     let veiled = overcast.max(smoothstep(0.0, 0.85, mist) * 0.97);
     // Heavy snow clouds: slate decks with cold gaps, as in a storm

@@ -107,6 +107,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 @if(VISIBILITY_RANGE_DITHER)
     pbr_functions::visibility_range_dither(in.position, in.visibility_range_dither);
     let texel = textureSampleBias(color_map, color_sampler, in.uv, view.mip_bias - 0.4);
+@if(!PREPASS_PIPELINE || DEFERRED_PREPASS) {
+    // A spray seen on its edge is a smear of stretched leaves: it melts away, and lets the sky through the crown
+    if settings.tint.w < 0.35 {
+        let across = normalize(cross(dpdx(in.world_position.xyz), dpdy(in.world_position.xyz)));
+        let open = smoothstep(0.07, 0.36, abs(dot(across, normalize(view.world_position - in.world_position.xyz))));
+        let draw = fract(52.9829189 * fract(dot(in.position.xy, vec2(0.06711056, 0.00583715))) + f32(globals.frame_count % 32u) * 0.61803399);
+        if open < draw { discard; }
+    }
+}
     if settings.tint.w < 0.5 && texel.a < 0.5 { discard; }
 
 @if(PREPASS_PIPELINE && !DEFERRED_PREPASS) {
@@ -178,7 +187,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let towards = saturate(dot(-pbr_input.V, sun));
         let glow = mix(0.60, 1.42, towards * towards) * mix(0.75, 1.15, surface.a);
         let crossed = pow(color, vec3(0.92)) * vec3(0.84, 0.90, 0.42) * glow;
-        let front = color * mix(vec3(1.0), vec3(0.70, 0.79, 0.55), day);
+        let front = color * mix(vec3(1.0), vec3(0.88, 0.97, 0.66), day);
         color = min(mix(front, crossed * mix(vec3(1.0), vec3(1.22, 1.0, 0.86), climate.season.x), behind), vec3(0.88));
         // The light that crosses is received by the far face
         n = normalize(mix(normalize(n + face * 0.9), normalize(n * 0.5 - face * 0.8 + sun * 0.7), behind));
@@ -187,7 +196,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let white = select(0.0, smoothstep(0.35, 0.75, min(texel.r, texel.b)), settings.tint.w < -0.5);
     if settings.tint.w < 0.5 {
         color *= mix(mix(vec3(1.0), vec3(1.18, 1.03, 0.72), warm * warm * 0.7), vec3(1.0), white);
-        color *= mix(0.62, 1.12, in.color.g);
+        color *= mix(0.82, 1.12, in.color.g);
     }
     // The greens of a real wood lean towards olive
     if settings.tint.w < 0.35 && settings.tint.w > -0.5 {
@@ -205,16 +214,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         color = mix(color, min(texel.rgb * mix(0.85, 1.35, in.color.g), vec3(0.85)), smoothstep(0.0, 0.07, texel.b - texel.g));
     }
     if settings.tint.w < -0.5 {
-        color = mix(color * vec3(0.72, 0.80, 0.86), texel.rgb * mix(0.72, 1.06, in.color.g), white);
+        color = mix(color * vec3(0.50, 0.66, 0.58), texel.rgb * mix(0.72, 1.06, in.color.g), white);
     }
     // By night the eye sees hardly any colour in the leaves
     color = mix(color, vec3(dot(color, vec3(0.3, 0.6, 0.1))) * vec3(0.62, 0.70, 0.82), climate.wind.w * mix(0.62, 0.22, climate.season.x));
-    let snow = select(1.0, 0.42, settings.tint.w < -0.5) * climate.ground.y * smoothstep(0.25, 0.75, n.y + tn.x * 0.15) * mix(0.55, 1.0, in.color.g);
+    let snow = select(1.0, 0.30, settings.tint.w < -0.5) * climate.ground.y * smoothstep(0.25, 0.75, n.y + tn.x * 0.15) * mix(0.55, 1.0, in.color.g);
     color = mix(color, vec3(0.78, 0.82, 0.88), snow);
     if climate.ground.y > 0.01 {
         // Limbs carry a crest of snow, trunks are plastered on the side of the wind, twigs are white with rime
         let blown = dot(mix(normalize(in.world_normal), n, 0.30).xz, normalize(vec2(0.77, 0.64))) + (value2(vec2(in.world_position.x + in.world_position.z, in.world_position.y) * 4.3) - 0.5) * 0.7 + (value2(vec2(in.world_position.x - in.world_position.z, in.world_position.y * 0.55) * 1.3 + 4.7) - 0.62) * 1.5;
-        let rime = select(0.38, max(smoothstep(-0.05, 0.40, n.y) * 0.95, smoothstep(0.55, 1.05, blown) * 0.72 * smoothstep(0.75, 0.35, abs(n.y))), settings.tint.w > 0.5) * climate.ground.y;
+        let rime = select(select(0.38, 0.06, settings.tint.w < -0.5), max(smoothstep(-0.05, 0.40, n.y) * 0.95, smoothstep(0.55, 1.05, blown) * 0.72 * smoothstep(0.75, 0.35, abs(n.y))), settings.tint.w > 0.5) * climate.ground.y;
         // Lumps wider than the furrows of the bark, which only fray their border
         color = mix(color, vec3(0.76, 0.81, 0.88), select(rime, 0.0, painted || abs(settings.tint.w - 0.25) < 0.02));
     }
@@ -226,7 +235,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // No mirror on the face that the light crosses: seen edge-on it would turn grey
     pbr_input.material.reflectance = vec3(select(0.22, mix(0.12, 0.0, behind), settings.tint.w < 0.5));
     pbr_input.material.flags = pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE | pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
-    pbr_input.diffuse_occlusion = vec3(surface.a * mix(0.52, 1.0, in.color.g));
+    pbr_input.diffuse_occlusion = vec3(mix(surface.a, 1.0, 0.25) * mix(0.80, 1.0, in.color.g));
     pbr_input.specular_occlusion = surface.a * mix(0.05, 0.32, in.color.g) * (1.0 - behind * 0.9);
 @if(PREPASS_PIPELINE)
     return deferred_output(in, pbr_input);

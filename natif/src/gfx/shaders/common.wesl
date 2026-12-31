@@ -27,12 +27,23 @@ fn hash22(p: vec2<f32>) -> vec2<f32> {
 fn meadow_tint(noise: vec4<f32>, broad: vec4<f32>, season: vec4<f32>) -> vec3<f32> {
     let lush = smoothstep(0.35, 0.65, broad.x * 0.6 + noise.y * 0.4);
     let warm = smoothstep(0.45, 0.75, broad.y);
-    var tint = mix(vec3(1.06, 1.0, 0.84), vec3(0.78, 0.92, 0.86), lush);
-    tint = mix(tint, vec3(1.2, 1.04, 0.78), warm * 0.5);
+    var tint = mix(vec3(1.18, 1.04, 0.80), vec3(0.66, 0.88, 0.80), lush);
+    tint = mix(tint, vec3(1.55, 1.22, 0.80), warm * 0.55);
     // Autumn turns the grass to gold in patches, the south dries it
     tint = mix(tint, mix(vec3(1.42, 1.02, 0.58), vec3(1.95, 1.12, 0.52), warm), season.x * (0.55 + 0.45 * smoothstep(0.35, 0.6, broad.z)));
     tint = mix(tint, mix(vec3(1.62, 1.22, 0.92), vec3(2.35, 1.62, 1.12), warm), season.y * (0.60 + 0.40 * smoothstep(0.6, 0.35, broad.z)));
     return tint * (0.82 + noise.x * 0.36);
+}
+
+/// Wild flowers of a meadow at a place: their colour, and their share of the stems. They grow in families that melt
+/// into each other: poppies, daisies, buttercups, cornflowers. The blades and the ground beyond them both use it.
+fn blooming(family: vec4<f32>, season: vec4<f32>) -> vec4<f32> {
+    let k = family.y * 0.7 + family.z * 0.3;
+    var hue = mix(vec3(0.66, 0.035, 0.015), vec3(0.80, 0.77, 0.66), smoothstep(0.42, 0.45, k));
+    hue = mix(hue, vec3(0.82, 0.52, 0.03), smoothstep(0.49, 0.52, k));
+    hue = mix(hue, vec3(0.30, 0.14, 0.62), smoothstep(0.56, 0.59, k));
+    let share = smoothstep(0.38, 0.60, family.x) * (1.0 - season.x * 0.85);
+    return vec4(hue, share);
 }
 
 /// Where to read the noise that shapes the sky of a storm, seen in a direction

@@ -66,16 +66,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var asphalt = textureSample(albedo_maps, albedo_sampler, suv, 4u);
     var surface = textureSample(surface_maps, albedo_sampler, suv, 4u);
     // Bitumen is a warm grey: it answers the blue of the sky instead of doubling it
-    var color = asphalt.rgb * mix(vec3(1.92, 1.80, 1.64), vec3(1.7, 1.74, 1.78), in.color.b) * (0.86 + broad.x * 0.3);
+    var color = asphalt.rgb * mix(vec3(1.80, 1.75, 1.67), vec3(1.7, 1.74, 1.78), in.color.b) * (0.86 + broad.x * 0.3);
     // Dry and by day the bitumen is a middle grey, never a black ribbon
     color *= mix(1.0, 1.34, (1.0 - settings.climate.wind.w) * (1.0 - settings.climate.ground.x)) * mix(vec3(1.0), vec3(1.03, 1.0, 0.95), settings.climate.sun.w);
     var rough = surface.b;
+    // Stones smaller than a pixel sparkle: afar the bitumen is one even matter
+    let blend = smoothstep(9.0, 34.0, distance);
+    let even = textureSampleLevel(albedo_maps, albedo_sampler, suv, 4u, 6.0).rgb;
+    color *= mix(vec3(1.0), even / max(asphalt.rgb, vec3(0.02)), blend * 0.7);
     var ao = surface.a;
     var tn = tangent_normal(surface);
     var relief = asphalt.a;
     // The aggregate stands out of the bitumen, close by
     let coarse = smoothstep(26.0, 6.0, length(view.world_position - p));
-    color *= mix(1.0, mix(0.80, 1.09, smoothstep(0.30, 0.72, relief)), coarse);
+    color *= mix(1.0, mix(0.84, 1.05, smoothstep(0.30, 0.72, relief)), coarse);
     tn = normalize(vec3(tn.xy * (1.0 + 0.25 * coarse), tn.z));
 
     // Repairs: rectangles of fresher asphalt with a sealed joint
@@ -287,7 +291,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.specular_occlusion = 1.0 - deep;
     // The packed surface has no room for the line above: without this the sky would shine in the tunnel
     pbr_input.material.reflectance *= 1.0 - deep;
-    pbr_input.material.emissive = vec4((color * ao * 27.0 + 0.34) * settings.bounce.rgb * deep * view.exposure, 0.0);
+    // A puddle far ahead mirrors the slopes and the houses, never the white of the sky alone
+    pbr_input.material.reflectance *= 1.0 - 0.45 * film * smoothstep(12.0, 45.0, distance) * (1.0 - climate.wind.w);
+    pbr_input.material.emissive = vec4((color * ao * 84.0 + 0.30) * settings.bounce.rgb * deep * view.exposure, 0.0);
     pbr_input.N = normalize(mix(vec3(n.x + tn.x, n.y * tn.z, n.z + tn.y), crystal.xyz, crystal.w));
 
     // The lamps in the wet road: broken streaks on the grain of the asphalt, clean images in the puddles
@@ -317,6 +323,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // By day a flooded road mirrors the dark decks and the bright gaps of the storm, broken by its ripples
         let gloom = max(thunder, (1.0 - climate.sun.w) * (1.0 - climate.wind.w) * saturate(climate.ground.w * 2.0));
         if gloom > 0.02 {
+            // The even grey sky of the engine would only wash out the one drawn here
+            pbr_input.material.reflectance *= 1.0 - 0.85 * gloom * max(film, wet * 0.5);
             let wavy = normalize(vec3(ground.x + (fine.z - 0.5) * 0.05 + rings.x * 0.05, ground.y, ground.z + (fine.y - 0.5) * 0.05 + rings.y * 0.05));
             var up = reflect(-eye, wavy);
             up.y = abs(up.y) + 0.02;
@@ -326,11 +334,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let rainy = vec3(0.80, 0.87, 0.96) * (0.45 + 1.1 * smoothstep(0.35, 0.7, broad_.x));
             let above = mix(rainy, storm_sky(up, broad_, textureSampleLevel(noise_map, noise_sampler, at * 3.0, 1.0), climate.sun.xyz), thunder);
             // Low above the horizon stand the slopes and the trees: they hide the sky from the road ahead
-            let around = textureSampleLevel(noise_map, noise_sampler, vec2(atan2(up.x, up.z) * 0.55, 0.37), 2.0).x;
+            let around = textureSampleLevel(noise_map, noise_sampler, vec2(atan2(up.x, up.z) * 0.6366198, 0.37), 2.0).x;
             let open = smoothstep(0.12, 0.30, up.y + (around - 0.5) * 0.34 + (grain.y - 0.5) * 0.05);
             let seen = mix(vec3(0.13, 0.155, 0.13), above, open);
             let facing = 1.0 - saturate(dot(wavy, eye));
-            let mirror = 0.03 + 0.97 * facing * facing * facing * facing * facing;
+            // The film keeps some of the sky right up to the wheels
+            let mirror = 0.055 + 0.945 * facing * facing * facing * facing;
             let flood = mix(0.16 + patches * 0.42, 1.05, film) * (1.0 - on_kerb * 0.7) * (1.0 - paint * wear * 0.5);
             let grey = 2100.0 * pow(max(climate.sun.y, 0.02), 0.7);
             pbr_input.material.emissive += vec4(seen * grey * mirror * flood * shine * gloom * (1.0 - deep) * view.exposure, 0.0);

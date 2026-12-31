@@ -24,6 +24,26 @@ impl Shape {
         self.vertices.push(Vertex { pos, normal, uv, color });
         self.vertices.len() as u32 - 1
     }
+    /// Cuts every triangle that crosses the plane of this x, so that a colour can stop exactly there
+    pub fn cut(&mut self, x: f32) {
+        let old = std::mem::take(&mut self.indices);
+        for t in old.chunks_exact(3) {
+            let side = [0, 1, 2].map(|k| self.vertices[t[k] as usize].pos.x - x);
+            // The corner that stands alone on its side of the plane
+            let Some(k) = (0..3).find(|k| side[*k] * side[(k + 1) % 3] < -1e-9 && side[*k] * side[(k + 2) % 3] < -1e-9) else {
+                self.indices.extend(t);
+                continue;
+            };
+            let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+            let mut between = |i: u32, j: u32, f: f32| {
+                let (p, q) = (self.vertices[i as usize], self.vertices[j as usize]);
+                self.vertex(p.pos.lerp(q.pos, f), p.normal.lerp(q.normal, f), p.uv.lerp(q.uv, f), p.color.lerp(q.color, f))
+            };
+            let ab = between(a, b, side[k] / (side[k] - side[(k + 1) % 3]));
+            let ac = between(a, c, side[k] / (side[k] - side[(k + 2) % 3]));
+            self.indices.extend([a, ab, ac, ab, b, c, ab, c, ac]);
+        }
+    }
     pub fn triangle(&mut self, a: u32, b: u32, c: u32) {
         self.indices.extend([a, b, c]);
     }

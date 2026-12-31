@@ -50,8 +50,8 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
     // Finer rays inside the shaft, and dust that drifts through it
     let rays = textureSample(noise_map, noise_sampler, vec2(in.uv.x * in.data.x * 0.16 + in.data.z * 7.0, in.data.z * 3.0 + in.uv.y * 0.015)).x;
     let dust = textureSample(noise_map, noise_sampler, vec2(in.uv.x * in.data.x * 0.10 + in.data.z * 5.0 + globals.time * 0.006, in.uv.y * in.data.y * 0.055 - globals.time * 0.011)).y;
-    var strength = edge * edge * smoothstep(0.25, 0.75, rays) * mix(0.55, 1.25, dust) * in.data.w;
-    strength *= smoothstep(0.0, 0.14, in.uv.y) * smoothstep(1.0, 0.55, in.uv.y);
+    var strength = edge * edge * edge * (0.35 + 0.65 * smoothstep(0.15, 0.85, rays)) * mix(0.55, 1.25, dust) * in.data.w;
+    strength *= smoothstep(0.0, 0.14, in.uv.y) * smoothstep(1.0, 0.30, in.uv.y);
     // Air sends most of the light forward: shafts shine when we look towards the sun, and nearly vanish with it behind
     let towards = dot(ahead, sun);
     strength *= mix(0.22, 1.0, smoothstep(-0.5, 0.75, towards)) * smoothstep(0.06, 0.35, length(cross(ahead, sun)));
@@ -60,6 +60,8 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
     let behind = -depth_ndc_to_view_z(prepass_depth(in.position, 0u));
     let here = -depth_ndc_to_view_z(in.position.z);
     strength *= saturate((behind - here) / 1.4);
+    // Over the open sky and the mountains no foliage cuts the light into beams
+    strength *= mix(1.0, 0.12, smoothstep(90.0, 260.0, behind));
 }
     if strength < 0.008 { discard; }
     let view_z = depth_ndc_to_view_z(in.position.z);

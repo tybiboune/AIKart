@@ -86,7 +86,7 @@ pub fn garden(track: &Track, start: f32, long: f32, seed: u32) -> Vec<(Vec3, Vec
             continue;
         }
         let f = track.frame(wrap(start + d / track.length));
-        let up = if rng.chance(0.55) { rng.range(0.15, 1.3) } else { rng.range(1.3, SPRING + 2.6) };
+        let up = if rng.chance(0.55) { rng.range(0.42, 1.4) } else { rng.range(1.3, SPRING + 2.6) };
         let (p, n) = section(if rng.chance(0.5) { up } else { girth() - up });
         let sort = if up > 2.4 || rng.chance(0.3) { Perch::Moss } else { Perch::Fern };
         out.push((f.pos + f.left * (p.x - n.x * 0.03) + Vec3::Y * (p.y - n.y * 0.03), -(f.left * n.x + Vec3::Y * n.y), rng.range(0.34, 0.74), sort));

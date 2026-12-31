@@ -30,6 +30,22 @@ fn develop(c: vec3<f32>) -> vec3<f32> {
 fn scene(uv: vec2<f32>) -> vec3<f32> {
     return textureSampleLevel(screen, screen_sampler, clamp(uv, vec2(0.002), vec2(0.998)), 0.0).rgb;
 }
+/// The picture as sharp as before its smoothing over time. The edges gain contrast, but never a halo: the result
+/// stays close to what the neighbours already hold
+fn crisp(uv: vec2<f32>) -> vec3<f32> {
+    let texel = 1.0 / vec2<f32>(textureDimensions(screen));
+    let c = scene(uv);
+    let a = scene(uv + vec2(texel.x, 0.0));
+    let b = scene(uv - vec2(texel.x, 0.0));
+    let d = scene(uv + vec2(0.0, texel.y));
+    let e = scene(uv - vec2(0.0, texel.y));
+    let low = min(c, min(min(a, b), min(d, e)));
+    let high = max(c, max(max(a, b), max(d, e)));
+    // Round the lamps and the sparks the difference is no detail: nothing to sharpen
+    let range = (high - low) / (high + low + 0.0001);
+    let strength = 0.30 * (1.0 - smoothstep(vec3(0.35), vec3(0.85), range));
+    return clamp(c + (c - (a + b + d + e) * 0.25) * strength * 2.0, low * 0.92, high * 1.08);
+}
 fn wander(y: f32, seed: f32) -> f32 {
     return 0.006 * sin(y * 23.0 + seed * 40.0) + 0.0032 * sin(y * 57.0 + seed * 91.0);
 }
@@ -65,7 +81,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let aspect = size.x / size.y;
     let beads = lens.state.z;
     if beads < 0.004 && lens.drops[0].z <= 0.0 {
-        return vec4(develop(textureSampleLevel(screen, screen_sampler, uv, 0.0).rgb), 1.0);
+        return vec4(develop(crisp(uv)), 1.0);
     }
     let time = lens.state.w;
     let p = vec2(uv.x * aspect, uv.y);
@@ -142,7 +158,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     }
 
     // Between the drops the wet glass is slightly blurred; a trail wipes it clean
-    var color = scene(uv + vec2(slide.x / aspect, slide.y));
+    var color = crisp(uv + vec2(slide.x / aspect, slide.y));
     let soft = beads * (1.0 - wiped) * (0.35 + 0.65 * middle);
     if soft > 0.02 {
         var sum = color;

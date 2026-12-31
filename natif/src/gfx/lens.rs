@@ -220,7 +220,7 @@ pub fn update(
     let Some(race) = race else { return };
     let (at, projection, lens) = &mut *camera;
     // By night the eye needs what little light there is in the shadows
-    let grade = Vec4::new(lerp(look.contrast, 1.0 + (look.contrast - 1.0) * 0.6, race.daylight.night), 0.012, 0.0, 0.0);
+    let grade = Vec4::new(lerp(look.contrast, 1.0 + (look.contrast - 1.0) * 1.05, race.daylight.night), lerp(0.012, 0.006, race.daylight.night), 0.0, 0.0);
     let world = &race.world;
     let eye = at.translation;
     let (t, d) = world.track.closest(eye.x, eye.z);
@@ -236,8 +236,18 @@ pub fn update(
         for _ in 0..240 {
             glass.step(1.0 / 30.0, rain, snow, pace, aspect);
         }
+        if open < 0.5 {
+            glass.drops.clear();
+            glass.beads = 0.0;
+        }
     }
     glass.step(time.delta_secs().min(0.05), rain, snow, pace, aspect);
+    // Under a vault the wind of the race dries the glass at once
+    if open < 0.5 {
+        let dry = (-3.2 * time.delta_secs()).exp();
+        glass.beads *= dry;
+        glass.drops.iter_mut().for_each(|d| d.radius *= dry);
+    }
     let mut next = Lens { state: Vec4::new(rain, snow, glass.beads, time.elapsed_secs()), grade, ..default() };
     for (i, d) in glass.drops.iter().take(DROPS).enumerate() {
         // It spreads as it lands

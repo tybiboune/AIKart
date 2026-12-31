@@ -242,6 +242,14 @@ pub fn barriers(track: &Track) -> Vec<Shape> {
     out
 }
 
+/// A point of the broken face of a cliff, above a place of the land
+fn face(track: &Track, terrain: &Terrain, x: f32, z: f32) -> Vec3 {
+    let (p, n) = (Vec3::new(x, terrain.height(x, z), z), terrain.normal(x, z));
+    let relief = broken(p, terrain.seed as u32).0 * smoothstep(0.14, 0.3, 1.0 - n.y);
+    let room = track.closest(x, z).1 - (track.width() / 2.0 + SHOULDER_WIDTH + 0.45);
+    p + n * relief.min(room.max(0.0) / n.with_y(0.0).length().max(0.2))
+}
+
 /// Cushions of flowers and grass on the ledges and at the foot of the cliffs: foot, normal, size
 pub fn ledges(track: &Track, terrain: &Terrain, seed: u32) -> Vec<(Vec3, f32)> {
     let mut rng = aikart_sim::rng::Rng::new(seed ^ 0x77ab);
@@ -252,10 +260,18 @@ pub fn ledges(track: &Track, terrain: &Terrain, seed: u32) -> Vec<(Vec3, f32)> {
         while s < metres - 6.0 {
             let t = wrap(c.start + s / track.length);
             let f = track.frame(t);
-            for _ in 0..2 {
+            for _ in 0..5 {
                 let away = track.width() / 2.0 + SHOULDER_WIDTH + 0.5 + rng.f() * rng.f() * 5.0;
                 let p = f.pos + f.left * c.side * away + f.heading * rng.centered() * 2.0;
-                out.push((Vec3::new(p.x, terrain.height(p.x, p.z), p.z), rng.range(0.22, 0.5)));
+                let size = rng.range(0.22, 0.5);
+                // On the broken rock itself, and only where it is flat enough to hold a little earth
+                let foot = face(track, terrain, p.x, p.z);
+                let reach = 0.35;
+                let along = face(track, terrain, p.x + reach, p.z) - face(track, terrain, p.x - reach, p.z);
+                let across = face(track, terrain, p.x, p.z + reach) - face(track, terrain, p.x, p.z - reach);
+                if across.cross(along).normalize_or(Vec3::Y).y > 0.62 {
+                    out.push((foot, size));
+                }
             }
             s += rng.range(1.0, 2.4);
         }

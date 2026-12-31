@@ -2,7 +2,7 @@
 use super::ai::{Driver, PERSONALITIES, Rival, Situation};
 use super::features::{BOX_RESPAWN, COIN_RUSH_TIME, COIN_SPEED, Features, MAX_COINS, ROW};
 use super::items::{self, Item, Items, Magnet, Missile, RainCloud, Slick};
-use super::physics::{ACCELERATION, Body, Ground, Input, KART_RADIUS, MAX_SPEED};
+use super::physics::{ACCELERATION, Body, Ground, HALF_LENGTH, Input, MAX_SPEED};
 use super::rng::Rng;
 use super::terrain::Terrain;
 use super::track::{LevelSpec, Track, wrap};
@@ -780,15 +780,30 @@ impl World {
                     continue;
                 }
                 let (a, b) = (&mut ka.body, &mut kb.body);
-                let distance = a.pos.distance(b.pos);
-                if !(1e-4..KART_RADIUS * 2.0).contains(&distance) {
+                if a.pos.distance_squared(b.pos) > 36.0 {
                     continue;
                 }
-                let mut n = b.pos - a.pos;
+                // Each vehicle is two circles, one behind the other, as wide as its wheels: nothing runs through anything
+                let ends = |body: &Body| [1.0, -1.0].map(|s| body.pos + body.heading() * s * (HALF_LENGTH - body.spec().half_width).max(0.2));
+                let (ra, rb) = (a.spec().half_width, b.spec().half_width);
+                let mut nearest = (f32::MAX, a.pos, b.pos);
+                for pa in ends(a) {
+                    for pb in ends(b) {
+                        let d = pa.distance(pb);
+                        if d < nearest.0 {
+                            nearest = (d, pa, pb);
+                        }
+                    }
+                }
+                let (distance, pa, pb) = nearest;
+                if !(1e-4..ra + rb).contains(&distance) {
+                    continue;
+                }
+                let mut n = pb - pa;
                 n.y = 0.0;
                 let n = n.normalize_or(Vec3::X);
-                let overlap = KART_RADIUS * 2.0 - distance;
-                let point = a.pos.lerp(b.pos, 0.5);
+                let overlap = ra + rb - distance;
+                let point = pa.lerp(pb, ra / (ra + rb));
                 a.pos -= n * overlap * 0.5;
                 b.pos += n * overlap * 0.5;
                 let closing = (a.vel - b.vel).dot(n);

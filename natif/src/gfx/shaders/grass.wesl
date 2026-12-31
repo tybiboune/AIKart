@@ -13,7 +13,7 @@ import bevy_pbr::render::view_transformations::position_world_to_clip;
 import bevy_pbr::render::pbr_types;
 import bevy_pbr::render::pbr_functions;
 import bevy_pbr::render::mesh_bindings::mesh;
-import package::gfx::shaders::common::{Climate, meadow_tint};
+import package::gfx::shaders::common::{Climate, blooming, meadow_tint};
 
 @if(PREPASS_PIPELINE)
 import bevy_pbr::{prepass::io::{Vertex, VertexOutput, FragmentOutput, decompress_vertex}, deferred::functions::deferred_output};
@@ -76,11 +76,17 @@ fn grow(origin: vec3<f32>, local: vec2<f32>, uv: vec2<f32>, random: vec4<f32>, t
     let reach = settings.land.w;
     let fade = 1.0 - smoothstep(reach * 0.55, reach, distance + (random.x - 0.5) * reach * 0.35);
     let dense = step(random.y, growth.r * 1.15);
-    let tall = growth.g;
+    // Tufts and hollows a few steps wide, or the meadow is a carpet
+    let tuft = textureSampleLevel(noise_map, noise_sampler, root / 11.0, 0.0);
+    let tall = saturate(growth.g + (smoothstep(0.32, 0.68, tuft.x) - 0.45) * 0.75 * smoothstep(0.12, 0.40, growth.g));
     let clump = 0.55 + fine.y * 0.9;
-    var height = mix(0.13, 0.52, tall) * clump * (0.65 + random.z * 0.7) * fade * dense;
+    var height = mix(0.11, 0.70, tall * tall * 0.6 + tall * 0.4) * clump * (0.65 + random.z * 0.7) * fade * dense;
     // Under deep snow only a few tall stems come through
     height *= 1.0 - settings.climate.ground.y * mix(1.0, 0.45, step(0.965, random.x) * tall);
+    // Some stems carry a flower
+    let bloom = blooming(textureSampleLevel(noise_map, noise_sampler, root / 83.0 + 0.19, 0.0), settings.climate.season);
+    let flower = step(1.0 - 0.40 * bloom.w, fract(random.x * 17.31 + random.z * 5.7)) * (1.0 - settings.climate.ground.y);
+    height *= 1.0 + 0.35 * flower;
     out.keep = height;
 
     let h = land_height(root) + growth.b * 16.0 - 0.02;
@@ -112,7 +118,7 @@ fn grow(origin: vec3<f32>, local: vec2<f32>, uv: vec2<f32>, random: vec4<f32>, t
     let bend = lean * height * t * t;
     let drop = min(dot(lean, lean) * 0.32, 0.72) * height * t * t;
     let far = saturate(distance / reach);
-    let width = settings.land.z * (0.7 + random.y * 0.6) * (1.0 + far * 2.6) * (1.0 - pow(t, 2.2) * 0.92);
+    let width = settings.land.z * (0.7 + random.y * 0.6) * (1.0 + far * 2.6) * (1.0 - pow(t, 2.2) * 0.92 * (1.0 - flower)) * (1.0 + flower * 1.7 * smoothstep(0.66, 0.80, t));
     let side = vec2(-facing.y, facing.x);
     out.pos = vec3(root.x + bend.x + side.x * local.x * width, h + height * t - drop, root.y + bend.y + side.y * local.x * width);
 
@@ -126,7 +132,8 @@ fn grow(origin: vec3<f32>, local: vec2<f32>, uv: vec2<f32>, random: vec4<f32>, t
     var tint = mix(green, straw, dry * 0.8) * meadow_tint(fine, broad, settings.climate.season);
     // Seed heads on the tall ones
     tint = mix(tint, vec3(0.36, 0.28, 0.13), smoothstep(0.75, 1.0, t) * tall * step(0.5, random.y) * 0.75);
-    tint *= mix(0.30, 1.18, t);
+    tint *= mix(0.30, 1.18, t) * mix(0.80, 1.16, tuft.z);
+    tint = mix(tint, bloom.rgb, flower * smoothstep(0.66, 0.76, t));
     tint = mix(tint, vec3(0.75, 0.79, 0.85), settings.climate.ground.y * smoothstep(0.3, 0.9, t) * 0.85);
     out.tint = tint;
     return out;

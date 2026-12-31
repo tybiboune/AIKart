@@ -189,6 +189,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         color = mix(color, color * vec3(0.52, 0.50, 0.42), damp * 0.7);
         let streak = smoothstep(0.52, 0.8, textureSample(noise_map, noise_sampler, vec2(in.uv.x / 2.3, in.uv.y / 40.0)).z);
         color *= 1.0 - streak * 0.10;
+        if kind == PLASTER {
+            // Limewash laid by hand: clouds of tone, coats worn to the paler one below, dirt under the eaves
+            let cloud = textureSample(noise_map, noise_sampler, in.uv / 6.1 + vec2(tint.g * 7.0, tint.r * 3.0));
+            let patch_ = textureSample(noise_map, noise_sampler, in.uv / 2.7 + vec2(tint.r * 5.0, 0.4));
+            let grey = dot(color, vec3(0.3, 0.6, 0.1));
+            color *= mix(0.80, 1.16, smoothstep(0.28, 0.72, cloud.x));
+            color = mix(color, mix(vec3(grey), color, 0.55) * vec3(1.24, 1.18, 1.08), smoothstep(0.54, 0.70, patch_.y) * 0.62);
+            color *= mix(vec3(1.0), vec3(0.74, 0.70, 0.62), smoothstep(0.55, 0.80, cloud.z * 0.6 + patch_.x * 0.4) * 0.6);
+        }
     }
     if kind == VAULT {
         // Dark joints, stones of several quarries, and water that seeps down the wall
@@ -229,7 +238,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if kind == FLAME {
         // Frosted panes: bright around the flame, amber towards the iron
         let heart = exp(-dot(in.uv, in.uv) * 90.0);
-        glow = tint * mix(vec3(1.0, 0.50, 0.15), vec3(1.0, 0.80, 0.46), heart) * (0.20 + 0.95 * heart) * mix(21000.0, 95.0, night);
+        glow = tint * mix(vec3(1.0, 0.50, 0.15), vec3(1.0, 0.80, 0.46), heart) * (0.12 + 0.95 * heart) * mix(12500.0, 80.0, night);
         color = vec3(0.7);
         rough = 0.3;
     }
@@ -259,6 +268,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             color = inside * 0.10;
             let warm = mix(vec3(1.0, 0.34, 0.06), vec3(1.0, 0.50, 0.15), fract(tint.r * 5.7));
             glow = inside * warm * (10.0 * night + 620.0 * gloom) * tint.g;
+            // The sky, its clouds and the sunlit houses across the street, on the panes
+            let mirror = reflect(-to_eye, normalize(n + (t * bow.x + b * bow.y) * 1.6));
+            let at = textureSampleLevel(noise_map, noise_sampler, mirror.xz / (max(mirror.y, 0.0) + 0.35) * 0.24 + p.xz / 300.0, 1.0);
+            let above = mix(mix(vec3(6200.0, 7400.0, 8800.0), vec3(1900.0, 3500.0, 6600.0), max(mirror.y, 0.0)), vec3(14500.0, 14000.0, 13200.0), smoothstep(0.47, 0.62, at.x));
+            let front = vec3(3900.0, 3000.0, 1950.0) * (0.35 + at.z);
+            let light = mix(front, above, smoothstep(0.02, 0.22, mirror.y + (at.y - 0.5) * 0.3));
+            let slant = 1.0 - saturate(dot(n, to_eye));
+            glow += light * mix(0.28, 1.0, settings.climate.sun.w) * (0.10 + 0.70 * slant * slant * slant * slant) * (1.0 - night) * pow(max(settings.climate.sun.y, 0.02), 0.6);
         }
     }
 
@@ -332,8 +349,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.material.emissive += vec4(sum * wet * ao * view.exposure, 0.0);
     }
 
-@if(PREPASS_PIPELINE)
-    return deferred_output(in, pbr_input);
+@if(PREPASS_PIPELINE) {
+    // The bottom of the relief passes more slowly than its surface: the next frame must look for it where it really is
+    var moved = in;
+    let below = normalize(view.world_position - p) * (deep * thick / max(dot(normalize(view.world_position - p), n), 0.18));
+    moved.world_position = vec4(in.world_position.xyz - below, 1.0);
+    @if(MOTION_VECTOR_PREPASS)
+    moved.previous_world_position = vec4(in.previous_world_position.xyz - below, 1.0);
+    return deferred_output(moved, pbr_input);
+}
 @else {
     var out: FragmentOutput;
     out.color = main_pass_post_lighting_processing(pbr_input, apply_pbr_lighting(pbr_input));

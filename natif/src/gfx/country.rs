@@ -696,6 +696,11 @@ fn cow(seed: u32) -> (Shape, Shape) {
     for part in [&mut s, &mut head] {
         for v in &mut part.vertices {
             v.uv = Vec2::new(v.pos.z * 0.8 + shift, v.pos.y * 0.8 + v.pos.x * 0.7 + shift * 0.6);
+            // Shoulders and ribs under the coat, and the shade of the belly
+            let n = v.normal.normalize_or(Vec3::Y);
+            let hair = aikart_sim::noise::fbm(v.pos.z * 2.6 + shift, v.pos.y * 3.2 + v.pos.x, 23, 3);
+            let shade = aikart_sim::noise::lerp(0.42, 1.0, aikart_sim::noise::smoothstep(-0.75, 0.35, n.y)) * (0.86 + 0.42 * hair);
+            v.color = (v.color.truncate() * shade).extend(v.color.w);
         }
     }
     (s, head)

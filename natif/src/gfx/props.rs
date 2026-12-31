@@ -3,6 +3,7 @@
 use super::shape::Shape;
 use crate::game::{Level, Race};
 use aikart_sim::features::{PAD, RAMP};
+use aikart_sim::noise::smoothstep;
 use bevy::light::NotShadowCaster;
 use bevy::material::OpaqueRendererMethod;
 use bevy::prelude::*;
@@ -29,10 +30,16 @@ fn coin() -> Shape {
     let r = 0.42;
     let profile = [(-0.05, 0.0), (-0.05, r * 0.8), (-0.075, r * 0.84), (-0.075, r * 0.96), (-0.055, r), (0.055, r), (0.075, r * 0.96), (0.075, r * 0.84), (0.05, r * 0.8), (0.05, 0.0)];
     let mut s = Shape::lathe_x(&profile, 40).smooth(0.5);
+    // The field inside the rim is struck matt and darker: rim and star stand out from afar
+    for p in &mut s.vertices {
+        if p.pos.yz().length() < r * 0.83 && p.pos.x.abs() < 0.06 {
+            p.color = Vec4::new(0.60, 0.46, 0.30, 1.0);
+        }
+    }
     for side in [1.0f32, -1.0] {
         let mut star = Shape::default();
         let n = Vec3::X * side;
-        let top = star.vertex(Vec3::X * side * 0.085, n, Vec2::ZERO, Vec4::ONE);
+        let top = star.vertex(Vec3::X * side * 0.105, n, Vec2::ZERO, Vec4::ONE);
         let rim: Vec<u32> = (0..10)
             .map(|k| {
                 let a = k as f32 / 10.0 * TAU * side;
@@ -62,21 +69,13 @@ fn question() -> Shape {
     s
 }
 
-/// The gold of the coins
-#[derive(Resource)]
-pub struct Gold(pub Handle<StandardMaterial>);
-/// What the coins shine by themselves, so that they stand out in the sun
-pub const GLEAM: LinearRgba = LinearRgba::rgb(46.0, 24.0, 3.0);
-
-pub fn spawn(commands: &mut Commands, race: &Race, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) {
+pub fn spawn(commands: &mut Commands, race: &Race, shine: &super::materials::Shine, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) {
     let (track, features) = (&race.world.track, &race.world.features);
     // What stands out in full sun would blind at night
     let g = 1.0 - race.daylight.night * 0.9975;
-    let gold = materials.add(StandardMaterial { base_color: Color::srgb(1.0, 0.76, 0.33), metallic: 1.0, perceptual_roughness: 0.24, emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: GLEAM * g, ..default() });
-    commands.insert_resource(Gold(gold.clone()));
     let coin = meshes.add(coin().mesh());
     for (i, c) in features.coins.iter().enumerate() {
-        commands.spawn((Level, CoinMark(i), Mesh3d(coin.clone()), MeshMaterial3d(gold.clone()), Transform::from_translation(c.pos)));
+        commands.spawn((Level, CoinMark(i), Mesh3d(coin.clone()), MeshMaterial3d(shine.gold.clone()), Transform::from_translation(c.pos)));
     }
 
     // Item boxes: a glass cube in a frame of light, around a question mark
@@ -91,7 +90,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, meshes: &mut Assets<Mesh>, ma
         ..default()
     });
     let light = materials.add(StandardMaterial { base_color: Color::srgb(0.75, 0.45, 1.0), emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(9000.0, 2600.0, 16000.0) * g, perceptual_roughness: 0.3, ..default() });
-    let mark = materials.add(StandardMaterial { base_color: Color::WHITE, emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(15000.0, 8600.0, 700.0) * g, perceptual_roughness: 0.3, ..default() });
+    let mark = materials.add(StandardMaterial { base_color: Color::srgb(1.0, 0.60, 0.05), emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(15000.0, 8600.0, 700.0) * g, perceptual_roughness: 0.3, ..default() });
     let cube = meshes.add(Shape::rounded_box(Vec3::splat(0.96), 0.1).mesh());
     let mut frame = Shape::default();
     for axis in 0..3 {
@@ -124,7 +123,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, meshes: &mut Assets<Mesh>, ma
         Transform::from_translation(f.pos + f.left * lateral + up * lift).with_rotation(turn)
     };
     for pad in &features.pads {
-        let middle = on_road(pad.t + l * 0.5 / track.length, pad.lateral, 0.0);
+        let middle = on_road(pad.t + l * 0.5 / track.length, pad.lateral, -0.022);
         commands.spawn((Level, Mesh3d(meshes.add(Shape::rounded_box(Vec3::new(w, 0.07, l), 0.03).mesh())), MeshMaterial3d(plate.clone()), middle));
         for k in 0..3 {
             let mut arrow = Shape::default();
@@ -138,7 +137,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, meshes: &mut Assets<Mesh>, ma
     }
 
     // Jump ramps: a wedge painted with hazard stripes, on a metal frame
-    let paint = materials.add(StandardMaterial { perceptual_roughness: 0.42, clearcoat: 0.6, clearcoat_perceptual_roughness: 0.2, ..default() });
+    let paint = materials.add(StandardMaterial { perceptual_roughness: 0.85, reflectance: 0.12, ..default() });
     let (w, l, h) = RAMP;
     let mut ramp = Shape::default();
     let slope = (h / l).atan();
@@ -215,6 +214,7 @@ pub fn animate(
     race: Option<Res<Race>>,
     arsenal: Res<Arsenal>,
     time: Res<Time>,
+    camera: Single<&Transform, (With<Camera3d>, Without<CoinMark>, Without<BoxMark>, Without<Thrown>)>,
     mut coins: Query<(&CoinMark, &mut Transform, &mut Visibility), (Without<BoxMark>, Without<Thrown>)>,
     mut boxes: Query<(&BoxMark, &mut Transform, &mut Visibility), (Without<CoinMark>, Without<Thrown>)>,
     chevrons: Query<(&Chevron, &MeshMaterial3d<StandardMaterial>)>,
@@ -231,6 +231,8 @@ pub fn animate(
         let turn = now * 2.8 + mark.0 as f32 * 0.35;
         at.rotation = Quat::from_rotation_y(turn);
         at.translation = c.pos + Vec3::Y * (turn * 0.9).sin() * 0.06;
+        // A coin left behind shrinks before it fills the picture
+        at.scale = Vec3::splat(0.86 * smoothstep(3.0, 7.0, at.translation.distance(camera.translation)).max(0.02));
     }
     for (mark, mut at, mut visible) in &mut boxes {
         let b = &features.boxes[mark.0];

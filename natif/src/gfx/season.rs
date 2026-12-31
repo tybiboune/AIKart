@@ -91,13 +91,22 @@ pub fn fields(race: &Race, site: &Site, sight: &Sight) -> Vec<Field> {
                 for size in [Vec2::new(46.0, 27.0), Vec2::new(31.0, 19.0), Vec2::new(20.0, 13.0)] {
                     let at = f.pos + f.left * side * (half + away + size.y / 2.0);
                     let mut looked = 0.0;
+                    // No farmer ploughs a dome: the middle is no higher than its borders by more than a man
+                    let height = |i: f32, j: f32| {
+                        let p = at + f.heading * (i * size.x / 2.0) + f.left * (j * size.y / 2.0);
+                        terrain.height(p.x, p.z)
+                    };
+                    let rim = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (0.0, 1.0), (0.0, -1.0), (1.0, 0.0), (-1.0, 0.0)].iter().map(|(i, j)| height(*i, *j)).sum::<f32>() / 8.0;
+                    if height(0.0, 0.0) - rim > 1.1 {
+                        continue;
+                    }
                     let good = (-2..=2).all(|i| {
                         (-1..=1).all(|j| {
                             let p = at + f.heading * (i as f32 * size.x / 4.0) + f.left * (j as f32 * size.y / 2.0);
                             let h = terrain.height(p.x, p.z);
                             looked += sight.score(p.x, p.z) / 15.0;
                             h > WATER_LEVEL + 0.8
-                                && terrain.normal(p.x, p.z).y > 0.84
+                                && terrain.normal(p.x, p.z).y > 0.925
                                 && (h - f.pos.y).abs() < 14.0
                                 && track.closest(p.x, p.z).1 > half + 8.2
                                 && site.clear.iter().all(|(c, r)| c.distance(p.xz()) > r + 2.0)
@@ -167,7 +176,7 @@ fn card(s: &mut Shape, at: Vec3, eye: Vec3, size: f32, uv: Rect, sway: f32, phas
 
 pub fn spawn(commands: &mut Commands, race: &Race, sight: &Sight, fields: &[Field], library: &Library, meshes: &mut Assets<Mesh>, foliage: &mut Assets<FoliageMaterial>) {
     let (track, terrain) = (&race.world.track, &race.world.terrain);
-    let crops = plate(&library.crops, &library.crops_surface, 1.1, library, foliage);
+    let crops = plate(&library.crops, &library.crops_surface, 0.92, library, foliage);
     let mut rng = Rng::new(track.spec.look() ^ 0x1f37);
     for field in fields {
         let (pictures, tall, step, between) = field.crop.habit();
@@ -301,7 +310,7 @@ fn drifts(commands: &mut Commands, race: &Race, sight: &Sight, fields: &[Field],
         return;
     }
     let alpine = plate(&library.alpine, &library.alpine_surface, 1.12, library, foliage);
-    let crops = plate(&library.crops, &library.crops_surface, 1.1, library, foliage);
+    let crops = plate(&library.crops, &library.crops_surface, 0.92, library, foliage);
     let mut rng = Rng::new(track.spec.look() ^ 0x4e19);
     let half = track.width() / 2.0;
     // (from the plate of the fields, pictures, height, how many to the square metre)

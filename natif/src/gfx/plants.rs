@@ -570,7 +570,7 @@ pub fn plan(race: &Race, site: &super::site::Site, sight: &super::sight::Sight) 
     taken.extend(gardens.iter().map(|(kind, at)| (at.translation.xz(), if *kind == super::coast::Planted::Pine { 2.0 } else { 0.7 })));
     for (species, tries) in SPECIES.into_iter().zip(tries) {
         let (spacing, margin) = match species {
-            Species::Fir => (1.5, 0.8),
+            Species::Fir => (1.5, 3.4),
             Species::Oak => (2.8, 0.7),
             Species::Birch => (1.6, 1.2),
             Species::Bush => (0.7, 0.4),
@@ -1346,10 +1346,15 @@ fn land_maps(track: &Track, terrain: &Terrain, site: &super::site::Site, canopy:
                 let mut lift = 0.0;
                 if edge < SHOULDER_WIDTH + BANK_REACH && !track.walled(t) {
                     let bank = terrain.ground(track, x, z) - h;
+                    // Weeds push through the gravel of the verge, in patches, thicker away from the kerb
+                    if bank > -0.12 && !track.in_tunnel(t) {
+                        let weeds = smoothstep(-0.02, 0.20, fbm(x / 2.6, z / 2.6, terrain.seed + 77, 2)) * smoothstep(0.55, SHOULDER_WIDTH, edge);
+                        density = density.max(weeds * 0.8);
+                    }
                     lift = (bank / 16.0).clamp(0.0, 1.0);
                     if bank > 0.0 {
-                        density = smoothstep(SHOULDER_WIDTH - 0.1, SHOULDER_WIDTH + 1.2, edge);
-                        tall = (tall * smoothstep(SHOULDER_WIDTH, SHOULDER_WIDTH + 4.0, edge)).min(0.55);
+                        density = density.max(smoothstep(SHOULDER_WIDTH - 0.1, SHOULDER_WIDTH + 1.2, edge));
+                        tall = (tall * smoothstep(SHOULDER_WIDTH, SHOULDER_WIDTH + 4.0, edge)).clamp(0.12, 0.55);
                     }
                 }
                 if edge < 0.4 || (track.walled(t) && edge < 1.5) || (track.on_street(t) && edge < aikart_sim::track::PAVEMENT + 1.1) {

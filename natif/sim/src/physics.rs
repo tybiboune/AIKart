@@ -15,7 +15,8 @@ pub const DRAG: f32 = 0.45;
 pub const SIDE_DRAG: f32 = 8.5;
 pub const STEER_ACCEL: f32 = 11.0;
 pub const MAX_STEER: f32 = 1.9;
-pub const KART_RADIUS: f32 = 1.0;
+/// From the middle of a vehicle to its bumpers
+pub const HALF_LENGTH: f32 = 1.7;
 const OFF_ROAD_DRAG: f32 = 5.0;
 const OFF_ROAD_SIDE_DRAG: f32 = 2.0;
 const MAX_WHEEL_ANGLE: f32 = FRAC_PI_6;

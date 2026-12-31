@@ -42,7 +42,7 @@ fn cumulus(q: vec3<f32>, height: f32, detailed: bool) -> f32 {
     let map = textureSampleLevel(noise_map, shape_sampler, q.xz / 23000.0, 0.0);
     let bank = smoothstep(0.42, 0.64, map.x * 0.7 + map.y * 0.3);
     let cell = textureSampleLevel(shape_map, shape_sampler, vec3(q.x / 13500.0, 0.37, q.z / 10000.0), 0.0).r;
-    let least = mix(0.68, 0.40, bank) - (settings.layer.x - 0.4) * 0.45;
+    let least = mix(0.62, 0.31, bank) - (settings.layer.x - 0.4) * 0.45;
     let foot = saturate((cell - least) / 0.34);
     if foot <= 0.0 { return 0.0; }
     let crest = pow(foot, 0.55) * mix(0.20, 0.80, bank * bank);
@@ -54,7 +54,7 @@ fn cumulus(q: vec3<f32>, height: f32, detailed: bool) -> f32 {
     let knobs = textureSampleLevel(shape_map, shape_sampler, r.zxy / 1500.0, 0.0).r;
     var e = min(foot * 2.4, (crest - height) * 4.6) + (heads - 0.42) * 0.95 + (knobs - 0.42) * 0.90;
     // Crumbs of cloud are smaller than the stride of the ray and would only sparkle
-    e -= 0.30 * smoothstep(0.34, 0.0, foot);
+    e -= 0.80 * smoothstep(0.46, 0.10, foot);
     if e <= 0.0 { return 0.0; }
     if detailed {
         let f = textureSampleLevel(detail_map, shape_sampler, q / 1050.0 + vec3(0.0, globals.time * 0.003, 0.0), 0.0).r;
@@ -149,15 +149,21 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // Long strides through the clear air, short ones inside the clouds, where every billow counts
         var stride = dt;
         var clear = 0;
-        for (var i = 0; i < steps * 2; i++) {
+        for (var i = 0; i < steps * 3; i++) {
             if t > t0 + span { break; }
             let p = dir * t;
             let up = length(p + vec3(0.0, PLANET, 0.0)) - PLANET;
             let h = saturate((up - base) / thick);
-            let d = density(p, h, true);
-            if d <= 0.00002 {
+            // The plain shape of a cloud holds all its shreds: once inside, the ray walks in short strides whatever it
+            // meets. In long ones it would hit or miss them at random, and comb their edges
+            let hull = density(p, h, false);
+            var d = 0.0;
+            if hull > 0.00002 && stride < dt { d = density(p, h, true); }
+            if hull <= 0.00002 {
                 clear += 1;
-                if clear > 4 { stride = dt; }
+                if clear > 2 { stride = dt; }
+            } else if stride < dt && d <= 0.00002 {
+                clear = 0;
             } else if stride == dt {
                 stride = dt * 0.27;
                 clear = 0;

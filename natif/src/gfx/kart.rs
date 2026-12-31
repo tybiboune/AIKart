@@ -3,7 +3,7 @@
 use super::shape::Shape;
 use super::Library;
 use crate::game::{Level, Race, View};
-use aikart_sim::noise::smoothstep;
+use aikart_sim::noise::{lerp, smoothstep};
 use aikart_sim::vehicle::VehicleKind;
 use aikart_sim::world::STEP;
 use bevy::material::OpaqueRendererMethod;
@@ -94,15 +94,15 @@ impl Model {
     }
     fn put(&mut self, finish: Finish, bone: Bone, shape: Shape, color: Vec4) {
         let mut shape = shape.tinted(color);
-        if finish == Finish::Metal && !matches!(bone, Bone::Tyre(_)) {
-            // What polished steel mirrors around a kart: bright sky above, the dark line of the horizon, the grey road below.
-            // The reflections of the scene are too coarse to draw that contrast on tubes this thin
+        if finish == Finish::Paint && bone == Bone::Body {
+            // Dust and rubber cling to the lower bodywork, in splashes; what looks at the ground stays in its shade
             for p in &mut shape.vertices {
-                let y = p.normal.normalize_or(Vec3::Y).y;
-                let sky = smoothstep(0.12, 0.42, y) * (1.0 - 0.3 * smoothstep(0.75, 1.0, y));
-                let road = 0.30 * smoothstep(-0.05, -0.5, y);
-                let shine = 0.09 + sky * 1.55 + road + 0.16 * smoothstep(0.55, 0.0, y.abs()) * p.normal.z.abs();
-                p.color *= Vec4::new(shine, shine, shine * 1.02, 1.0);
+                let splash = 0.55 + 0.9 * aikart_sim::noise::fbm(p.pos.x * 9.0 + p.pos.y * 5.0, p.pos.z * 7.0, 77, 3);
+                let dirt = (smoothstep(0.56, 0.20, p.pos.y) * splash * 0.62).clamp(0.0, 0.7);
+                let shade = lerp(0.62, 1.0, smoothstep(-0.7, 0.15, p.normal.normalize_or(Vec3::Y).y));
+                let c = p.color.truncate().lerp(Vec3::new(0.105, 0.085, 0.065), dirt) * shade;
+                // The shader reads there how clean the lacquer is
+                p.color = c.extend(1.0 - dirt * 1.3);
             }
         }
         self.parts.entry((finish, bone)).or_default().add(&shape, Transform::IDENTITY);
@@ -118,10 +118,17 @@ impl Model {
     /// Stripes follow the bodywork: they are painted where the vertices are, cut along the panel lines
     fn stripes(&mut self, half: f32, gap: f32, color: Vec4) {
         if let Some(paint) = self.parts.get_mut(&(Finish::Paint, Bone::Body)) {
-            for vert in &mut paint.vertices {
-                let x = vert.pos.x.abs();
-                if x < half && x > gap && vert.normal.y > 0.35 {
-                    vert.color = color;
+            for x in [half, -half, gap, -gap] {
+                paint.cut(x);
+            }
+            for t in 0..paint.indices.len() / 3 {
+                let corners = [0, 1, 2].map(|k| paint.vertices[paint.indices[t * 3 + k] as usize]);
+                let x = ((corners[0].pos.x + corners[1].pos.x + corners[2].pos.x) / 3.0).abs();
+                if x < half && x > gap && corners.iter().map(|c| c.normal.y).sum::<f32>() > 1.05 && (corners[0].pos.z > -1.3 || corners[0].pos.y < 1.0) {
+                    // Corners of its own: the edge of the stripe stays as clean as tape
+                    for (k, c) in corners.into_iter().enumerate() {
+                        paint.indices[t * 3 + k] = paint.vertex(c.pos, c.normal, c.uv, color);
+                    }
                 }
             }
         }
@@ -444,6 +451,10 @@ fn kart(color: Vec4) -> Model {
     for (y, z, d, a) in [(1.13, -1.36, 0.36, -0.12f32), (1.22, -1.56, 0.17, -0.5)] {
         m.body(Paint, block((1.42, 0.034, d), 0.016).moved(Transform::from_xyz(0.0, y, z).with_rotation(Quat::from_rotation_x(a))), color);
     }
+    // Name plate between the rear lamps, where those who follow look
+    m.body(Matt, block((0.70, 0.165, 0.018), 0.008).at(0.0, 0.43, -1.545), CARBON);
+    m.body(Metal, block((0.72, 0.012, 0.024), 0.005).at(0.0, 0.517, -1.545), grey(0.8));
+    m.decals.push((Transform::from_xyz(0.0, 0.43, -1.557).with_rotation(Quat::from_rotation_x(-FRAC_PI_2)), Vec2::new(0.62, 0.14)));
     // White edges, and the name of the race on the blade that the followers read
     m.body(Paint, block((1.40, 0.016, 0.035), 0.006).moved(Transform::from_xyz(0.0, 1.262, -1.636).with_rotation(Quat::from_rotation_x(-0.5))), WHITE);
     m.pair(Paint, block((0.032, 0.05, 0.57), 0.012).at(0.7205, 1.285, -1.42), WHITE);
@@ -660,7 +671,7 @@ impl FromWorld for Finishes {
             Finish::Paint,
             materials.add(StandardMaterial { perceptual_roughness: 0.34, metallic: 0.55, reflectance: 0.22, clearcoat: 0.34, clearcoat_perceptual_roughness: 0.05, ..base.clone() }),
         );
-        map.insert(Finish::Matt, materials.add(StandardMaterial { perceptual_roughness: 0.68, reflectance: 0.4, ..base.clone() }));
+        map.insert(Finish::Matt, materials.add(StandardMaterial { perceptual_roughness: 0.74, reflectance: 0.24, ..base.clone() }));
         map.insert(Finish::Metal, materials.add(StandardMaterial { perceptual_roughness: 0.11, metallic: 1.0, reflectance: 0.8, ..base.clone() }));
         map.insert(Finish::Rubber, materials.add(StandardMaterial { perceptual_roughness: 0.62, reflectance: 0.45, ..base.clone() }));
         map.insert(
@@ -705,7 +716,7 @@ pub(crate) struct WheelSpin {
 #[derive(Component)]
 pub(crate) struct BrakeLamp(usize);
 
-pub fn spawn(commands: &mut Commands, race: &Race, library: &Library, finishes: &Finishes, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) {
+pub fn spawn(commands: &mut Commands, race: &Race, library: &Library, finishes: &Finishes, shine: &super::materials::Shine, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) {
     let sticker = materials.add(StandardMaterial { base_color_texture: Some(library.logo.clone()), alpha_mode: AlphaMode::Mask(0.5), perceptual_roughness: 0.35, reflectance: 0.3, ..default() });
     for (i, kart_state) in race.world.karts.iter().enumerate() {
         let color = rgb(kart_state.color);
@@ -732,6 +743,15 @@ pub fn spawn(commands: &mut Commands, race: &Race, library: &Library, finishes: 
         let material = |f: Finish| finishes.0.get(&f).unwrap_or(&brake).clone();
         let attach = |parent: &mut ChildSpawnerCommands, bone: Bone| {
             for (finish, mesh) in by_bone.get(&bone).into_iter().flatten() {
+                let polished = match finish {
+                    Finish::Paint => Some(&shine.lacquer),
+                    Finish::Metal => Some(&shine.chrome),
+                    _ => None,
+                };
+                if let Some(polished) = polished {
+                    parent.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(polished.clone())));
+                    continue;
+                }
                 let mut e = parent.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material(*finish))));
                 if *finish == Finish::Brake {
                     e.insert(BrakeLamp(i));
@@ -768,6 +788,9 @@ pub fn spawn(commands: &mut Commands, race: &Race, library: &Library, finishes: 
                     }
                 }
             });
+            if i == 0 {
+                root.spawn((Bounce(i), PointLight { color: Color::srgb(1.0, 0.82, 0.62), intensity: 0.0, range: 6.0, radius: 0.5, ..default() }, Transform::from_xyz(0.8, 2.4, -2.4)));
+            }
             for (k, w) in model.wheels.iter().enumerate() {
                 let _ = w.width;
                 root.spawn((
@@ -786,6 +809,23 @@ pub fn spawn(commands: &mut Commands, race: &Race, library: &Library, finishes: 
 
 #[derive(Component)]
 pub struct Beam(usize);
+
+/// What the lamps of a vault, all together, send back on the vehicle: the one the camera follows never sinks into the dark
+#[derive(Component)]
+pub struct Bounce(usize);
+
+pub fn bounce(race: Option<Res<Race>>, view: Res<View>, time: Res<Time>, mut lamps: Query<(&Bounce, &mut PointLight)>) {
+    let Some(race) = race else { return };
+    for (lamp, mut light) in &mut lamps {
+        let inside = lamp.0 == view.kart && race.world.track.in_tunnel(race.world.karts[lamp.0].body.t);
+        let goal = if inside { 330_000.0 * lerp(1.0, 0.0032, race.daylight.night) } else { 0.0 };
+        let ease = if view.snap { 1.0 } else { 1.0 - (-4.0 * time.delta_secs()).exp() };
+        let next = light.intensity + (goal - light.intensity) * ease;
+        if (next - light.intensity).abs() > goal.max(1.0) * 1e-3 {
+            light.intensity = next;
+        }
+    }
+}
 
 /// The dark patch under a vehicle: whatever the weather and the hour, it keeps it on the ground
 #[derive(Component)]
@@ -822,24 +862,27 @@ fn shade(model: &Model) -> Shape {
 }
 
 /// Polished steel mirrors the sky: under the clouds it is grey, never white
-pub fn dull(race: Option<Res<Race>>, finishes: Res<Finishes>, gold: Option<Res<super::props::Gold>>, mut last: Local<i32>, mut materials: ResMut<Assets<StandardMaterial>>) {
+pub fn dull(race: Option<Res<Race>>, finishes: Res<Finishes>, shine: Res<super::materials::Shine>, mut last: Local<i32>, mut materials: ResMut<Assets<StandardMaterial>>, mut polished: ResMut<Assets<super::materials::CarMaterial>>) {
     let Some(race) = race else { return };
     // By steps: each change sends the vehicles to the card again
     let inside = race.world.track.in_tunnel(race.world.karts[0].body.t);
-    let step = (super::sky::overcast(&race.world.weather.sky) * 8.0).round() as i32 + 1 + inside as i32 * 100;
+    let night = race.daylight.night > 0.5;
+    let step = (super::sky::overcast(&race.world.weather.sky) * 8.0).round() as i32 + 1 + inside as i32 * 100 + night as i32 * 1000;
     if step == *last {
         return;
     }
     *last = step;
-    // Under a vault the eye opens: the coins would be flat discs of light
-    if let Some(m) = gold.and_then(|g| materials.get_mut(&g.0)) {
-        let g = 1.0 - race.daylight.night * 0.9975;
-        m.into_inner().emissive = super::props::GLEAM * if inside { g.min(0.012) } else { g };
+    for handle in [&shine.lacquer, &shine.chrome, &shine.gold] {
+        if let Some(m) = polished.get_mut(handle) {
+            let options = &mut m.into_inner().extension.settings.options;
+            options.y = inside as u32 as f32;
+            // The coins must be seen from afar, whatever they mirror
+            options.z = if night { 4.0 } else if inside { 260.0 } else { 1500.0 };
+        }
     }
     let k = 1.0 - 0.52 * (step % 100 - 1) as f32 / 8.0;
     if let Some(m) = finishes.0.get(&Finish::Metal).and_then(|h| materials.get_mut(h)) {
-        // Under a vault the steel has no sky to mirror, only stones in the light of the lanterns
-        m.into_inner().base_color = if inside { Color::linear_rgb(0.30, 0.235, 0.16) } else { Color::linear_rgb(k * 0.88, k * 0.94, k * 1.04) };
+        m.into_inner().base_color = Color::linear_rgb(k * 0.88, k * 0.94, k * 1.04);
     }
 }
 

@@ -69,7 +69,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let calm = smoothstep(0.0, 1.2, depth) * 0.8 + 0.2;
     // Out at sea the long swell is still seen from afar
     slope += waves(p.xz, 71.0, -along * time * 0.011) * 1.1 * settings.land.z * smoothstep(20.0, 160.0, distance);
-    slope *= (0.55 + force * 0.5) * calm;
+    // Seen from the bank the ripples run together into streaks: they calm down before they can
+    let flatter = 1.0 - 0.72 * smoothstep(0.32, 0.05, normalize(view.world_position - p).y) * (1.0 - settings.land.z * 0.6);
+    slope *= (0.55 + force * 0.5) * calm * flatter;
     if climate.ground.w > 0.01 && distance < 60.0 {
         slope += ripples(p.xz * 1.6, time) * climate.ground.w * 0.3;
     }
@@ -136,6 +138,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.reflectance = vec3(mix(0.36, mix(0.36, 0.17, smoothstep(15.0, 260.0, distance)), sea));
     pbr_input.material.flags = pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE | pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
     pbr_input.diffuse_occlusion = vec3(0.4);
+    // The trees and the slopes of the far bank stand upside down in a lake, drawn out by the ripples
+    let mirror = reflect(-V, normalize(mix(vec3(0.0, 1.0, 0.0), n, 0.45)));
+    let across = p.xz + normalize(mirror.xz + vec2(0.0001)) * 70.0;
+    let trees = textureSampleLevel(noise_map, noise_sampler, across / 160.0, 0.0).x * 0.6 + textureSampleLevel(noise_map, noise_sampler, across / 38.0, 0.0).y * 0.4;
+    let shore = smoothstep(0.10 + trees * 0.55, trees * 0.40 - 0.06, max(mirror.y, 0.0)) * (1.0 - sea) * (1.0 - ice) * (1.0 - foam);
+    pbr_input.material.reflectance *= 1.0 - 0.80 * shore;
+    pbr_input.material.base_color = vec4(mix(pbr_input.material.base_color.rgb, vec3(0.020, 0.034, 0.018) * (0.6 + trees), shore * 0.85), 1.0);
+    // At the very edge a film of water over the mud: no hard line between the two
+    pbr_input.material.reflectance *= mix(smoothstep(0.0, 0.22, depth + (pattern - 0.5) * 0.12), 1.0, ice);
+    // A stormy sky lies dark on the water
+    pbr_input.material.reflectance *= 1.0 - 0.45 * climate.wind.z * (1.0 - climate.wind.w);
 @if(PREPASS_PIPELINE)
     return deferred_output(in, pbr_input);
 @else {

@@ -164,9 +164,16 @@ pub struct GraphicsPlugin;
 impl Plugin for GraphicsPlugin {
     fn build(&self, app: &mut App) {
         bevy::shader::load_shader_library!(app, "shaders/common.wesl");
+        // Takes the place of the anti-aliasing of the engine, before the engine reads it
+        app.world().resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>().insert_asset(
+            "smoothing.wesl".into(),
+            std::path::Path::new("bevy_anti_alias/taa/taa.wesl"),
+            include_bytes!("shaders/smoothing.wesl").as_slice(),
+        );
         bevy::asset::embedded_asset!(app, "shaders/ground.wesl");
         bevy::asset::embedded_asset!(app, "shaders/aura.wesl");
         bevy::asset::embedded_asset!(app, "shaders/building.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/car.wesl");
         bevy::asset::embedded_asset!(app, "shaders/road.wesl");
         bevy::asset::embedded_asset!(app, "shaders/clouds.wesl");
         bevy::asset::embedded_asset!(app, "shaders/grass.wesl");
@@ -203,6 +210,7 @@ impl Plugin for GraphicsPlugin {
             .add_plugins((
                 MaterialPlugin::<GroundMaterial>::default(),
                 MaterialPlugin::<BuildingMaterial>::default(),
+                MaterialPlugin::<CarMaterial>::default(),
                 MaterialPlugin::<powers::AuraMaterial>::default(),
                 MaterialPlugin::<RoadMaterial>::default(),
                 MaterialPlugin::<GrassMaterial>::default(),
@@ -221,8 +229,8 @@ impl Plugin for GraphicsPlugin {
                 (
                     build_level.run_if(resource_exists::<Race>),
                     redress.run_if(resource_exists_and_changed::<Redress>),
-                    ((kart::pose, kart::dull).chain(), kart::cast, camera::chase, plants::mow, nursery::tend, sky::follow_weather, props::animate, powers::animate, life::animate, village::animate, village::furnish, country::vehicles, country::creatures, coast::rock, fx::update).chain(),
-                    (weather_materials::<GroundMaterial>, weather_materials::<RoadMaterial>, weather_materials::<GrassMaterial>, weather_materials::<WaterMaterial>, weather_materials::<FoliageMaterial>, weather_materials::<BuildingMaterial>),
+                    ((kart::pose, kart::dull).chain(), (kart::cast, kart::bounce).chain(), camera::chase, plants::mow, nursery::tend, sky::follow_weather, props::animate, powers::animate, life::animate, village::animate, village::furnish, country::vehicles, country::creatures, coast::rock, fx::update).chain(),
+                    (weather_materials::<GroundMaterial>, weather_materials::<RoadMaterial>, weather_materials::<GrassMaterial>, weather_materials::<WaterMaterial>, weather_materials::<FoliageMaterial>, weather_materials::<BuildingMaterial>, weather_materials::<CarMaterial>),
                 )
                     .chain()
                     .after(crate::game::advance),
@@ -239,20 +247,21 @@ fn redress(
     mut wanted: ResMut<Redress>,
     race: Res<Race>,
     library: Res<Library>,
-    finishes: Res<kart::Finishes>,
+    (finishes, shine): (Res<kart::Finishes>, Res<Shine>),
     old: Query<Entity, With<kart::KartRoot>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut standard: ResMut<Assets<StandardMaterial>>,
 ) {
     if std::mem::take(&mut wanted.0) {
         old.iter().for_each(|e| commands.entity(e).despawn());
-        kart::spawn(&mut commands, &race, &library, &finishes, &mut meshes, &mut standard);
+        kart::spawn(&mut commands, &race, &library, &finishes, &shine, &mut meshes, &mut standard);
     }
 }
 
 fn prepare(world: &mut World) {
     world.init_resource::<Library>();
     world.init_resource::<kart::Finishes>();
+    world.init_resource::<Shine>();
     world.init_resource::<props::Arsenal>();
     world.init_resource::<powers::Powers>();
 }
@@ -263,7 +272,7 @@ fn build_level(
     mut commands: Commands,
     mut race: ResMut<Race>,
     library: Res<Library>,
-    finishes: Res<kart::Finishes>,
+    (finishes, shine): (Res<kart::Finishes>, Res<Shine>),
     old: Query<Entity, With<Level>>,
     (mut built, mut rest): (Local<u32>, Local<u32>),
     mut meshes: ResMut<Assets<Mesh>>,
@@ -310,10 +319,10 @@ fn build_level(
         plants::spawn(&mut commands, &race, &site, grove, &library, &mut meshes, &mut images, &mut foliage, &mut grass, &mut water, &mut grounds);
     }
     if on("props") {
-        props::spawn(&mut commands, &race, &mut meshes, &mut standard);
+        props::spawn(&mut commands, &race, &shine, &mut meshes, &mut standard);
     }
     if on("karts") {
-        kart::spawn(&mut commands, &race, &library, &finishes, &mut meshes, &mut standard);
+        kart::spawn(&mut commands, &race, &library, &finishes, &shine, &mut meshes, &mut standard);
     }
     if on("village") {
         village::spawn(&mut commands, &race, &site, &mut meshes, &masonry);

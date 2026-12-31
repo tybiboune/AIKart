@@ -7,7 +7,7 @@ import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_view_bindings::globals;
 @if(PREPASS_PIPELINE)
 import bevy_render::globals::Globals;
-import package::gfx::shaders::common::{Climate, hash22, meadow_tint, tangent_normal, ripples, soak, glitter, sink, overshadow};
+import package::gfx::shaders::common::{Climate, hash22, blooming, meadow_tint, tangent_normal, ripples, soak, glitter, sink, overshadow};
 
 @if(PREPASS_PIPELINE)
 import bevy_pbr::{prepass::io::{VertexOutput, FragmentOutput}, deferred::functions::deferred_output};
@@ -36,6 +36,9 @@ struct GroundSettings {
 @group(3) @binding(103) var noise_map: texture_2d<f32>;
 @group(3) @binding(104) var noise_sampler: sampler;
 @group(3) @binding(105) var<uniform> settings: GroundSettings;
+
+/// Height of the lakes and of the sea, the same as in the simulation
+const WATER: f32 = -2.2;
 
 struct Sampled {
     color: vec4<f32>,
@@ -139,7 +142,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // Projection: from above, or from the side that faces the surface on steep parts
     // The three projections melt into each other: which one a pixel takes is drawn at random, by its slope
     let an = abs(n);
-    let share = pow(an, vec3(7.0)) * vec3(1.0, 0.75, 1.0);
+    let share = pow(an, vec3(4.0)) * vec3(1.0, 0.75, 1.0);
     let draw = fract(52.9829189 * fract(dot(in.position.xy, vec2(0.06711056, 0.00583715))) + f32(globals.frame_count % 32u) * 0.61803399) * (share.x + share.y + share.z);
     var uv = p.xz;
     var side = 0u;
@@ -258,6 +261,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
 
     var albedo = color.rgb * mix(vec3(0.86 + broad.z * 0.28), meadow_tint(fine, broad, settings.climate.season), vegetation);
+    // Beyond the reach of the blades the flowers are specks, then a blush on the meadow
+    if vegetation > 0.05 && settings.climate.ground.y < 0.5 {
+        let bloom = blooming(textureSample(noise_map, noise_sampler, p.xz / 83.0 + 0.19), settings.climate.season);
+        let speck = textureSample(noise_map, noise_sampler, p.xz / 2.9);
+        let dots_ = mix(smoothstep(0.60, 0.70, speck.x * 0.6 + speck.z * 0.4), 0.30, smoothstep(40.0, 130.0, distance));
+        albedo = mix(albedo, bloom.rgb * 0.8, dots_ * bloom.w * 0.62 * vegetation * smoothstep(12.0, 34.0, distance) * (1.0 - smoothstep(500.0, 1100.0, distance)));
+    }
     var rough = surface.b;
     var ao = surface.a;
     if (settings.layers.w == 3u || settings.layers.w == 17u) && raw.w > 0.02 {
@@ -266,9 +276,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let runs = textureSample(noise_map, noise_sampler, vec2((p.x - p.z) / 11.0, p.y / 120.0));
         var tint = mix(vec3(0.94, 0.97, 1.03), vec3(1.26, 1.10, 0.86), smoothstep(0.35, 0.7, beds.x));
         tint *= mix(0.86, 1.16, beds.y);
-        tint *= 1.0 - 0.42 * smoothstep(0.56, 0.78, runs.z) * smoothstep(0.85, 0.5, n.y);
+        tint *= 1.0 - 0.24 * smoothstep(0.56, 0.78, runs.z) * smoothstep(0.85, 0.5, n.y);
         albedo *= mix(vec3(1.0), tint * settings.rock.rgb, raw.w);
     }
+    // The bank of a lake: dark soaked mud at the edge of the water, then a ragged beach of silt where the grass gives up
+    let above = p.y - WATER + (fine.x - 0.5) * 0.55 + (color.a - 0.5) * 0.30;
+    let bank = smoothstep(1.05, 0.35, above) * settings.options.x * (1.0 - raw.w) * smoothstep(400.0, 200.0, distance);
+    let silt = mix(vec3(0.135, 0.105, 0.062), vec3(0.235, 0.195, 0.125), smoothstep(0.25, 0.95, above)) * (0.55 + color.a * 0.9);
+    albedo = mix(albedo, silt, bank * 0.8);
+    vegetation *= 1.0 - bank * 0.8;
+    let lapped = smoothstep(0.42, 0.10, above) * settings.options.x;
+    albedo *= 1.0 - 0.52 * lapped;
+    rough = mix(rough, 0.24, lapped * 0.8);
     var tn = tangent_normal(surface);
     // The grain of the rock is finer than its picture tells: close by, too much relief would turn it to wax
     tn = normalize(vec3(tn.xy * (1.0 - 0.25 * saturate(raw.w)), tn.z));
@@ -358,8 +377,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.emissive = vec4(albedo * ao * vec3(0.88, 0.90, 0.88) * settings.options.w * deep * view.exposure, 0.0);
     pbr_input.N = world_n;
 
-@if(PREPASS_PIPELINE)
-    return deferred_output(in, pbr_input);
+@if(PREPASS_PIPELINE) {
+    // The bottom of the relief passes more slowly than its surface: the next frame must look for it where it really is
+    var moved = in;
+    let below = normalize(view.world_position - p) * (sunk * thick / max(dot(normalize(view.world_position - p), n), 0.20));
+    moved.world_position = vec4(in.world_position.xyz - below, 1.0);
+    @if(MOTION_VECTOR_PREPASS)
+    moved.previous_world_position = vec4(in.previous_world_position.xyz - below, 1.0);
+    return deferred_output(moved, pbr_input);
+}
 @else {
     var out: FragmentOutput;
     out.color = main_pass_post_lighting_processing(pbr_input, apply_pbr_lighting(pbr_input));
