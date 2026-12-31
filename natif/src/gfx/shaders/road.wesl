@@ -336,10 +336,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             // Low above the horizon stand the slopes and the trees: they hide the sky from the road ahead
             let around = textureSampleLevel(noise_map, noise_sampler, vec2(atan2(up.x, up.z) * 0.6366198, 0.37), 2.0).x;
             let open = smoothstep(0.05, 0.22, up.y + (around - 0.5) * 0.34 + (grain.y - 0.5) * 0.05);
-            let seen = mix(vec3(0.25, 0.29, 0.27), above, open);
+            // Walls, trees and lit windows, drawn out into tall streaks of colour
+            let column = textureSampleLevel(noise_map, noise_sampler, vec2(atan2(up.x, up.z) * 1.273240 + (fine.x - 0.5) * 0.02, 0.71), 1.0);
+            var low_ = mix(vec3(0.10, 0.17, 0.09), vec3(0.72, 0.47, 0.24), smoothstep(0.46, 0.56, column.y)) * (0.35 + 1.5 * column.x);
+            low_ += vec3(1.0, 0.62, 0.28) * 1.6 * smoothstep(0.66, 0.76, column.z);
+            let seen = mix(low_, above, open);
             let facing = 1.0 - saturate(dot(wavy, eye));
             // The film keeps some of the sky right up to the wheels
-            let mirror = 0.055 + 0.945 * facing * facing * facing * facing;
+            let mirror = 0.085 + 0.915 * facing * facing * facing * facing;
             let flood = mix(0.30 + patches * 0.50, 1.05, film) * (1.0 - on_kerb * 0.7) * (1.0 - paint * wear * 0.5);
             let grey = 2100.0 * pow(max(climate.sun.y, 0.02), 0.7);
             pbr_input.material.emissive += vec4(seen * grey * mirror * flood * shine * gloom * (1.0 - deep) * view.exposure, 0.0);

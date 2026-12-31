@@ -270,11 +270,28 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if vegetation > 0.05 && settings.climate.ground.y < 0.5 {
         let bloom = blooming(textureSample(noise_map, noise_sampler, p.xz / 83.0 + 0.19), settings.climate.season);
         let speck = textureSample(noise_map, noise_sampler, p.xz / 2.9);
-        let dots_ = mix(smoothstep(0.60, 0.70, speck.x * 0.6 + speck.z * 0.4), 0.30, smoothstep(40.0, 130.0, distance));
+        let dots_ = mix(smoothstep(0.60, 0.70, speck.x * 0.6 + speck.z * 0.4), 0.42 * smoothstep(0.48, 0.66, textureSample(noise_map, noise_sampler, p.xz / 14.0).y), smoothstep(40.0, 130.0, distance));
         albedo = mix(albedo, bloom.rgb * 0.8, dots_ * bloom.w * 0.62 * vegetation * smoothstep(12.0, 34.0, distance) * (1.0 - smoothstep(500.0, 1100.0, distance)));
     }
     var rough = surface.b;
     var ao = surface.a;
+    // Beyond the blades a meadow is not a carpet: tussocks that catch the light on one side, darker scrub in the folds
+    var hummock = vec2(0.0);
+    let rolling = vegetation * smoothstep(9.0, 34.0, distance) * (1.0 - smoothstep(420.0, 900.0, distance)) * (1.0 - settings.climate.ground.y);
+    if rolling > 0.02 {
+        let small = 1.0 - smoothstep(60.0, 170.0, distance);
+        let here = textureSample(noise_map, noise_sampler, p.xz / 8.7);
+        let there = textureSample(noise_map, noise_sampler, p.xz / 8.7 + vec2(0.021, 0.0));
+        let yonder = textureSample(noise_map, noise_sampler, p.xz / 8.7 + vec2(0.0, 0.021));
+        let blades = textureSample(noise_map, noise_sampler, p.xz / vec2(1.7, 1.9) + 0.4);
+        let high = here.x * 0.55 + here.w * 0.45;
+        let tuft = smoothstep(0.34, 0.64, mix(high, blades.y, 0.45 * small));
+        albedo *= mix(vec3(1.0), mix(vec3(0.50, 0.58, 0.55), vec3(1.20, 1.16, 1.05), tuft), rolling);
+        let scrub = smoothstep(0.60, 0.68, textureSample(noise_map, noise_sampler, p.xz / 34.0 + 0.7).z * 0.6 + here.y * 0.4);
+        albedo = mix(albedo, vec3(0.050, 0.078, 0.026) * (0.55 + 0.9 * blades.x), scrub * 0.72 * rolling * smoothstep(26.0, 60.0, distance));
+        ao *= mix(1.0, 0.60 + 0.40 * tuft, rolling);
+        hummock = vec2(high - there.x * 0.55 - there.w * 0.45, high - yonder.x * 0.55 - yonder.w * 0.45) * 3.4 * rolling;
+    }
     if (settings.layers.w == 3u || settings.layers.w == 17u) && raw.w > 0.02 {
         // Rock is not one grey: warm beds, cold beds, dark streaks where the water runs, lichen
         let beds = textureSample(noise_map, noise_sampler, vec2((p.y + fine.x * 6.0) / 23.0, (p.x + p.z) / 190.0));
@@ -309,6 +326,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     tn = normalize(vec3(tn.xy * (1.0 - 0.25 * saturate(raw.w)), tn.z));
     tn = normalize(vec3(tn.xy * mix(1.0, 0.45, smoothstep(30.0, 160.0, distance)), tn.z));
 
+    tn = normalize(vec3(tn.xy + hummock, tn.z));
     let carved = smoothstep(0.004, 0.03, thick);
     albedo *= mix(1.0, mix(1.08, 0.55, smoothstep(0.3, 0.9, sunk)) * mix(0.45, 1.0, lit), carved * (1.0 - vegetation * 0.5));
     tn = normalize(vec3(tn.xy * (1.0 + 0.3 * carved), tn.z));

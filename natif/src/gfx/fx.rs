@@ -454,6 +454,7 @@ pub fn update(
     mut meshes: ResMut<Assets<Mesh>>,
     mut before: Local<Option<Vec3>>,
     mut chimneys: Query<(&Transform, &mut super::village::Chimney), Without<Camera3d>>,
+    bodies: Query<(&super::kart::Sprung, &Transform), Without<Camera3d>>,
 ) {
     let Some(race) = race else { return };
     let dt = time.delta_secs().min(0.05);
@@ -534,10 +535,14 @@ pub fn update(
             let dim = lerp(1.0, 0.09, daylight.night);
             for (i, k) in world.karts.iter().enumerate().filter(|(_, k)| k.boosting()) {
                 let pose = race.pose(i);
+                let turn = pose.rot * k.body.tilt * Quat::from_rotation_y(k.body.swing);
+                // The body leans and dips on its springs, and its pipes with it
+                let lean = bodies.iter().find(|(b, _)| b.0 == i).map_or(Transform::IDENTITY, |(_, t)| *t);
                 for (mouth, way) in super::kart::pipes(k.body.vehicle) {
+                    let (mouth, way) = (lean.transform_point(mouth), lean.rotation * way);
                     let long = fx.rng.range(0.85, 1.2);
-                    let root = pose.pos + pose.rot * (mouth - way * 0.03);
-                    let along = pose.rot * way * long * 0.5;
+                    let root = pose.pos + turn * (mouth - way * 0.03);
+                    let along = turn * way * long * 0.5;
                     let middle = root + along;
                     let across = along.cross(eye - middle).normalize_or(right) * 0.25;
                     let light = [52_000.0 * dim, 52_000.0 * dim, 52_000.0 * dim, 1.0];

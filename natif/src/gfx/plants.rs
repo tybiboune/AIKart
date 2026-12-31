@@ -603,7 +603,8 @@ pub fn plan(race: &Race, site: &super::site::Site, sight: &super::sight::Sight) 
             let chance = if autumn && !mountain && species == Species::Fir { chance * 0.3 } else { chance };
             let chance = match species {
                 Species::Fir | Species::Birch | Species::Oak => chance * (1.0 - warm),
-                Species::Bush => chance * (1.0 - warm * 0.5),
+                // The slopes of the south wear a scrub in clumps, denser in the folds
+                Species::Bush => chance * (1.0 - warm * 0.5) + warm * 0.8 * smoothstep(-0.02, 0.22, fbm(x / 17.0, z / 17.0, seed + 93, 3)),
                 Species::Pine => warm * smoothstep(-0.12, 0.22, fbm(x / 40.0, z / 40.0, seed + 91, 2)),
                 Species::Cypress => warm * smoothstep(0.12, 0.3, fbm(x / 26.0, z / 26.0, seed + 92, 2)),
                 Species::Oleander => warm * smoothstep(38.0, 12.0, track.closest(x, z).1),

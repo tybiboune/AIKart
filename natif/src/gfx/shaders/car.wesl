@@ -78,6 +78,19 @@ fn world(r: vec3<f32>, p: vec3<f32>, blur: f32) -> vec3<f32> {
     return light;
 }
 
+/// The light of a studio, laid over the reflections of the place: a bright sky above, a dark line at the horizon,
+/// two upright strips on the sides. Whatever the scenery, a tube shows light and dark bands, as polished metal does.
+/// x: from the sky, y: from the strips
+fn studio(n: vec3<f32>, eye: vec3<f32>, slide: f32) -> vec2<f32> {
+    let side = normalize(cross(vec3(0.0, 1.0, 0.0), eye));
+    let q = vec2(dot(n, side), dot(n, cross(eye, side)));
+    let above = 0.11 + 1.35 * smoothstep(0.16, 0.66, q.y) + 0.42 * smoothstep(-0.22, -0.80, q.y);
+    let gap = 1.0 - 0.72 * exp(-pow((q.x - 0.24 - slide * 0.2) / 0.17, 2.0));
+    let level = smoothstep(-0.85, -0.2, q.y);
+    let strips = exp(-pow((q.x + 0.50 - slide * 0.3) / 0.115, 2.0)) + 0.55 * exp(-pow((q.x - 0.68 - slide * 0.2) / 0.085, 2.0)) + 0.55 * exp(-pow((q.y - 0.60) / 0.075, 2.0));
+    return vec2(above * gap, strips * level);
+}
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
@@ -101,6 +114,29 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // Stronger from above: a light without direction would flatten the shapes
     let lift = (mix(110.0 * gloom, 165.0, vault) * (1.0 - night) + mix(0.42, 1.15, vault) * night) * mix(0.30, 1.35, saturate(n.y * 0.5 + 0.5));
     let rim = slant * slant * slant * (vec3(0.55, 0.70, 1.0) * 0.95 * night + vec3(1.0, 0.80, 0.55) * 260.0 * vault * (1.0 - night));
+    // Colours of the studio: those of the sky, of the lanterns in a tunnel, of the street lamps by night
+    var ceiling = world(vec3(0.0, 1.0, 0.0), p, 1.0) * mix(1.25, 2.0, climate.sun.w);
+    // Steel is neutral: of the blue of the sky it keeps a hint, and more contrast than colour
+    ceiling = mix(vec3(dot(ceiling, vec3(0.30, 0.59, 0.11))) * vec3(1.03, 1.0, 0.96), ceiling, mix(0.22, 0.50, night));
+    var strip = ceiling * 1.9 + vec3(1.0, 0.62, 0.28) * 5.5 * night;
+    if vault > 0.5 {
+        ceiling = vec3(1.0, 0.74, 0.50) * 980.0 * (1.0 - night * 0.994);
+        strip = vec3(1.0, 0.78, 0.53) * 3900.0 * (1.0 - night * 0.994);
+    }
+    let passing = textureSampleLevel(noise_map, noise_sampler, p.xz / 31.0, 2.0).x - 0.5;
+    // Sheets of metal are never quite flat, and their grain draws the light out
+    var place_ = vec2(0.0, -9.0);
+@if(VERTEX_UVS_A)
+    place_ = in.uv;
+    var sheet = n;
+    var grain_ = 1.0;
+    if place_.y > -5.0 {
+        let dent = textureSampleLevel(noise_map, noise_sampler, place_ * 0.55 + n.xz * 0.13, 1.0);
+        sheet = normalize(n + (dent.xyz - 0.5) * vec3(0.34, 0.60, 0.34));
+        let brushed = textureSampleLevel(noise_map, noise_sampler, vec2(place_.x * 0.6 + p.x * 0.02, place_.y * 9.0), 1.0).y;
+        grain_ = 0.80 + 0.40 * brushed;
+    }
+    let show = studio(sheet, eye, passing * 2.0);
     if settings.options.x < 0.5 {
         let clean = saturate(in.color.a);
         // Place on the bodywork: along it, and above the ground
@@ -119,28 +155,34 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             gap = max(cut.x, cut.y);
             edge = max(lit.x, lit.y) * (1.0 - gap);
         }
+        // Several coats deep: the colour gets purer, not paler
+        let rich = pow(tint, vec3(1.32));
         // Pigment, flakes of metal under it that shine in the direction of the light, and the lacquer over both
         // In winter the splashes are snow, and some of it holds on what looks up
         var powder = saturate(((1.0 - clean) * 1.4 + 0.45 * smoothstep(0.82, 0.99, n.y)) * smoothstep(0.35, 0.8, climate.ground.y));
         // in crusts with clean lacquer between them, never a veil that would turn red to pink
         let crust = textureSampleLevel(noise_map, noise_sampler, place * 1.7 + n.xz * 0.21, 0.0);
         powder = smoothstep(0.30, 0.42, powder * (0.45 + crust.x * 0.9)) * 0.92;
-        pbr_input.material.base_color = vec4(mix(tint * 0.66, vec3(0.78, 0.83, 0.90), powder), 1.0);
+        pbr_input.material.base_color = vec4(mix(rich * 0.70, vec3(0.78, 0.83, 0.90), powder), 1.0);
         pbr_input.material.metallic = 0.0;
-        pbr_input.material.perceptual_roughness = mix(0.72, 0.40, clean);
+        // Rough enough for the reflections of the screen to leave it alone: they would tear on its edges
+        pbr_input.material.perceptual_roughness = mix(0.74, 0.56, clean);
         pbr_input.material.reflectance = vec3(0.12);
-        let flakes = tint * world(normalize(mix(r, n, 0.35)), p, 1.0) * 0.30 * clean;
-        let coat = world(r, p, 0.16) * (0.075 + 0.86 * pow(slant, 3.2)) * mix(0.12, 1.0, clean);
-        glow = ((flakes + coat) * (1.0 + edge * 0.7) + tint * lift + rim) * (1.0 - powder) * (1.0 - gap * 0.9);
+        let flakes = rich * (world(normalize(mix(r, n, 0.35)), p, 1.0) * 0.16 + ceiling * show.x * 0.24 + strip * show.y * 0.30) * clean;
+        let coat = world(r, p, 0.16) * (0.050 + 0.62 * pow(slant, 3.4)) * mix(0.12, 1.0, clean) + strip * show.y * show.y * 0.085 * clean;
+        glow = ((flakes + coat) * (1.0 + edge * 0.7) + rich * lift + rim) * (1.0 - powder) * (1.0 - gap * 0.9);
         pbr_input.material.base_color *= vec4(vec3(1.0 - gap * 0.88), 1.0);
     } else if settings.options.x < 1.5 {
         // Chrome: nothing but its reflections
         let worn = saturate(max(tint.r, max(tint.g, tint.b)));
         pbr_input.material.base_color = vec4(tint * 0.10, 1.0);
         pbr_input.material.metallic = 0.0;
-        pbr_input.material.perceptual_roughness = 0.35;
+        pbr_input.material.perceptual_roughness = 0.60;
         pbr_input.material.reflectance = vec3(0.2);
-        glow = world(r, p, mix(0.36, 0.05, worn)) * mix(tint * 0.88 + 0.05, vec3(0.9), fresnel) + tint * lift * 0.5 + rim;
+        let bands = ceiling * show.x + strip * show.y * 1.5;
+        let place = world(r, p, mix(0.36, 0.05, worn));
+        let plain = mix(vec3(dot(place, vec3(0.30, 0.59, 0.11))), place, 0.55);
+        glow = (plain * 0.42 + bands * 0.64) * grain_ * mix(tint * 0.92 + 0.03, vec3(0.9), fresnel) + tint * lift * 0.25 + rim;
     } else if settings.options.x > 2.5 && settings.options.x < 3.5 {
         // Tinted glass: a mirror at a slant, and in front of the eye the dark of the cabin
         let shine_ = 0.07 + 0.88 * fresnel;
@@ -153,12 +195,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.material.metallic = 0.0;
         pbr_input.material.perceptual_roughness = 0.72;
         pbr_input.material.reflectance = vec3(0.24);
-        glow = (tint * 1.5 + 0.012) * lift * 1.6 + world(r, p, 1.0) * (0.007 + 0.075 * pow(slant, 3.0)) + rim * 0.35;
+        glow = (tint * 1.5 + 0.012) * lift * 1.6 + world(r, p, 1.0) * (0.006 + 0.050 * pow(slant, 3.0)) + (ceiling * show.x + strip * show.y) * 0.019 + rim * 0.30;
     } else {
         // Struck gold: polished reliefs, duller hollows
         pbr_input.material.base_color = vec4(vec3(1.0, 0.56, 0.10) * tint * 0.42, 1.0);
         pbr_input.material.metallic = 0.0;
-        pbr_input.material.perceptual_roughness = 0.34;
+        pbr_input.material.perceptual_roughness = 0.58;
         pbr_input.material.reflectance = vec3(0.35);
         let metal = mix(vec3(1.0, 0.62, 0.16), vec3(1.0, 0.92, 0.66), fresnel);
         glow = (world(r, p, 0.22) * 0.80 + settings.options.z) * metal * tint;

@@ -42,10 +42,11 @@ fn cumulus(q: vec3<f32>, height: f32, detailed: bool) -> f32 {
     let map = textureSampleLevel(noise_map, shape_sampler, q.xz / 23000.0, 0.0);
     let bank = smoothstep(0.42, 0.64, map.x * 0.7 + map.y * 0.3);
     let cell = textureSampleLevel(shape_map, shape_sampler, vec3(q.x / 13500.0, 0.37, q.z / 10000.0), 0.0).r;
-    let least = mix(0.62, 0.31, bank) - (settings.layer.x - 0.4) * 0.45;
+    let least = mix(0.62, 0.27, bank) - (settings.layer.x - 0.4) * 0.45;
     let foot = saturate((cell - least) / 0.34);
     if foot <= 0.0 { return 0.0; }
-    let crest = pow(foot, 0.55) * mix(0.20, 0.80, bank * bank);
+    // A dome over its footprint: a narrow foot cannot carry a tower
+    let crest = pow(foot, 0.85) * mix(0.24, 0.92, bank * bank);
     if height > crest + 0.22 { return 0.0; }
     // Heads upon heads: 900 m, 500 m, then the cauliflower
     // The noise is stretched upwards: heads stay as wide as they are tall, and never rise in needles
@@ -54,7 +55,7 @@ fn cumulus(q: vec3<f32>, height: f32, detailed: bool) -> f32 {
     let knobs = textureSampleLevel(shape_map, shape_sampler, r.zxy / 1500.0, 0.0).r;
     var e = min(foot * 2.4, (crest - height) * 4.6) + (heads - 0.42) * 0.95 + (knobs - 0.42) * 0.90;
     // Crumbs of cloud are smaller than the stride of the ray and would only sparkle
-    e -= 0.80 * smoothstep(0.46, 0.10, foot);
+    e -= 1.55 * smoothstep(0.52, 0.20, foot) + 0.9 * smoothstep(0.62, 0.25, foot) * smoothstep(0.10, 0.45, height);
     if e <= 0.0 { return 0.0; }
     if detailed {
         let f = textureSampleLevel(detail_map, shape_sampler, q / 1050.0 + vec3(0.0, globals.time * 0.003, 0.0), 0.0).r;
@@ -192,8 +193,19 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
                 let powder = 1.0 - exp(-depth * 1.6 - d * 90.0);
                 let sunlit = settings.sun.rgb * scatter * mix(1.0, powder, 0.55) * 2.9;
                 // The hollows between the heads see less of the sky
-                let open = mix(1.0, 0.45 + 0.55 * exp(-d * 60.0), 1.0 - settings.night.y);
-                let sky = settings.ambient.rgb * mix(0.42, 1.0, h) * (1.0 - settings.drift.z * 0.55 * (1.0 - h)) * open;
+                // What stands above, and between the eye and the sky, models the heads that turn their back to the sun
+                var open = 1.0;
+                if settings.night.y < 0.35 {
+                    let toward = normalize(vec3(0.0, 1.0, 0.0) - dir * 0.7 + sun * 0.4);
+                    var cover = 0.0;
+                    for (var k = 0; k < 2; k++) {
+                        let q = p + toward * (110.0 + f32(k) * 250.0);
+                        let hq = saturate((length(q + vec3(0.0, PLANET, 0.0)) - PLANET - base) / thick);
+                        cover += density(q, hq, k == 0) * (120.0 + f32(k) * 180.0);
+                    }
+                    open = (0.50 + 0.85 * exp(-cover * 0.42)) * (0.72 + 0.28 * exp(-d * 60.0));
+                }
+                let sky = settings.ambient.rgb * mix(mix(0.72, 0.42, settings.night.y), 1.0, h) * (1.0 - settings.drift.z * 0.55 * (1.0 - h)) * open;
                 let glow = vec3(0.75, 0.82, 1.0) * settings.drift.w * (1.0 - h * 0.5);
                 let through = exp(-d * stride);
                 let captured = transmittance * (1.0 - through);

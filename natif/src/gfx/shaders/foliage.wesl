@@ -207,7 +207,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         color *= mix(mix(vec3(1.0), vec3(1.18, 1.03, 0.72), warm * warm * 0.7), vec3(1.0), white);
         color *= mix(0.94, 1.12, in.color.g);
         // Under a closed sky the light comes from everywhere and goes through the crown: it is never a black mass
-        color *= 1.0 + 0.75 * (1.0 - climate.sun.w) * (1.0 - climate.wind.w) * (1.0 - climate.ground.y);
+        color *= 1.0 + 0.75 * (1.0 - climate.sun.w) * (1.0 - climate.wind.w) * (1.0 - climate.ground.y) * (1.0 - 0.55 * climate.season.x);
+        // Young leaves are fresh green, not lime: what leans to yellow is brought back
+        let lime = smoothstep(0.62, 0.86, color.r / max(color.g, 0.01)) * step(color.r, color.g * 1.02) * (1.0 - climate.season.x) * (1.0 - climate.wind.w);
+        color *= mix(vec3(1.0), vec3(0.74, 0.90, 0.98), lime * (0.75 + 0.25 * (1.0 - climate.sun.w)));
+        // The yellow of the birches is old gold, never lemon
+        let lemon = smoothstep(0.80, 1.02, color.g / max(color.r, 0.01)) * climate.season.x;
+        color *= mix(vec3(1.0), vec3(1.10, 0.82, 0.62), lemon * mix(1.0, 0.6, climate.sun.w));
     }
     // The greens of a real wood lean towards olive
     if settings.tint.w < 0.35 && settings.tint.w > -0.5 {

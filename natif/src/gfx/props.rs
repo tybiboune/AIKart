@@ -160,7 +160,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, shine: &super::materials::Shi
     }
 
     // Jump ramps: a wedge painted with hazard stripes, on a metal frame
-    let paint = materials.add(StandardMaterial { perceptual_roughness: 0.85, reflectance: 0.12, ..default() });
+    let paint = materials.add(StandardMaterial { perceptual_roughness: 0.72, reflectance: 0.25, cull_mode: None, ..default() });
     let (w, l, h) = RAMP;
     let mut ramp = Shape::default();
     let slope = (h / l).atan();
@@ -169,8 +169,37 @@ pub fn spawn(commands: &mut Commands, race: &Race, shine: &super::materials::Shi
         let f = (k as f32 + 0.5) / bands as f32;
         let color = if k % 2 == 0 { Vec4::new(0.50, 0.17, 0.012, 1.0) } else { grey(0.045) };
         let board = Shape::rounded_box(Vec3::new(w, 0.05, l / bands as f32 / slope.cos() + 0.004), 0.008).tinted(color);
-        ramp.add(&board, Transform::from_xyz(0.0, h * f - 0.02, l * f).with_rotation(Quat::from_rotation_x(-slope)));
+        let at = Transform::from_xyz(0.0, h * f - 0.02, l * f).with_rotation(Quat::from_rotation_x(-slope));
+        ramp.add(&board, at);
+        // Its paint has lived: rubber in the track of the wheels, dust at the foot, scratches down to the wood
+        let deep = l / bands as f32 / slope.cos() - 0.030;
+        let rows: Vec<Vec<Vec3>> = (0..=8).map(|j| (0..=64).map(|i| Vec3::new((i as f32 / 64.0 - 0.5) * (w - 0.03), 0.0262, (j as f32 / 8.0 - 0.5) * deep)).collect()).collect();
+        let mut sheet = Shape::grid(&rows, false);
+        for p in &mut sheet.vertices {
+            let (x, z) = (p.pos.x, p.pos.z + f * l);
+            let grain = aikart_sim::noise::fbm(x * 0.9, z * 7.0, 60 + k, 3);
+            let stain = aikart_sim::noise::fbm(x * 1.3, z * 0.9, 77, 3);
+            let tyre = (-((x.abs() - 0.86) / 0.24).powi(2)).exp() * (0.75 + stain * 0.8);
+            let bare = smoothstep(0.24, 0.40, grain + tyre * 0.10 + (1.0 - f) * 0.05);
+            let dust = smoothstep(0.35, 0.0, f) * (0.5 + stain).clamp(0.0, 0.8);
+            let c = (color.truncate() * (1.0 + stain * 0.55)).lerp(Vec3::new(0.19, 0.125, 0.070), bare * 0.85);
+            let c = c.lerp(Vec3::splat(0.018), (tyre * 0.62).clamp(0.0, 0.75)).lerp(Vec3::new(0.17, 0.145, 0.11), dust * 0.6);
+            p.normal = Vec3::Y;
+            p.color = c.extend(1.0);
+        }
+        ramp.add(&sheet, at);
+        // Two screws at each end of a board
+        for s in [1.0f32, -1.0] {
+            for z in [-0.18f32, 0.18] {
+                ramp.add(&Shape::sphere(0.020, 8).tinted(grey(0.30)), at * Transform::from_xyz(s * (w / 2.0 - 0.16), 0.027, z).with_scale(Vec3::new(1.0, 0.35, 1.0)));
+            }
+        }
     }
+    // Steel edges along the slope and on the lip, bright where the wheels rub
+    for s in [1.0f32, -1.0] {
+        ramp.add(&Shape::rounded_box(Vec3::new(0.07, 0.09, l / slope.cos()), 0.012).tinted(grey(0.20)), Transform::from_xyz(s * (w / 2.0 + 0.01), h / 2.0 - 0.01, l / 2.0).with_rotation(Quat::from_rotation_x(-slope)));
+    }
+    ramp.add(&Shape::rounded_box(Vec3::new(w, 0.06, 0.09), 0.012).tinted(grey(0.34)), Transform::from_xyz(0.0, h - 0.012, l - 0.03).with_rotation(Quat::from_rotation_x(-slope)));
     for s in [1.0f32, -1.0] {
         for k in 1..=4 {
             let f = k as f32 / 4.0;

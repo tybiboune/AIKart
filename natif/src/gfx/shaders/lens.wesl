@@ -198,11 +198,11 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let bend = -q * (cap.w + 0.05 + 0.16 * l * l);
         var inside = scene(uv + vec2(bend.x / aspect, bend.y));
         inside = mix(inside, scene(uv + vec2(bend.x / aspect, bend.y) * 1.25), 0.4);
-        inside *= 1.0 - 0.16 * smoothstep(0.45, 0.95, l);
+        inside = mix(inside, color, 0.35) * (1.0 + 0.10 * smoothstep(0.45, 0.95, l));
         let glint = smoothstep(0.24, 0.06, length(q - vec2(-0.34, -0.42))) + 0.35 * smoothstep(0.55, 0.95, l) * smoothstep(0.1, 0.9, q.y);
         inside += above * glint * 0.55;
         // Melted flakes leave thin water, that hardly shows on a white scene
-        color = mix(color, inside, cap.z * 0.86 * (1.0 - 0.65 * lens.state.y));
+        color = mix(color, inside, cap.z * 0.78 * (1.0 - 0.65 * lens.state.y));
     }
     // Ice scatters the light of everything around: it is always the whitest thing in the picture
     let white = max(max(above.r, above.g), max(above.b, dot(color, vec3(0.33)))) * 1.25 + 0.03;
