@@ -298,6 +298,7 @@ impl Effects {
             let pose = race.pose(i);
             let rot = pose.rot * b.tilt * Quat::from_rotation_y(b.swing);
             let (left, back, up) = (rot * Vec3::X, rot * Vec3::NEG_Z, rot * Vec3::Y);
+            let sheltered = world.track.in_tunnel(b.t);
             let speed = b.vel.length();
             let pace = (speed / 26.0).min(1.4);
             let grounded = !b.airborne;
@@ -334,6 +335,16 @@ impl Effects {
                     if grounded && b.off_road && self.rng.chance(pace * 0.8) {
                         let dust = if snow > 0.3 { Vec4::new(0.85, 0.88, 0.94, 0.4) } else { Vec4::new(0.36, 0.29, 0.19, 0.34 * (1.0 - wet * 0.8)) };
                         self.smoke(contact + up * 0.15, b.vel * 0.3 + up * 1.0, dust, 0.42, 1.25);
+                    }
+                    // Powder thrown up by the wheels, and the grains that fall back
+                    if grounded && snow > 0.3 && !sheltered && self.rng.chance(pace * (0.55 + b.slide * 0.6)) {
+                        let thrown = b.vel * 0.45 + up * (0.9 + pace * 1.5) + left * s * (0.7 + b.slide * 1.4);
+                        self.smoke(contact + up * 0.10, thrown, Vec4::new(0.86, 0.90, 0.96, 0.05 + 0.09 * pace + b.slide * 0.09), 0.16 + 0.08 * pace, 0.5);
+                        for _ in 0..3 {
+                            let d = self.dir();
+                            let (seed, k, carried) = (self.rng.f(), self.rng.range(0.6, 1.4), self.rng.range(0.45, 0.8));
+                            self.emit(Puff { pos: contact + up * 0.06 + d * 0.10, vel: b.vel * carried + up * (1.4 + 1.8 * k) * pace.max(0.3) + left * s * (0.8 * k) + d * 0.9, color: Vec4::new(0.90, 0.93, 0.98, 0.95), size: 0.011 + 0.014 * k * seed, grow: 0.0, age: 0.0, life: 0.55 * k, gravity: 9.0, drag: 0.4, seed, glow: false, stretch: 0.016 });
+                        }
                     }
                     if grounded && (wet > 0.25 || b.puddle > 0.2) && self.rng.chance(pace * (0.35 + wet * 0.4 + b.puddle)) {
                         let throw = up * (1.4 + b.puddle * 2.2) * pace + left * s * b.puddle * 2.4;
@@ -528,10 +539,12 @@ pub fn update(
     rain.0.set_if_neq(if fall > 0.01 { Visibility::Visible } else { Visibility::Hidden });
     if fall > 0.01 {
         if let Some(m) = rains.get_mut(&rain.1 .0) {
-            let bright = if daylight.night > 0.5 { 0.4 } else { 5200.0 };
+            // In the sun a flake shines far more than the grey sky behind it
+            let bright = if daylight.night > 0.5 { if sky.snow > sky.rain { 1.9 } else { 0.4 } } else { 5200.0 + 13_000.0 * (1.0 - super::sky::overcast(sky)) };
+            let gale = 1.0 + 1.6 * sky.snow * sky.storm;
             m.into_inner().settings = RainSettings {
                 fall: Vec4::new(fall, (sky.snow > sky.rain * 0.5) as u32 as f32, 26.0, bright),
-                wind: Vec4::new(2.6, 0.0, 1.9, 0.0) * (0.6 + sky.storm * 2.0),
+                wind: Vec4::new(2.6, 0.0, 1.9, 0.0) * (0.6 + sky.storm * 2.0) * gale,
                 speed: if speed.length() < 80.0 { speed.extend(0.0) } else { Vec4::ZERO },
             };
         }

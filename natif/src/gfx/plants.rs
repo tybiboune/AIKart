@@ -71,7 +71,7 @@ fn limb(out: &mut Shape, path: &[Vec3], r0: f32, r1: f32, sides: usize, free: f3
 }
 
 /// `detail`: 0 near, 1 middle, 2 far
-fn grow(species: Species, seed: u32, detail: usize) -> Grown {
+fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
     let mut rng = Rng::new(seed);
     let (mut wood, mut leaves) = (Shape::default(), Shape::default());
     let sides = [9, 6, 4][detail];
@@ -97,7 +97,8 @@ fn grow(species: Species, seed: u32, detail: usize) -> Grown {
                 }
             }
             let boughs = if birch { 15 } else { 13 };
-            let (per, cards, scale) = [(11, 2, 1.0), (6, 2, 1.38), (4, 1, 1.9)][detail];
+            // Without its leaves the crown lets the sky through
+            let (per, cards, scale) = if bare { [(6, 2, 1.1), (4, 2, 1.35), (3, 1, 1.75)] } else { [(11, 2, 1.0), (6, 2, 1.38), (4, 1, 1.9)] }[detail];
             let cell = if birch { Vec2::new(1.0, 0.0) } else { Vec2::ZERO };
             for b in 0..boughs {
                 let f = (b as f32 + rng.f() * 0.6) / boughs as f32;
@@ -264,6 +265,7 @@ pub fn spawn(
     let seed = terrain.seed;
     let mountain = track.style == Style::Mountain || track.layout == Layout::Summit;
     let half = track.width() / 2.0;
+    let winter = race.world.weather.winter();
     // Nothing grows through the stands and the houses
     let mut taken: Vec<(Vec2, f32)> = site.clear.clone();
 
@@ -272,9 +274,9 @@ pub fn spawn(
         foliage.add(FoliageMaterial {
             base: base.clone(),
             extension: Foliage {
-                color: library.foliage.clone(),
-                surface: library.foliage_surface.clone(),
-                settings: FoliageSettings { climate: default(), tint: tint.extend(0.0) },
+                color: if winter { library.frosted.clone() } else { library.foliage.clone() },
+                surface: if winter { library.frosted_surface.clone() } else { library.foliage_surface.clone() },
+                settings: FoliageSettings { climate: default(), tint: tint.extend(if winter { -1.0 } else { 0.0 }) },
             },
         })
     };
@@ -322,7 +324,7 @@ pub fn spawn(
             .map(|k| {
                 (0..3)
                     .map(|d| {
-                        let g = grow(species, 100 + k * 17 + species as u32 * 1000, d);
+                        let g = grow(species, 100 + k * 17 + species as u32 * 1000, d, winter);
                         let _ = g.height;
                         (meshes.add(g.wood.textured()), meshes.add(g.leaves.textured()))
                     })

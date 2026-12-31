@@ -33,8 +33,10 @@ pub enum Layer {
     Planks = 11,
     /// Lichen-covered stone, for the rock seen from above
     Boulder = 12,
+    /// Snow rolled by the wheels
+    Packed = 13,
 }
-const LAYERS: [Layer; 13] = [
+const LAYERS: [Layer; 14] = [
     Layer::Grass,
     Layer::Meadow,
     Layer::Dirt,
@@ -48,6 +50,7 @@ const LAYERS: [Layer; 13] = [
     Layer::Tiles,
     Layer::Planks,
     Layer::Boulder,
+    Layer::Packed,
 ];
 
 /// One texel of a surface. Colours are sRGB values in 0..1.
@@ -422,21 +425,6 @@ fn concrete(size: usize) -> Canvas {
     })
 }
 
-fn snow(size: usize) -> Canvas {
-    Canvas::new(size, |u, v| {
-        let drift = fbm_tiled(u * 5.0, v * 5.0, 5, 111, 5);
-        let ripple = fbm_tiled(u * 20.0, v * 20.0, 20, 112, 3);
-        let grain = fbm_tiled(u * 220.0, v * 220.0, 220, 113, 2);
-        let h = 0.6 + drift * 0.2 + ripple * 0.05 + grain * 0.02;
-        Texel {
-            color: mix(rgb(0.86, 0.90, 0.96), rgb(0.96, 0.97, 0.99), h),
-            height: h,
-            rough: 0.66 + grain * 0.12,
-            ao: 0.92 + drift * 0.08,
-        }
-    })
-}
-
 // The four layers of the buildings are pale: the colour of each house multiplies them.
 
 fn plaster(size: usize) -> Canvas {
@@ -545,6 +533,7 @@ fn relief(layer: Layer) -> f32 {
         Layer::Tiles => 46.0,
         Layer::Planks => 16.0,
         Layer::Boulder => 26.0,
+        Layer::Packed => 14.0,
     }
 }
 
@@ -657,13 +646,16 @@ pub struct TextureSet {
     pub cloud_detail: Image,
     pub foliage: Image,
     pub foliage_surface: Image,
+    pub frosted: Image,
+    pub frosted_surface: Image,
     pub bark: Image,
     pub bark_surface: Image,
 }
 
 pub fn build_all() -> TextureSet {
     let (albedo, surface) = ground_arrays();
-    let (foliage, foliage_surface) = foliage_atlas();
+    let (foliage, foliage_surface) = foliage_atlas(false);
+    let (frosted, frosted_surface) = foliage_atlas(true);
     let (bark, bark_surface) = bark_maps();
     TextureSet {
         albedo,
@@ -673,6 +665,8 @@ pub fn build_all() -> TextureSet {
         cloud_detail: cloud_detail(),
         foliage,
         foliage_surface,
+        frosted,
+        frosted_surface,
         bark,
         bark_surface,
     }
@@ -707,7 +701,8 @@ fn ground_arrays() -> (Image, Image) {
             Layer::Asphalt => asphalt(LAYER_SIZE),
             Layer::Gravel => gravel(LAYER_SIZE),
             Layer::Concrete => concrete(LAYER_SIZE),
-            Layer::Snow => snow(LAYER_SIZE),
+            Layer::Snow => painted(include_bytes!("../../art/textures/neige-fraiche.jpg"), 1.05),
+            Layer::Packed => painted(include_bytes!("../../art/textures/neige-tassee.jpg"), 1.0),
             Layer::Plaster => plaster(LAYER_SIZE),
             Layer::Masonry => masonry(LAYER_SIZE),
             Layer::Tiles => tiles(LAYER_SIZE),
@@ -847,6 +842,49 @@ struct Leaves {
     height: Vec<f32>,
 }
 impl Leaves {
+    /// A branch painted from the front, on a transparent ground: its relief is read from its light and shade
+    fn branch(&mut self, cell: (usize, usize), bytes: &[u8], light: f32) {
+        let picture = picture(bytes, "png");
+        let half = self.size / FOLIAGE_CELLS;
+        assert_eq!(picture.width() as usize, half, "a branch fills its cell");
+        let data = picture.data.expect("decoded picture");
+        let at = |x: usize, y: usize| {
+            let k = (y.min(half - 1) * half + x.min(half - 1)) * 4;
+            (Vec3::new(data[k] as f32, data[k + 1] as f32, data[k + 2] as f32) / 255.0, data[k + 3] as f32 / 255.0)
+        };
+        let grey = |x: usize, y: usize| {
+            let (c, a) = at(x, y);
+            c.element_sum() / 3.0 * a
+        };
+        for y in 2..half - 2 {
+            for x in 2..half - 2 {
+                let (c, a) = at(x, y);
+                if a < 0.35 {
+                    continue;
+                }
+                let k = (cell.1 * half + y) * self.size + cell.0 * half + x;
+                self.color[k] = (c * light).clamp(Vec3::ZERO, Vec3::ONE).extend(a);
+                self.height[k] = 0.3;
+                self.normal[k] = Vec3::new((grey(x - 2, y) - grey(x + 2, y)) * 0.9, (grey(x, y - 2) - grey(x, y + 2)) * 0.9, 1.0).normalize();
+            }
+        }
+    }
+    /// Bare twigs under the frost, forking from the bottom of the cell
+    fn bare(&mut self, cell: (usize, usize), rng: &mut Rng, from: Vec2, angle: f32, len: f32, width: f32, left: usize) {
+        let to = from + Vec2::from_angle(angle) * len;
+        self.twig(cell, from, to, width, hex(0x66605f));
+        // Rime grows on the side of the sky
+        self.twig_at(cell, from - Vec2::new(0.0, width * 0.75), to - Vec2::new(0.0, width * 0.75), width * 0.7, hex(0xd3dbe6) * rng.range(0.8, 1.0), 0.03);
+        if left == 0 {
+            return;
+        }
+        for k in 0..if left > 2 { 4 } else { 3 } {
+            let f = 0.38 + 0.62 * (k as f32 + rng.f()) / 4.0;
+            let side = if k % 2 == 0 { 1.0 } else { -1.0 };
+            let (turn, shorter) = (side * rng.range(0.3, 0.8), rng.range(0.48, 0.72));
+            self.bare(cell, rng, from.lerp(to, f.min(1.0)), angle + turn, len * shorter, width * 0.66, left - 1);
+        }
+    }
     /// A leaf with its midrib and veins, cupped so that it catches light
     fn leaf(&mut self, cell: (usize, usize), at: Vec2, angle: f32, len: f32, width: f32, tint: Vec3, depth: f32) {
         let half = self.size / FOLIAGE_CELLS;
@@ -886,6 +924,9 @@ impl Leaves {
         }
     }
     fn twig(&mut self, cell: (usize, usize), from: Vec2, to: Vec2, width: f32, color: Vec3) {
+        self.twig_at(cell, from, to, width, color, 0.02);
+    }
+    fn twig_at(&mut self, cell: (usize, usize), from: Vec2, to: Vec2, width: f32, color: Vec3, depth: f32) {
         let half = self.size / FOLIAGE_CELLS;
         let (ox, oy) = (cell.0 * half, cell.1 * half);
         let steps = from.distance(to) as usize + 1;
@@ -901,9 +942,9 @@ impl Leaves {
                         continue;
                     }
                     let k = (oy + q.y as usize) * self.size + ox + q.x as usize;
-                    if self.height[k] <= 0.02 {
+                    if self.height[k] <= depth {
                         self.color[k] = color.extend(1.0);
-                        self.height[k] = 0.02;
+                        self.height[k] = depth;
                     }
                 }
             }
@@ -911,7 +952,8 @@ impl Leaves {
     }
 }
 
-fn foliage_atlas() -> (Image, Image) {
+/// `frosted`: the same cells in winter: bare twigs under the rime, a fir branch and a bush loaded with snow
+fn foliage_atlas(frosted: bool) -> (Image, Image) {
     const N: usize = 1024;
     let half = (N / FOLIAGE_CELLS) as f32;
     let mut l = Leaves { size: N, color: vec![Vec4::ZERO; N * N], normal: vec![Vec3::Z; N * N], height: vec![0.0; N * N] };
@@ -924,6 +966,9 @@ fn foliage_atlas() -> (Image, Image) {
         ((1, 0), 74, (27.0, 40.0), 0.72, [0x5d7f2c, 0x8ba347]),
         ((1, 1), 88, (24.0, 38.0), 0.6, [0x35521f, 0x5a7a30]),
     ] {
+        if frosted && cell != (1, 1) {
+            continue;
+        }
         let root = Vec2::new(half * 0.5, half - 6.0);
         let twigs: Vec<(Vec2, f32)> = (0..9)
             .map(|k| {
@@ -942,35 +987,25 @@ fn foliage_atlas() -> (Image, Image) {
             let length = rng.range(len.0, len.1);
             let tint = mix(hex(colors[0]), hex(colors[1]), rng.f()) * rng.range(0.85, 1.1);
             l.leaf(cell, p, a + side * rng.range(0.25, 1.1), length, length * width, tint, 0.05 + i as f32 * 0.004);
-        }
-    }
-    // Fir branch: needles on both sides of ramified twigs
-    let cell = (0, 1);
-    let root = Vec2::new(half * 0.5, half - 6.0);
-    let tip = Vec2::new(half * 0.5, 14.0);
-    l.twig(cell, root, tip, 5.0, bark);
-    let mut sprays = vec![(root, tip)];
-    for k in 0..13 {
-        let f = 0.06 + k as f32 / 13.0 * 0.86;
-        for side in [-1.0, 1.0] {
-            let a = up + side * rng.range(0.78, 0.98);
-            let p = root.lerp(tip, f);
-            let q = p + Vec2::from_angle(a) * half * 0.47 * (1.05 - f).powf(0.8);
-            l.twig(cell, p, q, 2.4, bark);
-            sprays.push((p, q));
-        }
-    }
-    for (p, q) in sprays {
-        let dir = (q - p).normalize_or(Vec2::NEG_Y);
-        let a = dir.to_angle();
-        let n = (p.distance(q) / 1.9) as usize;
-        for i in 0..n {
-            let at = p.lerp(q, i as f32 / n as f32);
-            for side in [-1.0, 1.0] {
-                let tint = mix(hex(0x1f3a20), hex(0x40633a), rng.f() * 0.8 + i as f32 / n as f32 * 0.3);
-                l.leaf(cell, at, a + side * rng.range(0.45, 0.95), rng.range(15.0, 23.0), 3.1, tint, 0.1 + rng.f() * 0.4);
+            if frosted && rng.chance(0.62) {
+                // A cap of snow that leaves the point of the leaf free
+                let white = hex(0xeef3f9) * rng.range(0.9, 1.0);
+                l.leaf(cell, p - Vec2::Y * 5.0, a + side * rng.range(0.2, 0.9), length * 0.85, length * width * 1.15, white, 0.06 + i as f32 * 0.004);
             }
         }
+    }
+    if frosted {
+        let root = Vec2::new(half * 0.5, half - 4.0);
+        for (cell, stems, width) in [((0, 0), 4, 4.0), ((1, 0), 5, 3.0)] {
+            for k in 0..stems {
+                let a = up + (k as f32 / (stems - 1) as f32 - 0.5) * 1.9;
+                let len = half * rng.range(0.4, 0.5);
+                l.bare(cell, &mut rng, root, a, len, width, 4);
+            }
+        }
+        l.branch((0, 1), include_bytes!("../../art/textures/branche-sapin-neige.png"), 1.0);
+    } else {
+        l.branch((0, 1), include_bytes!("../../art/textures/branche-sapin.png"), 0.86);
     }
     // Colour bleeds under the transparent texels so that the edges do not darken
     for _ in 0..12 {

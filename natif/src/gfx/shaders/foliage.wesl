@@ -121,11 +121,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let own = hash21(floor(origin.xz * 3.0));
     let warm = hash21(floor(origin.zx * 5.0) + 9.0);
     var color = texel.rgb * settings.tint.rgb * (0.78 + own * 0.42);
+    // Winter leaves already carry their snow: neither the hour of autumn nor the shade of the crown may soil it
+    let white = select(0.0, smoothstep(0.35, 0.75, min(texel.r, texel.b)), settings.tint.w < -0.5);
     if settings.tint.w < 0.5 {
-        color *= mix(vec3(1.0), vec3(1.28, 1.05, 0.62), warm * warm * 0.7);
+        color *= mix(mix(vec3(1.0), vec3(1.28, 1.05, 0.62), warm * warm * 0.7), vec3(1.0), white);
         color *= mix(0.55, 1.12, in.color.g);
     }
-    let snow = climate.ground.y * smoothstep(0.25, 0.75, n.y + tn.x * 0.15) * mix(0.55, 1.0, in.color.g);
+    if settings.tint.w < -0.5 {
+        color = mix(color * vec3(0.72, 0.80, 0.86), texel.rgb * mix(0.72, 1.06, in.color.g), white);
+    }
+    let snow = select(1.0, 0.42, settings.tint.w < -0.5) * climate.ground.y * smoothstep(0.25, 0.75, n.y + tn.x * 0.15) * mix(0.55, 1.0, in.color.g);
     color = mix(color, vec3(0.78, 0.82, 0.88), snow);
     let wet = climate.ground.x;
     pbr_input.world_normal = normalize(in.world_normal);

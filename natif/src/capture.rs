@@ -69,7 +69,7 @@ impl Script {
     }
     pub fn race(&self, id: u32) -> Race {
         let mut c = config(self.level, self.seed);
-        if let Some(name) = &self.weather {
+        if let Some(name) = &self.weather.as_ref().map(|w| w.replace("_", " ")) {
             c.weather = scenario_named(name).or(c.weather);
         }
         c.night = self.night;
@@ -260,7 +260,7 @@ fn run(
             progress.slow = progress.slow.max(ms as f32);
         }
     }
-    let moment = is_moment(&script, &race.world) || progress.frames > 600;
+    let moment = is_moment(&script, &race.world) || progress.frames > if script.when.as_deref() == Some("eclair") { 600 } else { 42 };
     if moment && progress.frames > warm + 40 && *ready > 30 && race.world.clock >= progress.raced + 1.2 - STEP {
         let path = format!("{folder}/{}-{}.png", script.name, progress.shot);
         let mean = diagnostics.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).and_then(|d| d.average()).unwrap_or(0.0);

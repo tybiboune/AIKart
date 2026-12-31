@@ -550,8 +550,20 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, meshes: &mut Ass
     }
     let near = || VisibilityRange { start_margin: 0.0..0.0, end_margin: 90.0..100.0, use_aabb: false };
     let far = || VisibilityRange { start_margin: 90.0..100.0, end_margin: 4000.0..4001.0, use_aabb: false };
+    let winter = race.world.weather.winter();
+    let snowed = |mut s: Shape, near: bool, seed: u32| {
+        if winter {
+            let snow = super::winter::settle(&s, near, seed);
+            s.add(&snow, Transform::IDENTITY);
+        }
+        s
+    };
+    if winter {
+        super::winter::spawn(commands, race, meshes, material);
+    }
     for plot in &site.plots {
         let mut put = |shape: Shape, range: Option<VisibilityRange>| {
+            let shape = snowed(shape, range.as_ref().is_none_or(|r| r.start_margin.end <= 0.0), plot.seed);
             let mut e = commands.spawn((Level, plot.at, Mesh3d(meshes.add(shape.textured())), MeshMaterial3d(material.clone())));
             if let Some(range) = range {
                 e.insert(range);
@@ -595,7 +607,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, meshes: &mut Ass
             }
         }
     }
-    let post = meshes.add(lamp_post().textured());
+    let post = meshes.add(snowed(lamp_post(), true, 5).textured());
     for t in &site.lamps {
         commands.spawn((Level, *t, Mesh3d(post.clone()), MeshMaterial3d(material.clone())));
         if race.daylight.night > 0.5 {
@@ -623,6 +635,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, meshes: &mut Ass
             if s.is_empty() {
                 continue;
             }
+            let s = snowed(s, near, points as u32);
             points += s.vertices.len();
             let fade = |a: f32| if a <= 0.0 { 0.0..0.0 } else { a..a + 6.0 };
             commands.spawn((
@@ -637,7 +650,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, meshes: &mut Ass
     info!("streets: {} borders, {points} points", site.edges.len());
     if !site.walls.is_empty() {
         for w in &site.walls {
-            commands.spawn((Level, Mesh3d(meshes.add(garden_wall(w).textured())), MeshMaterial3d(material.clone())));
+            commands.spawn((Level, Mesh3d(meshes.add(snowed(garden_wall(w), true, 77).textured())), MeshMaterial3d(material.clone())));
         }
     }
 }

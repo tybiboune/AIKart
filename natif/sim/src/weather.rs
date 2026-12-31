@@ -18,28 +18,39 @@ const RAIN: Sky = Sky { cloud: 0.95, rain: 0.75, fog: 0.3, snow: 0.0, storm: 0.0
 const STORM: Sky = Sky { cloud: 1.0, rain: 1.0, fog: 0.4, snow: 0.0, storm: 1.0 };
 const FOG: Sky = Sky { cloud: 0.5, rain: 0.0, fog: 1.0, snow: 0.0, storm: 0.0 };
 const SNOW: Sky = Sky { cloud: 0.8, rain: 0.0, fog: 0.4, snow: 1.0, storm: 0.0 };
+/// Below the threshold of the lightning, the storm is only wind
+const BLIZZARD: Sky = Sky { cloud: 0.95, rain: 0.0, fog: 0.9, snow: 1.0, storm: 0.36 };
+/// A few flakes in the sun, after the fall
+const FROST: Sky = Sky { cloud: 0.3, rain: 0.0, fog: 0.0, snow: 0.14, storm: 0.0 };
 
 pub struct Scenario {
     pub name: &'static str,
     weight: f32,
     mountain: f32,
+    /// Snow already on the ground when the race starts, that does not melt: 0 except in winter
+    ground: f32,
     keys: &'static [(f32, Sky)],
     messages: &'static [(f32, &'static str)],
 }
 const fn still(name: &'static str, weight: f32, mountain: f32, keys: &'static [(f32, Sky)]) -> Scenario {
-    Scenario { name, weight, mountain, keys, messages: &[] }
+    Scenario { name, weight, mountain, ground: 0.0, keys, messages: &[] }
 }
-pub static SCENARIOS: [Scenario; 11] = [
+const fn winter(name: &'static str, weight: f32, mountain: f32, ground: f32, keys: &'static [(f32, Sky)]) -> Scenario {
+    Scenario { name, weight, mountain, ground, keys, messages: &[] }
+}
+pub static SCENARIOS: [Scenario; 12] = [
     still("Ensoleillé", 3.0, 3.0, &[(0.0, CLEAR)]),
     still("Nuageux", 1.4, 1.4, &[(0.0, CLOUDY)]),
     still("Pluie", 1.2, 1.2, &[(0.0, RAIN)]),
     still("Orage", 0.8, 0.8, &[(0.0, STORM)]),
     still("Brouillard", 0.9, 0.9, &[(0.0, FOG)]),
-    still("Neige", 0.4, 2.2, &[(0.0, SNOW)]),
+    winter("Neige", 0.4, 1.4, 0.95, &[(0.0, SNOW)]),
+    winter("Soleil d'hiver", 0.3, 1.2, 1.0, &[(0.0, FROST)]),
     Scenario {
         name: "Dégradation orageuse",
         weight: 1.6,
         mountain: 1.6,
+        ground: 0.0,
         keys: &[(0.0, CLEAR), (0.2, CLEAR), (0.45, OVERCAST), (0.65, RAIN), (0.85, STORM)],
         messages: &[(0.3, "Le ciel se couvre…"), (0.55, "Les premières gouttes !"), (0.78, "Orage !")],
     },
@@ -47,6 +58,7 @@ pub static SCENARIOS: [Scenario; 11] = [
         name: "Éclaircie",
         weight: 1.0,
         mountain: 1.0,
+        ground: 0.0,
         keys: &[(0.0, RAIN), (0.3, RAIN), (0.6, CLOUDY), (0.85, CLEAR)],
         messages: &[(0.5, "La pluie se calme…"), (0.8, "Éclaircie !")],
     },
@@ -54,6 +66,7 @@ pub static SCENARIOS: [Scenario; 11] = [
         name: "Brume matinale",
         weight: 0.8,
         mountain: 0.8,
+        ground: 0.0,
         keys: &[(0.0, FOG), (0.3, FOG), (0.7, CLEAR)],
         messages: &[(0.55, "La brume se lève")],
     },
@@ -61,6 +74,7 @@ pub static SCENARIOS: [Scenario; 11] = [
         name: "Giboulées",
         weight: 0.8,
         mountain: 0.8,
+        ground: 0.0,
         keys: &[(0.0, CLOUDY), (0.25, DRIZZLE), (0.45, CLOUDY), (0.7, RAIN), (0.9, CLOUDY)],
         messages: &[(0.2, "Averse !"), (0.65, "Nouvelle averse !")],
     },
@@ -68,8 +82,9 @@ pub static SCENARIOS: [Scenario; 11] = [
         name: "Tempête de neige",
         weight: 0.15,
         mountain: 1.2,
-        keys: &[(0.0, CLOUDY), (0.3, SNOW), (0.8, SNOW)],
-        messages: &[(0.2, "Il commence à neiger…")],
+        ground: 0.8,
+        keys: &[(0.0, SNOW), (0.15, SNOW), (0.4, BLIZZARD), (0.85, BLIZZARD), (1.0, SNOW)],
+        messages: &[(0.2, "Le vent se lève…"), (0.38, "Tempête de neige !")],
     },
 ];
 
@@ -112,7 +127,7 @@ impl Weather {
             sky,
             // The road starts dry, even in the rain, and soaks up during the race
             wet: 0.0,
-            snow_cover: if sky.snow > 0.3 { 0.9 } else { 0.0 },
+            snow_cover: SCENARIOS[scenario].ground,
             flash: 0.0,
             strikes: 0,
             duration: duration.max(40.0),
@@ -122,7 +137,11 @@ impl Weather {
     }
     /// How slippery the weather makes the road (0..1)
     pub fn slip(&self) -> f32 {
-        0.85 * self.wet + self.sky.snow
+        0.85 * self.wet + self.sky.snow.max(self.snow_cover * 0.75)
+    }
+    /// The land was already under the snow when the race started
+    pub fn winter(&self) -> bool {
+        SCENARIOS[self.scenario].ground > 0.0
     }
     pub fn puddles(&self) -> f32 {
         super::noise::smoothstep(0.35, 0.85, self.wet)
@@ -136,7 +155,7 @@ impl Weather {
         let step = if target > self.wet { 0.012 + 0.035 * self.sky.rain } else { 0.012 } * dt;
         self.wet += (target - self.wet).clamp(-step, step);
         let snowing = if self.sky.snow > 0.3 { 0.02 } else { -0.01 };
-        self.snow_cover = (self.snow_cover + snowing * dt).clamp(0.0, 1.0);
+        self.snow_cover = (self.snow_cover + snowing * dt).clamp(s.ground, 1.0);
         self.flash *= (-7.0 * dt).exp();
         if self.sky.storm > 0.4 {
             self.flash_timer -= dt;

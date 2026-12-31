@@ -8,7 +8,7 @@ import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_view_bindings::globals;
 @if(PREPASS_PIPELINE)
 import bevy_render::globals::Globals;
-import package::gfx::shaders::common::{Climate, hash21, hash22, tangent_normal, ripples, soak, glint};
+import package::gfx::shaders::common::{Climate, hash21, hash22, tangent_normal, ripples, soak, glint, glitter};
 
 @if(PREPASS_PIPELINE)
 import bevy_pbr::{prepass::io::{VertexOutput, FragmentOutput}, deferred::functions::deferred_output};
@@ -197,16 +197,51 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     tn = normalize(mix(tn, vec3(rings + swell, 1.0), film));
     tn = normalize(tn + vec3(rings * 0.3 * wet * (1.0 - film), 0.0));
 
-    // Snow: cleared by the tyres on the driving line
+    // Snow: rolled in the middle, fresh on the sides, worn down to the bitumen where the wheels pass
     let snow_level = climate.ground.y * (1.0 - cover);
+    var shine = wet;
+    var icy = 0.0;
+    var crystal = vec4(n, 0.0);
     if snow_level > 0.001 {
-        let kept = 1.0 - tracks * 0.75;
-        let snow = smoothstep(0.1, 0.5, snow_level * kept * 1.3 - relief * 0.25 - fine.x * 0.35 + smoothstep(1.6, 0.4, edge) * 0.25);
-        let s = textureSample(albedo_maps, albedo_sampler, p.xz * 0.22, 7u);
-        let ss = textureSample(surface_maps, albedo_sampler, p.xz * 0.22, 7u);
-        color = mix(color, s.rgb * (0.9 + fine.y * 0.1), snow);
-        rough = mix(rough, ss.b, snow);
-        tn = normalize(mix(tn, tangent_normal(ss), snow));
+        let night = climate.wind.w;
+        // Long streaks drawn by the tyres
+        let streak = textureSample(noise_map, noise_sampler, vec2(across / 3.4, along / 58.0));
+        let fibre = textureSample(noise_map, noise_sampler, vec2(across / 0.85 + 0.37, along / 26.0));
+        // Pairs of ruts: they wander, part and meet again
+        let drift = (textureSample(noise_map, noise_sampler, vec2(along / 175.0, 0.21)).xy - 0.5) * vec2(2.6, 5.0);
+        let wide = 0.20 + 0.10 * streak.y;
+        var ruts = exp(-pow((abs(lane - drift.x) - 0.84) / wide, 2.0));
+        ruts = max(ruts, 0.92 * exp(-pow((abs(across + bend * width * 0.08 - drift.y) - 0.84) / (wide * 0.85), 2.0)));
+        ruts = max(ruts, 0.6 * exp(-pow((abs(lane * 0.6 + drift.x * 1.4 - 0.9) - 0.8) / 0.16, 2.0)));
+        let side = smoothstep(kerb + 1.25, kerb + 0.15, edge + (fine.y - 0.5) * 0.9);
+        var depth = 0.66 - ruts * (0.42 + 0.30 * streak.x) - (fibre.x - 0.5) * 0.75 - (streak.z - 0.5) * 0.35 + (fine.x - 0.5) * 0.3 + side * 0.55 - night * 0.25 * (1.0 - side);
+        depth += (grain.z - 0.5) * 0.30 - (relief - 0.5) * 0.30;
+        // The kerbs show in pieces between the patches of snow
+        let patch_ = 0.20 + (fine.y - 0.5) * 1.5 + (grain.x - 0.5) * 0.8 + smoothstep(kerb * 0.45, 0.0, edge) * 0.5 - (grain.z - 0.5) * 0.4;
+        depth = mix(depth, patch_, on_kerb);
+        let held = smoothstep(0.34, 0.54, depth * (0.25 + 0.75 * snow_level) + (snow_level - 1.0) * 0.2);
+
+        let packed = textureSample(albedo_maps, albedo_sampler, p.xz * 0.34, 13u);
+        let packed_s = textureSample(surface_maps, albedo_sampler, p.xz * 0.34, 13u);
+        let fresh = textureSample(albedo_maps, albedo_sampler, p.xz * 0.36, 7u);
+        let fresh_s = textureSample(surface_maps, albedo_sampler, p.xz * 0.36, 7u);
+        // Thin rolled snow lets the grey of the road through
+        let clean = max(side, on_kerb);
+        let rolled = packed.rgb * mix(vec3(0.585, 0.595, 0.625), vec3(1.02), smoothstep(0.42, 0.95, depth));
+        let white = mix(rolled, fresh.rgb, clean);
+        // Bitumen under a film of ice and slush
+        let bare = mix(color * 0.85, vec3(0.20, 0.215, 0.235), (0.30 + 0.3 * fibre.y) * (1.0 - on_kerb) * snow_level) * (1.0 - 0.55 * night * (1.0 - on_kerb));
+        color = mix(mix(color, bare, snow_level), white, held);
+        rough = mix(mix(rough, mix(0.42, 0.26, night), snow_level * (1.0 - on_kerb)), mix(packed_s.b * 0.78, fresh_s.b, clean), held);
+        // The edge of a patch stands out of the road
+        let rim = vec2(dpdx(held), dpdy(held));
+        tn = normalize(mix(vec3(tn.xy * 0.6, tn.z), mix(tangent_normal(packed_s), tangent_normal(fresh_s), clean), held));
+        ao = mix(ao, 1.0, held) * (1.0 - min(length(rim) * 1.5, 0.25));
+        shine = max(shine, snow_level * night * (1.0 - held * 0.88) * 1.5);
+        icy = snow_level * night * (1.0 - held) * (1.0 - on_kerb) * smoothstep(0.30, 0.62, fibre.z * 0.5 + fine.y * 0.5);
+        crystal = glitter(p, n, distance);
+        crystal.w *= held * (0.35 + 0.65 * clean);
+        rough = mix(rough, 0.16, crystal.w);
     }
 
     pbr_input.material.base_color = vec4(color, 1.0);
@@ -220,20 +255,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // The packed surface has no room for the line above: without this the sky would shine in the tunnel
     pbr_input.material.reflectance *= 1.0 - deep;
     pbr_input.material.emissive = vec4((color * ao * 1.5 + 0.03) * settings.bounce.rgb * deep * view.exposure, 0.0);
-    pbr_input.N = normalize(vec3(n.x + tn.x, n.y * tn.z, n.z + tn.y));
+    pbr_input.N = normalize(mix(vec3(n.x + tn.x, n.y * tn.z, n.z + tn.y), crystal.xyz, crystal.w));
 
     // The lamps in the wet road: broken streaks on the grain of the asphalt, clean images in the puddles
-    if wet > 0.02 && settings.glints[1].w > 0.0 {
+    if shine > 0.02 && settings.glints[1].w > 0.0 {
         let eye = normalize(view.world_position - p);
         // The grain is finer than a pixel in the distance: there it only widens the streaks
         let near = smoothstep(55.0, 6.0, distance);
         let ground = normalize(mix(n, pbr_input.N, mix(0.10, 0.85, near) * (1.0 - film * 0.7)));
         // Water stands in the hollows, in patches: the streaks are cut by the drier crests
-        let patches = smoothstep(0.38, 0.54, broad.z * 0.35 + fine.y * 0.45 + grain.x * 0.25 - relief * 0.16);
+        let patches = max(smoothstep(0.38, 0.54, broad.z * 0.35 + fine.y * 0.45 + grain.x * 0.25 - relief * 0.16), icy);
         let r = mix(mix(0.29, 0.15, patches), 0.075, film);
         // Each stone that sticks out of the water catches a spark or stays dark
         let sparkle = mix(1.0, 0.35 + 1.5 * smoothstep(0.3, 0.8, relief), near * (1.0 - film));
-        let sheen = wet * sparkle * mix(mix(0.13, 1.35, patches), 1.35, film) * (1.0 - on_kerb * 0.35);
+        let sheen = shine * (1.0 + icy * 0.8) * sparkle * mix(mix(0.13, 1.35, patches), 1.35, film) * (1.0 - on_kerb * 0.35);
         var sum = vec3(0.0);
         for (var i = 0; i < 64; i++) {
             let light = settings.glints[i * 2 + 1];

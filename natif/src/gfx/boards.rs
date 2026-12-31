@@ -109,7 +109,12 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, library: &Librar
         ..default()
     });
     let first = track.spec.seed as usize;
-    let post = meshes.add(billboard().textured());
+    let mut post = billboard();
+    if race.world.weather.winter() {
+        let snow = super::winter::settle(&post, true, 9);
+        post.add(&snow, Transform::IDENTITY);
+    }
+    let post = meshes.add(post.textured());
     for (k, b) in site.billboards.iter().enumerate() {
         let mut s = Shape::default();
         let q = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0f32)].map(|(x, y)| Vec3::new(x * WIDE / 2.0, LIFT + y * HIGH / 2.0, 0.0));

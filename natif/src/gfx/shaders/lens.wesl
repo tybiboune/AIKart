@@ -41,6 +41,13 @@ fn crystal(q: vec2<f32>, seed: f32) -> f32 {
     return smoothstep(0.07, -0.01, d) * smoothstep(1.0, 0.92, r);
 }
 
+fn crust(q: vec2<f32>) -> f32 {
+    let i = floor(q);
+    let f = fract(q);
+    let u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x), mix(hash21(i + vec2(0.0, 1.0)), hash21(i + 1.0), u.x), u.y);
+}
+
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let uv = in.uv;
@@ -172,6 +179,28 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     }
     // Ice scatters the light of everything around: it is always the whitest thing in the picture
     let white = max(max(above.r, above.g), max(above.b, dot(color, vec3(0.33)))) * 1.25 + 0.03;
-    color = mix(color, white * vec3(0.94, 0.97, 1.0), ice);
+    // In heavy snow a crust of ice grows from the corners of the glass
+    let cold = smoothstep(0.5, 1.0, lens.state.y);
+    if cold > 0.0 {
+        let q = abs(uv - 0.5) * 2.0;
+        let corner = smoothstep(0.70, 1.02, q.x) * smoothstep(0.42, 1.02, q.y);
+        if corner > 0.01 {
+            // Turned and twisted layers: the grid of the noise never shows
+            let r = mat2x2(0.80, 0.60, -0.60, 0.80);
+            let twist = p + (vec2(crust(p * 7.0), crust(p * 7.0 + 19.0)) - 0.5) * 0.16;
+            let n = crust(twist * 9.0) * 0.5 + crust(r * twist * 21.0) * 0.3 + crust(r * r * twist * 47.0) * 0.2;
+            let grown = smoothstep(0.0, 0.42, corner * 0.95 * cold - n + 0.05);
+            // Needles of frost: thin crests, finer and finer
+            let a = 1.0 - abs(crust(r * twist * 34.0) * 2.0 - 1.0);
+            let b = 1.0 - abs(crust(r * r * twist * 71.0) * 2.0 - 1.0);
+            let c = 1.0 - abs(crust(r * r * r * twist * 150.0) * 2.0 - 1.0);
+            let needles = a * a * a * 0.5 + b * b * b * 0.35 + c * c * 0.25;
+            let slope = (vec2(crust(twist * 30.0), crust(twist * 30.0 + 31.0)) - 0.5) * 0.022;
+            // Ice blurs what is behind it
+            let through = (scene(uv + slope) + scene(uv - slope) + scene(uv + slope.yx * vec2(1.6, -1.6)) + scene(uv - slope.yx * vec2(1.6, -1.6))) * 0.25;
+            color = mix(color, mix(through, white * vec3(0.78, 0.90, 1.08), saturate(0.10 + needles * 0.85)), grown * 0.9);
+        }
+    }
+    color = mix(color, white * vec3(0.80, 0.91, 1.07), ice);
     return vec4(color, 1.0);
 }

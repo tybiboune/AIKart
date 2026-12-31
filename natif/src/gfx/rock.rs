@@ -65,8 +65,8 @@ fn broken(p: Vec3, seed: u32) -> (f32, f32) {
     (big * 1.75 - wide * 0.95 + small * 0.55 - thin * 0.34, (wide * 0.72).max(thin * 0.5))
 }
 
-/// Pieces of cliff: their mesh, in world coordinates
-pub fn cliffs(track: &Track, terrain: &Terrain) -> Vec<Shape> {
+/// Pieces of cliff: their mesh, in world coordinates. In winter the snow swells and rounds the ledges.
+pub fn cliffs(track: &Track, terrain: &Terrain, winter: bool) -> Vec<Shape> {
     let row = terrain.segments + 1;
     let half = track.width() / 2.0;
     let side = terrain.size / 2.0;
@@ -97,8 +97,9 @@ pub fn cliffs(track: &Track, terrain: &Terrain) -> Vec<Shape> {
             let at = |i: usize, j: usize| weights[j * (PIECE + 1) + i];
             let fine = PIECE * FINE;
             let mut s = Shape::default();
-            // One more ring of points around, so that the normals of neighbouring pieces agree
-            let wide = fine + 3;
+            // More rings of points around, so that the normals of neighbouring pieces agree
+            let ring = if winter { 3 } else { 1 };
+            let wide = fine + 1 + 2 * ring;
             let point = |a: i32, b: i32| -> (Vec3, f32, f32) {
                 let (u, v) = (a as f32 / FINE as f32, b as f32 / FINE as f32);
                 let (x, z) = ((x0 as f32 + u) * GROUND_CELL - side, (z0 as f32 + v) * GROUND_CELL - side);
@@ -117,8 +118,28 @@ pub fn cliffs(track: &Track, terrain: &Terrain) -> Vec<Shape> {
                 out = out.min(room.max(0.0) / n.with_y(0.0).length().max(0.2));
                 (p + n * out, w, dark * smoothstep(0.1, 0.5, w))
             };
-            let grid: Vec<(Vec3, f32, f32)> = (-1..=fine as i32 + 1).flat_map(|b| (-1..=fine as i32 + 1).map(move |a| (a, b))).map(|(a, b)| point(a, b)).collect();
-            let g = |a: usize, b: usize| grid[b * wide + a];
+            let r = ring as i32;
+            let mut grid: Vec<(Vec3, f32, f32)> = (-r..=fine as i32 + r).flat_map(|b| (-r..=fine as i32 + r).map(move |a| (a, b))).map(|(a, b)| point(a, b)).collect();
+            if winter {
+                let lift: Vec<f32> = (0..wide * wide)
+                    .map(|k| {
+                        let (a, b) = (k % wide, k / wide);
+                        if a == 0 || b == 0 || a == wide - 1 || b == wide - 1 {
+                            return 0.0;
+                        }
+                        let n = (grid[k + wide].0 - grid[k - wide].0).cross(grid[k + 1].0 - grid[k - 1].0).normalize_or(Vec3::Y);
+                        smoothstep(0.42, 0.78, n.y) * smoothstep(0.02, 0.3, grid[k].1) * (1.0 + 0.5 * fbm(grid[k].0.x / 2.3, grid[k].0.z / 2.3, 17, 2))
+                    })
+                    .collect();
+                for b in 1..wide - 1 {
+                    for a in 1..wide - 1 {
+                        let k = b * wide + a;
+                        let around = (lift[k - 1] + lift[k + 1] + lift[k - wide] + lift[k + wide]) * 0.25;
+                        grid[k].0.y += 0.34 * (lift[k] * 0.45 + around * 0.55);
+                    }
+                }
+            }
+            let g = |a: usize, b: usize| grid[(b + ring - 1) * wide + a + ring - 1];
             for b in 1..=fine + 1 {
                 for a in 1..=fine + 1 {
                     let (p, _, dark) = g(a, b);

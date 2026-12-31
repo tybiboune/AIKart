@@ -25,17 +25,20 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let to_eye = normalize(view.world_position - in.world_position.xyz);
     let n = normalize(in.world_normal);
     let facing = abs(dot(n, to_eye));
-    let rim = pow(1.0 - facing, 2.6);
+    var rim = pow(1.0 - facing, 2.6);
     let time = globals.time;
     var light = 1.0;
     var cover = settings.color.a;
     if settings.options.x < 0.5 {
+        // The kart stays in full view: the light keeps to the outline
+        rim = pow(1.0 - facing, 4.2);
         // Cells that light up as a wave runs over the bubble
         let place = vec2(atan2(n.x, n.z) * 3.2, n.y * 5.0);
         let edge = 1.0 - smoothstep(0.02, 0.09, honeycomb(place * 1.4));
         let wave = pow(0.5 + 0.5 * sin(n.y * 5.0 - time * 5.0), 6.0);
-        light = rim * 1.5 + edge * (0.05 + 0.35 * wave) * (0.4 + rim) + 0.02;
-        cover = cover * (rim + edge * 0.15);
+        let side = smoothstep(0.85, 0.25, facing);
+        light = rim * 1.5 + edge * (0.03 + 0.35 * wave) * (0.06 + 0.6 * side) + 0.004;
+        cover = cover * (rim * 0.8 + edge * side * 0.12);
     } else if settings.options.x < 1.5 {
         let lines = 0.72 + 0.28 * sin(in.world_position.y * 70.0 - time * 9.0);
         light = (0.10 + rim * 0.95) * lines;

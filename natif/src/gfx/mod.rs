@@ -22,6 +22,7 @@ pub mod street;
 pub mod sky;
 pub mod textures;
 pub mod village;
+pub mod winter;
 
 use crate::game::{Level, Race};
 use bevy::light::atmosphere::ScatteringMedium;
@@ -40,6 +41,9 @@ pub struct Library {
     pub cloud_detail: Handle<Image>,
     pub foliage: Handle<Image>,
     pub foliage_surface: Handle<Image>,
+    /// The same leaves in winter
+    pub frosted: Handle<Image>,
+    pub frosted_surface: Handle<Image>,
     pub bark: Handle<Image>,
     pub bark_surface: Handle<Image>,
     pub adverts: Handle<Image>,
@@ -59,6 +63,8 @@ impl FromWorld for Library {
             cloud_detail: images.add(set.cloud_detail),
             foliage: images.add(set.foliage),
             foliage_surface: images.add(set.foliage_surface),
+            frosted: images.add(set.frosted),
+            frosted_surface: images.add(set.frosted_surface),
             bark: images.add(set.bark),
             bark_surface: images.add(set.bark_surface),
             adverts: images.add(textures::adverts()),

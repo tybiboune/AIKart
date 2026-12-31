@@ -7,7 +7,7 @@ import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_view_bindings::globals;
 @if(PREPASS_PIPELINE)
 import bevy_render::globals::Globals;
-import package::gfx::shaders::common::{Climate, hash22, meadow_tint, tangent_normal, ripples, soak};
+import package::gfx::shaders::common::{Climate, hash22, meadow_tint, tangent_normal, ripples, soak, glitter};
 
 @if(PREPASS_PIPELINE)
 import bevy_pbr::{prepass::io::{VertexOutput, FragmentOutput}, deferred::functions::deferred_output};
@@ -78,6 +78,7 @@ fn spurs(q: vec2<f32>, level: f32) -> f32 {
 
 /// The mountains as they show from kilometres away: forest, pastures, bare rock, snow that stays in the gullies
 fn mountains(p: vec3<f32>, n: vec3<f32>, distance: f32, broad: vec4<f32>) -> Distant {
+    let winter = settings.climate.ground.y;
     let level = clamp(log2(distance / 900.0), 0.0, 5.0);
     let step_ = 7.0 + distance * 0.0022;
     let steep = 1.0 - n.y;
@@ -86,7 +87,8 @@ fn mountains(p: vec3<f32>, n: vec3<f32>, distance: f32, broad: vec4<f32>) -> Dis
     let dx = (spurs(p.xz + vec2(step_, 0.0), level) - h) / step_;
     let dz = (spurs(p.xz + vec2(0.0, step_), level) - h) / step_;
     var out: Distant;
-    out.normal = normalize(n - vec3(dx, 0.0, dz) * mix(0.18, 0.95, force));
+    // Snow fills the gullies and rounds the spurs
+    out.normal = normalize(n - vec3(dx, 0.0, dz) * mix(0.18, mix(0.95, 0.50, winter), force));
     let slope = 1.0 - out.normal.y;
     let patches = textureSampleLevel(noise_map, noise_sampler, p.xz / 640.0, level);
     let grain = textureSampleLevel(noise_map, noise_sampler, p.xz / 95.0, max(level - 1.0, 0.0));
@@ -107,7 +109,9 @@ fn mountains(p: vec3<f32>, n: vec3<f32>, distance: f32, broad: vec4<f32>) -> Dis
     // Snow: lower on the slopes that turn away from the sun, never on the walls
     let line = height + (patches.y - 0.5) * 210.0 - out.normal.z * 110.0;
     let hold = smoothstep(0.60, 0.50, slope - smoothstep(560.0, 1100.0, line) * 0.12 + (grain.y - 0.5) * 0.22 + (beds.x - 0.5) * 0.16);
-    let snow = smoothstep(560.0, 700.0, line) * hold;
+    var snow = smoothstep(560.0, 700.0, line) * hold;
+    // In winter it lies everywhere but on the walls, and powders the woods
+    snow = max(snow, winter * smoothstep(0.50, 0.34, slope + (grain.y - 0.5) * 0.18 + (beds.x - 0.5) * 0.12) * mix(1.0, 0.34 + 0.3 * grain.z, wooded));
     color = mix(color, vec3(0.80, 0.84, 0.90), snow);
     // Kilometres of air turn everything towards the blue
     out.color = mix(color, vec3(0.30, 0.42, 0.62), (1.0 - exp(-distance / 11000.0)) * mix(0.85, 0.4, snow));
@@ -224,12 +228,24 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     albedo *= mix(0.42, 1.0, open);
     ao *= open;
     // Snow settles on what faces the sky, first in the hollows
-    let settle = climate.ground.y * settings.options.y;
+    let settle = climate.ground.y * settings.options.y * (1.0 - in.color.g * step(1.0, settings.options.w));
     var snow = 0.0;
+    var crystal = vec4(n, 0.0);
     if settle > 0.001 {
-        snow = smoothstep(0.0, 0.25, settle * 1.35 - (1.0 - smoothstep(0.55, 0.9, n.y)) - color.a * 0.35 - fine.x * 0.25);
-        let s = sample_layer(7u, p.xz * 0.22, dx.xz * 0.22, dy.xz * 0.22, pick);
-        albedo = mix(albedo, s.color.rgb, snow);
+        // Bare stone in the cold: dark and grey, it sets off the white of its ledges
+        albedo *= mix(vec3(1.0), vec3(0.50, 0.54, 0.62), raw.w * settle);
+        // Grass on the slopes too steep to hold snow is dry and pale with frost
+        let straw = dot(albedo, vec3(0.3, 0.6, 0.1)) * vec3(1.22, 1.10, 0.92) + vec3(0.05, 0.06, 0.075);
+        albedo = mix(albedo, straw, vegetation * settle * 0.85);
+        let gusts = textureSample(noise_map, noise_sampler, p.xz / 13.0);
+        let holds = smoothstep(mix(0.72, 0.50, settle), mix(0.95, 0.74, settle), n.y + (color.a - 0.5) * 0.22 + (gusts.x - 0.5) * 0.18);
+        snow = smoothstep(0.0, 0.25, settle * 1.7 - (1.0 - holds) * 1.7 - (color.a * 0.35 + fine.x * 0.25) * (1.3 - settle));
+        let s = sample_layer(7u, p.xz * 0.36, dx.xz * 0.36, dy.xz * 0.36, pick);
+        // Waves left by the wind
+        crystal = glitter(p, normalize(n + vec3(gusts.x - 0.5, 0.0, gusts.y - 0.5) * 0.35), distance);
+        crystal.w *= snow;
+        bend = vec3(gusts.x - 0.5, 0.0, gusts.y - 0.5) * 0.42 * snow * smoothstep(0.6, 0.9, n.y);
+        albedo = mix(albedo, s.color.rgb * (0.94 + broad.y * 0.1), snow);
         rough = mix(rough, s.surface.b, snow);
         ao = mix(ao, s.surface.a, snow);
         tn = normalize(mix(tn, tangent_normal(s.surface), snow));
@@ -239,8 +255,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let far = mountains(p, n, distance, broad);
         let blend = smoothstep(350.0, 1100.0, distance);
         albedo = mix(albedo, far.color, blend);
-        bend = far.normal - n;
-        bend *= blend;
+        bend = mix(bend, far.normal - n, blend);
         ao = mix(ao, 1.0, blend);
         rough = mix(rough, 0.95, blend);
         tn = normalize(mix(tn, vec3(0.0, 0.0, 1.0), blend));
@@ -256,6 +271,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     } else {
         world_n = normalize(vec3(m.x + tn.x, m.y + tn.y, m.z * tn.z));
     }
+
+    world_n = normalize(mix(world_n, crystal.xyz, crystal.w));
+    rough = mix(rough, 0.16, crystal.w);
 
     pbr_input.material.base_color = vec4(albedo, 1.0);
     pbr_input.material.perceptual_roughness = clamp(rough, 0.05, 1.0);

@@ -333,6 +333,13 @@ fn tunnel_meshes(track: &Track, start: f32, len: f32) -> (Mesh, Mesh, Mesh) {
                 if dir > 0.0 { s.quad(a, b, c, d) } else { s.quad(a, d, c, b) }
             }
         }
+        // The wings stand on a wall that goes down into the slope
+        for side in [-1.0f32, 1.0] {
+            let corner = |x: f32, y: f32, s: &mut Shape| s.vertex(f.pos + f.left * x * side + Vec3::Y * y + f.heading * dir * 1.6, f.heading * dir, Vec2::ZERO, CONCRETE);
+            let (near, far) = (inner[0].0, 25.5);
+            let q = [corner(near, -0.2, &mut s), corner(far, -3.5, &mut s), corner(far, -16.0, &mut s), corner(near, -16.0, &mut s)];
+            if side * dir > 0.0 { s.quad(q[0], q[3], q[2], q[1]) } else { s.quad(q[0], q[1], q[2], q[3]) }
+        }
         lining.add(&s.smooth(0.5), Transform::IDENTITY);
     }
     // Past the portals its flanks widen, and run into the hill

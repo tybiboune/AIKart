@@ -8,7 +8,7 @@ import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_view_bindings::globals;
 @if(PREPASS_PIPELINE)
 import bevy_render::globals::Globals;
-import package::gfx::shaders::common::{Climate, hash21, hash22, tangent_normal, soak, glint};
+import package::gfx::shaders::common::{Climate, hash21, hash22, tangent_normal, soak, glint, glitter};
 
 @if(PREPASS_PIPELINE)
 import bevy_pbr::{prepass::io::{VertexOutput, FragmentOutput}, deferred::functions::deferred_output};
@@ -48,6 +48,8 @@ const ASPHALT = 11;
 const PATCH_BLACK = 12;
 const PATCH_BROWN = 13;
 const MATT = 14;
+const SNOW = 15;
+const ICE = 16;
 
 /// The room behind a pane: a box seen through the window, whatever the angle
 fn room(pane: vec2<f32>, ray: vec3<f32>, id: f32, stained: f32) -> vec3<f32> {
@@ -207,15 +209,42 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     // Snow on the roofs, the sills and the ledges
     let settle = settings.climate.ground.y;
-    if settle > 0.001 && kind != LAMP && kind != GLASS && kind != TAIL && kind < PATCH_BLACK {
-        let snow = smoothstep(0.0, 0.3, settle * 1.3 - (1.0 - smoothstep(0.35, 0.75, n.y)) * 1.3 - fine.x * 0.25);
-        let s = textureSampleGrad(albedo_maps, albedo_sampler, p.xz * 0.22, 7u, q1.xz * 0.22, q2.xz * 0.22);
+    var crystal = vec4(n, 0.0);
+    if settle > 0.001 && kind != LAMP && kind != GLASS && kind != TAIL && (kind < PATCH_BLACK || kind == MATT) {
+        var snow = smoothstep(0.0, 0.3, settle * 1.3 - (1.0 - smoothstep(0.30, 0.70, n.y)) * 1.35 - fine.x * 0.25);
+        // The green of the garden is dull in the cold
+        if kind == MATT { color *= mix(vec3(1.0), vec3(0.62, 0.55, 0.66), settle * smoothstep(0.0, 0.06, tint.g - tint.r)); }
+        let s = textureSampleGrad(albedo_maps, albedo_sampler, p.xz * 0.36, 7u, q1.xz * 0.36, q2.xz * 0.36);
         color = mix(color, s.rgb, snow);
         rough = mix(rough, 0.7, snow);
         metal *= 1.0 - snow;
         tn = normalize(mix(tn, vec3(0.0, 0.0, 1.0), snow * 0.85));
         ao = mix(ao, 1.0, snow);
+        crystal = glitter(p, n, length(view.world_position - p));
+        crystal.w *= snow;
     }
+    if kind == SNOW {
+        let q = p.xz + p.y * vec2(0.8, 0.6);
+        let gx = (q1.xz + q1.y * vec2(0.8, 0.6)) * 0.36 * mip;
+        let gy = (q2.xz + q2.y * vec2(0.8, 0.6)) * 0.36 * mip;
+        let s = textureSampleGrad(albedo_maps, albedo_sampler, q * 0.36, 7u, gx, gy);
+        let r = textureSampleGrad(surface_maps, albedo_sampler, q * 0.36, 7u, gx, gy);
+        // The light that wanders inside comes out blue at the bottom of the hollows
+        color = s.rgb * mix(vec3(0.90, 0.945, 1.0), vec3(1.0), smoothstep(-0.2, 0.6, n.y));
+        rough = r.b;
+        ao = r.a;
+        reflectance = 0.35;
+        let soft = tangent_normal(r);
+        tn = vec3(soft.xy * 0.7, soft.z);
+        crystal = glitter(p, n, length(view.world_position - p));
+    }
+    if kind == ICE {
+        color = vec3(0.50, 0.62, 0.72);
+        rough = 0.07;
+        reflectance = 0.75;
+        tn = normalize(vec3((fine.x - 0.5) * 0.4, sin(in.uv.x * 40.0) * 0.12, 1.0));
+    }
+    rough = mix(rough, 0.16, crystal.w);
 
     pbr_input.material.base_color = vec4(color, 1.0);
     pbr_input.material.perceptual_roughness = clamp(rough, 0.04, 1.0);
@@ -224,7 +253,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.diffuse_occlusion = vec3(ao);
     pbr_input.specular_occlusion = ao;
     pbr_input.material.emissive = vec4(glow * view.exposure, 0.0);
-    pbr_input.N = normalize(t * tn.x + b * tn.y + n * tn.z);
+    pbr_input.N = normalize(mix(t * tn.x + b * tn.y + n * tn.z, crystal.xyz, crystal.w));
     // Wet pavement
     if wet > 0.02 && n.y > 0.8 && kind == STONE && settings.glints[1].w > 0.0 {
         let eye = normalize(view.world_position - p);

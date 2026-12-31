@@ -79,7 +79,8 @@ fn grow(origin: vec3<f32>, local: vec2<f32>, uv: vec2<f32>, random: vec4<f32>, t
     let tall = growth.g;
     let clump = 0.55 + fine.y * 0.9;
     var height = mix(0.13, 0.52, tall) * clump * (0.65 + random.z * 0.7) * fade * dense;
-    height *= 1.0 - settings.climate.ground.y * 0.65;
+    // Under deep snow only a few tall stems come through
+    height *= 1.0 - settings.climate.ground.y * mix(1.0, 0.45, step(0.965, random.x) * tall);
     out.keep = height;
 
     let h = land_height(root) + growth.b * 16.0 - 0.02;

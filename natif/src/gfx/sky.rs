@@ -206,7 +206,9 @@ pub fn follow_weather(
     let colour = sun_colour(daylight.elevation, look.air);
     // In fine weather the sunlit ground sends warm light back into the shade, which the blue sky alone would turn navy
     if daylight.night <= 0.5 {
-        let warm = colour * Vec3::new(1.0, 0.8, 0.48) * lux::RAW_SUNLIGHT * daylight.elevation.sin().max(0.05).powf(0.8) * (1.0 - overcast) * (1.0 - daylight.night) * 0.021 * look.fill;
+        // Snow sends back far more of it, and coloured by the sky
+        let bounce = Vec3::new(1.0, 0.8, 0.48).lerp(Vec3::new(1.07, 1.13, 1.25), w.snow_cover);
+        let warm = colour * bounce * lux::RAW_SUNLIGHT * daylight.elevation.sin().max(0.05).powf(0.8) * (1.0 - overcast) * (1.0 - daylight.night) * 0.021 * look.fill;
         let veil = Vec3::new(0.80, 0.89, 1.0) * covered * lerp(5200.0, 7600.0, s.snow);
         let sum = warm + veil;
         let top = sum.max_element().max(1.0);
@@ -243,8 +245,13 @@ pub fn follow_weather(
 
     let (fog, at) = &mut *air;
     // Under a covered sky no ray of light shows in the air: a plain haze is enough, and costs nothing
-    *haze = Haze(grey * lerp(1.0, 0.5, s.storm), overcast * (s.fog * 0.0026 + s.rain * 0.0030 + s.storm * 0.0012 + s.snow * 0.0052));
-    let thick = (s.fog * 0.03 + s.rain * 0.004 + s.snow * 0.006) * (1.0 - smoothstep(0.3, 0.7, overcast));
+    // Snow in the air is pale and cold, and in the wind it closes the view
+    let cold = Vec3::new(1.02, 1.13, 1.27) * lerp(1.0, 2.6, daylight.night);
+    *haze = Haze(
+        grey * lerp(1.0, 0.5, s.storm * (1.0 - s.snow)) * Vec3::ONE.lerp(cold, s.snow),
+        overcast * (s.fog * 0.0026 + s.rain * 0.0030 + s.storm * 0.0012 + s.snow * (0.0040 + 0.0230 * s.storm)),
+    );
+    let thick = (s.fog * 0.03 + s.rain * 0.004 + s.snow * s.snow * 0.006) * (1.0 - smoothstep(0.3, 0.7, overcast));
     let low = smoothstep(0.35, 0.12, daylight.elevation) * (1.0 - daylight.night) * (1.0 - overcast) * 0.0035;
     fog.density_factor = thick + low;
     let away = if thick + low > 0.0006 { 0.0 } else { -50_000.0 };

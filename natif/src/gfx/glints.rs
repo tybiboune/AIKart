@@ -35,7 +35,9 @@ pub fn update(
     mut dry: Local<bool>,
 ) {
     let Some(race) = race else { return };
-    let wet = climate.0.ground.x > 0.02 && !beams.is_empty();
+    // At night a road of ice reflects them as well as water does
+    let icy = climate.0.ground.y > 0.02 && daylight.night > 0.5;
+    let wet = (climate.0.ground.x > 0.02 || icy) && !beams.is_empty();
     if !wet && *dry {
         return;
     }

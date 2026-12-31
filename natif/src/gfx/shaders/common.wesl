@@ -74,6 +74,17 @@ fn glint(p: vec3<f32>, m: vec3<f32>, eye: vec3<f32>, rough: f32, lamp: vec4<f32>
     return light * (lobe * shade * fresnel * nl / d2);
 }
 
+/// Crystals of the snow: now and then one of them faces the sun and flashes. xyz: its normal, w: 1 on a crystal.
+/// Their size follows the distance, so that they neither merge nor flicker
+fn glitter(p: vec3<f32>, n: vec3<f32>, distance: f32) -> vec4<f32> {
+    let size = 0.007 * exp2(floor(log2(max(distance, 2.0) / 2.0)));
+    let cell = floor((p.xz + p.y * vec2(0.71, 0.53)) / size);
+    let h = hash22(cell + size * 1000.0);
+    if h.x < 0.982 || distance > 70.0 { return vec4(n, 0.0); }
+    let lean = hash22(cell.yx + 17.0) - 0.5;
+    return vec4(normalize(n + vec3(lean.x, 0.0, lean.y) * 1.5), 1.0 - smoothstep(35.0, 70.0, distance));
+}
+
 /// Wet look: water fills the pores, darkens the surface and smooths it
 fn soak(color: vec3<f32>, wet: f32, porosity: f32) -> vec3<f32> {
     return mix(color, pow(max(color, vec3(0.0)), vec3(1.35)) * 0.62, wet * porosity);
