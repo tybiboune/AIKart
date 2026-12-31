@@ -46,6 +46,8 @@ struct Model {
     lamps: Vec<Vec3>,
     tails: Vec<Vec3>,
     exhausts: Vec<Vec3>,
+    /// Places of the stickers, flat on the bodywork, and their size
+    decals: Vec<(Transform, Vec2)>,
 }
 
 fn rgb(c: u32) -> Vec4 {
@@ -55,7 +57,7 @@ fn rgb(c: u32) -> Vec4 {
 fn grey(v: f32) -> Vec4 {
     Vec4::new(v, v, v, 1.0)
 }
-const BLACK: Vec4 = Vec4::new(0.018, 0.018, 0.02, 1.0);
+const BLACK: Vec4 = Vec4::new(0.032, 0.031, 0.032, 1.0);
 const CARBON: Vec4 = Vec4::new(0.03, 0.031, 0.034, 1.0);
 const WHITE: Vec4 = Vec4::new(0.82, 0.82, 0.80, 1.0);
 
@@ -88,7 +90,7 @@ fn pipe(points: &[Vec3], radius: f32) -> Shape {
 
 impl Model {
     fn new(head: Vec3, steering: (Vec3, f32)) -> Self {
-        Self { parts: HashMap::new(), wheels: vec![], head, steering, lamps: vec![], tails: vec![], exhausts: vec![] }
+        Self { parts: HashMap::new(), wheels: vec![], head, steering, lamps: vec![], tails: vec![], exhausts: vec![], decals: vec![] }
     }
     fn put(&mut self, finish: Finish, bone: Bone, shape: Shape, color: Vec4) {
         let mut shape = shape.tinted(color);
@@ -99,7 +101,7 @@ impl Model {
                 let y = p.normal.normalize_or(Vec3::Y).y;
                 let sky = smoothstep(0.12, 0.42, y) * (1.0 - 0.3 * smoothstep(0.75, 1.0, y));
                 let road = 0.30 * smoothstep(-0.05, -0.5, y);
-                let shine = 0.15 + sky * 1.25 + road + 0.16 * smoothstep(0.55, 0.0, y.abs()) * p.normal.z.abs();
+                let shine = 0.09 + sky * 1.55 + road + 0.16 * smoothstep(0.55, 0.0, y.abs()) * p.normal.z.abs();
                 p.color *= Vec4::new(shine, shine, shine * 1.02, 1.0);
             }
         }
@@ -189,15 +191,18 @@ impl Model {
         // Collar, and the padded shoulders
         put(self, Finish::Matt, Shape::lathe_y(&[(0.0, 0.1), (0.05, 0.088), (0.09, 0.08), (0.1, 0.07)], 20).smooth(0.8).moved(Transform::from_xyz(0.0, 0.53, -0.245)), accent);
         for s in [-1.0, 1.0] {
-            put(self, Finish::Matt, Shape::sphere(0.085, 18).moved(Transform::from_xyz(s * 0.205, 0.5, -0.245).with_scale(v(1.15, 0.78, 1.0))), accent);
+            put(self, Finish::Matt, Shape::sphere(0.115, 20).moved(Transform::from_xyz(s * 0.262, 0.475, -0.235).with_scale(v(1.12, 0.86, 1.05))), suit);
+            // A quilted seam and the badge on the sleeve
+            put(self, Finish::Matt, Shape::torus(0.088, 0.008, 22, 6).moved(Transform::from_xyz(s * 0.318, 0.45, -0.228).with_rotation(Quat::from_rotation_z(s * 1.12))), grey(0.03));
+            put(self, Finish::Matt, block((0.07, 0.012, 0.05), 0.005).moved(Transform::from_xyz(s * 0.29, 0.572, -0.235).with_rotation(Quat::from_rotation_z(-s * 0.42))), WHITE);
         }
         // Arms to the steering wheel
         let hub = (self.steering.0 - at) / size;
         for s in [-1.0, 1.0] {
             let hand = hub + v(s * 0.165, 0.02, -0.01);
-            let arm = [v(s * 0.22, 0.5, -0.25), v(s * 0.33, 0.3, -0.06), hand + v(s * 0.02, -0.02, -0.08)];
+            let arm = [v(s * 0.27, 0.47, -0.24), v(s * 0.405, 0.29, -0.06), hand + v(s * 0.02, -0.02, -0.08)];
             let fold = |f: f32| 1.0 + 0.07 * (f * 44.0).sin() * (-((f - 0.5) * 6.0).powi(2)).exp();
-            put(self, Finish::Matt, Shape::tube(&curve(&arm, 14), |f| (0.068 - f * 0.024) * fold(f), 18), suit);
+            put(self, Finish::Matt, Shape::tube(&curve(&arm, 14), |f| (0.086 - f * 0.040) * fold(f), 18), suit);
             let side: Vec<Vec3> = curve(&arm, 7).into_iter().map(|p| p + v(s * 0.026, 0.016, 0.0)).collect();
             put(self, Finish::Matt, Shape::tube(&side[..side.len() - 2], |f| 0.05 - f * 0.018, 8), accent);
             // Glove: cuff, back of the hand, fingers and thumb closed on the rim
@@ -250,7 +255,8 @@ impl Model {
                 self.put(Finish::Matt, h, block((0.036, 0.009, 0.012), 0.003).moved(Transform::from_scale(Vec3::splat(size)) * Transform::from_xyz(s * 0.045, -0.095 - k as f32 * 0.02, 0.172 - k as f32 * 0.004)), BLACK);
             }
         }
-        self.put(Finish::Paint, h, block((0.2, 0.014, 0.075), 0.006).moved(Transform::from_scale(Vec3::splat(size)) * Transform::from_xyz(0.0, 0.1, -0.205).with_rotation(Quat::from_rotation_x(0.35))), accent);
+        // The edge of the shell, trimmed with black rubber
+        self.put(Finish::Matt, h, Shape::torus(0.150 * size, 0.012 * size, 30, 8).moved(Transform::from_xyz(0.0, -0.118 * size, 0.0).with_scale(v(0.93, 1.0, 1.12))), BLACK);
         self.put(Finish::Glass, h, Shape::grid(&visor, false).smooth(3.0), Vec4::ONE);
         // A band of the vehicle's colour over the crown
         let band: Vec<Vec<Vec3>> = (0..=24)
@@ -268,7 +274,7 @@ impl Model {
     }
 
     fn exhaust(&mut self, points: &[Vec3], radius: f32) {
-        self.body(Finish::Metal, pipe(points, radius), grey(0.6));
+        self.body(Finish::Metal, pipe(points, radius), grey(0.95));
         let n = points.len();
         let dir = (points[n - 1] - points[n - 2]).normalize();
         self.body(Finish::Matt, Shape::tube(&[points[n - 1] - dir * 0.01, points[n - 1] + dir * 0.004], |_| radius * 0.8, 12), grey(0.005));
@@ -358,8 +364,8 @@ fn kart(color: Vec4) -> Model {
     // Chassis: floor, side rails, bumpers
     m.body(Matt, block((1.18, 0.05, 2.6), 0.02).at(0.0, 0.17, 0.0), CARBON);
     m.pair(Metal, pipe(&[v(0.52, 0.22, -1.3), v(0.5, 0.22, -0.4), v(0.42, 0.22, 0.6), v(0.3, 0.22, 1.35)], 0.035), grey(0.25));
-    m.body(Metal, pipe(&[v(-0.72, 0.3, -1.38), v(-0.6, 0.3, -1.5), v(0.0, 0.3, -1.54), v(0.6, 0.3, -1.5), v(0.72, 0.3, -1.38)], 0.04), grey(0.4));
-    m.body(Metal, pipe(&[v(-0.6, 0.46, -1.45), v(0.0, 0.47, -1.51), v(0.6, 0.46, -1.45)], 0.03), grey(0.4));
+    m.body(Metal, pipe(&[v(-0.72, 0.3, -1.38), v(-0.6, 0.3, -1.5), v(0.0, 0.3, -1.54), v(0.6, 0.3, -1.5), v(0.72, 0.3, -1.38)], 0.04), grey(0.8));
+    m.body(Metal, pipe(&[v(-0.6, 0.46, -1.45), v(0.0, 0.47, -1.51), v(0.6, 0.46, -1.45)], 0.03), grey(0.75));
     // Nose: a long cone that lifts over the front wing
     m.body(
         Paint,
@@ -413,24 +419,38 @@ fn kart(color: Vec4) -> Model {
     m.pair(Matt, block((0.3, 0.24, 0.02), 0.01).at(0.72, 0.36, 0.475), grey(0.008));
     m.pair(Matt, block((0.06, 0.05, 1.12), 0.02).at(0.93, 0.19, -0.05), CARBON);
     // Engine: block, cylinder with cooling fins, air box, chain guard
-    m.body(Metal, block((0.5, 0.3, 0.46), 0.05).at(0.12, 0.48, -0.98), grey(0.32));
-    for k in 0..7 {
-        m.body(Metal, block((0.32, 0.014, 0.34), 0.006).at(0.12, 0.655 + k as f32 * 0.032, -0.98), grey(0.55));
+    m.body(Metal, block((0.5, 0.3, 0.46), 0.05).at(0.12, 0.48, -0.98), grey(0.62));
+    // The cover of the crankcase, held by four bolts
+    m.body(Metal, block((0.40, 0.20, 0.02), 0.012).at(0.12, 0.48, -1.215), grey(0.74));
+    for (x, y) in [(-0.17, -0.07), (0.17, -0.07), (-0.17, 0.07), (0.17, 0.07)] {
+        m.body(Metal, Shape::sphere(0.014, 10).at(0.12 + x, 0.48 + y, -1.226), grey(0.4));
+    }
+    for k in 0..6 {
+        m.body(Metal, block((0.36, 0.024, 0.38), 0.011).at(0.12, 0.655 + k as f32 * 0.040, -0.98), grey(0.8));
     }
     m.body(Matt, block((0.2, 0.2, 0.24), 0.02).at(0.12, 0.76, -0.98), CARBON);
-    m.body(Paint, block((0.26, 0.06, 0.28), 0.028).at(0.12, 0.9, -0.98), color);
-    m.body(Matt, Shape::lathe_x(&[(-0.13, 0.0), (-0.13, 0.11), (0.13, 0.11), (0.13, 0.0)], 24).smooth(0.5).at(-0.32, 0.66, -0.98), Vec4::new(0.5, 0.05, 0.02, 1.0));
+    m.body(Metal, block((0.30, 0.07, 0.32), 0.032).at(0.12, 0.915, -0.98), grey(0.82));
+    for x in [-0.07, 0.07] {
+        m.body(Metal, Shape::sphere(0.022, 12).at(0.12 + x, 0.955, -1.06), grey(0.5));
+    }
+    // Oil tank, painted like the body
+    m.body(Paint, block((0.26, 0.24, 0.22), 0.03).at(-0.32, 0.62, -1.0), color);
     m.body(Metal, Shape::lathe_x(&[(-0.62, 0.0), (-0.62, 0.032), (0.62, 0.032), (0.62, 0.0)], 14).smooth(0.5).at(0.0, 0.33, -0.95), grey(0.5));
     m.exhaust(&[v(0.3, 0.6, -0.95), v(0.44, 0.5, -1.05), v(0.42, 0.52, -1.3), v(0.36, 0.62, -1.56), v(0.36, 0.66, -1.7)], 0.052);
     m.exhaust(&[v(-0.06, 0.6, -1.1), v(-0.24, 0.5, -1.2), v(-0.34, 0.55, -1.4), v(-0.36, 0.62, -1.56), v(-0.36, 0.66, -1.7)], 0.052);
     // Roll hoop
-    m.body(Metal, pipe(&[v(-0.3, 0.3, -0.72), v(-0.28, 0.95, -0.76), v(-0.18, 1.3, -0.78), v(0.0, 1.38, -0.78), v(0.18, 1.3, -0.78), v(0.28, 0.95, -0.76), v(0.3, 0.3, -0.72)], 0.03), grey(0.35));
+    m.body(Metal, pipe(&[v(-0.3, 0.3, -0.72), v(-0.28, 0.95, -0.76), v(-0.18, 1.3, -0.78), v(0.0, 1.38, -0.78), v(0.18, 1.3, -0.78), v(0.28, 0.95, -0.76), v(0.3, 0.3, -0.72)], 0.034), grey(0.82));
     // Rear wing on swan-neck struts
     for (y, z, d, a) in [(1.13, -1.36, 0.36, -0.12f32), (1.22, -1.56, 0.17, -0.5)] {
         m.body(Paint, block((1.42, 0.034, d), 0.016).moved(Transform::from_xyz(0.0, y, z).with_rotation(Quat::from_rotation_x(a))), color);
     }
-    m.pair(Matt, block((0.026, 0.36, 0.56), 0.012).at(0.72, 1.12, -1.42), CARBON);
-    m.pair(Metal, pipe(&[v(0.26, 0.42, -1.2), v(0.26, 0.85, -1.3), v(0.26, 1.2, -1.26), v(0.26, 1.16, -1.36)], 0.022), grey(0.3));
+    // White edges, and the name of the race on the blade that the followers read
+    m.body(Paint, block((1.40, 0.016, 0.035), 0.006).moved(Transform::from_xyz(0.0, 1.262, -1.636).with_rotation(Quat::from_rotation_x(-0.5))), WHITE);
+    m.pair(Paint, block((0.032, 0.05, 0.57), 0.012).at(0.7205, 1.285, -1.42), WHITE);
+    m.decals.push((Transform::from_xyz(0.0, 1.2385, -1.569).with_rotation(Quat::from_rotation_x(-0.5)), Vec2::new(0.55, 0.124)));
+    m.pair(Paint, block((0.03, 0.36, 0.56), 0.014).at(0.72, 1.12, -1.42), color);
+    m.pair(Matt, block((0.012, 0.37, 0.57), 0.005).at(0.739, 1.12, -1.42), CARBON);
+    m.pair(Metal, pipe(&[v(0.34, 0.42, -1.2), v(0.34, 0.85, -1.3), v(0.34, 1.2, -1.26), v(0.34, 1.16, -1.36)], 0.034), grey(0.8));
     m.lamp(Headlamp, (0.17, 0.075, 0.04), v(0.24, 0.4, 1.36));
     m.lamp(Brake, (0.2, 0.06, 0.03), v(0.5, 0.42, -1.5));
     m.driver(v(0.0, 0.52, -0.34), 1.12, grey(0.09), color);
@@ -638,11 +658,11 @@ impl FromWorld for Finishes {
         let mut map = HashMap::new();
         map.insert(
             Finish::Paint,
-            materials.add(StandardMaterial { perceptual_roughness: 0.38, metallic: 0.12, clearcoat: 1.0, clearcoat_perceptual_roughness: 0.05, ..base.clone() }),
+            materials.add(StandardMaterial { perceptual_roughness: 0.34, metallic: 0.55, reflectance: 0.22, clearcoat: 0.34, clearcoat_perceptual_roughness: 0.05, ..base.clone() }),
         );
         map.insert(Finish::Matt, materials.add(StandardMaterial { perceptual_roughness: 0.68, reflectance: 0.4, ..base.clone() }));
-        map.insert(Finish::Metal, materials.add(StandardMaterial { perceptual_roughness: 0.24, metallic: 1.0, ..base.clone() }));
-        map.insert(Finish::Rubber, materials.add(StandardMaterial { perceptual_roughness: 0.86, reflectance: 0.35, ..base.clone() }));
+        map.insert(Finish::Metal, materials.add(StandardMaterial { perceptual_roughness: 0.11, metallic: 1.0, reflectance: 0.8, ..base.clone() }));
+        map.insert(Finish::Rubber, materials.add(StandardMaterial { perceptual_roughness: 0.62, reflectance: 0.45, ..base.clone() }));
         map.insert(
             Finish::Glass,
             materials.add(StandardMaterial {
@@ -685,7 +705,8 @@ pub(crate) struct WheelSpin {
 #[derive(Component)]
 pub(crate) struct BrakeLamp(usize);
 
-pub fn spawn(commands: &mut Commands, race: &Race, _library: &Library, finishes: &Finishes, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) {
+pub fn spawn(commands: &mut Commands, race: &Race, library: &Library, finishes: &Finishes, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) {
+    let sticker = materials.add(StandardMaterial { base_color_texture: Some(library.logo.clone()), alpha_mode: AlphaMode::Mask(0.5), perceptual_roughness: 0.35, reflectance: 0.3, ..default() });
     for (i, kart_state) in race.world.karts.iter().enumerate() {
         let color = rgb(kart_state.color);
         let kind = kart_state.body.vehicle;
@@ -720,6 +741,14 @@ pub fn spawn(commands: &mut Commands, race: &Race, _library: &Library, finishes:
         commands.spawn((Level, KartRoot(i), Transform::default(), Visibility::default())).with_children(|root| {
             root.spawn((Sprung(i), Transform::default(), Visibility::default())).with_children(|body| {
                 attach(body, Bone::Body);
+                // Stickers lie on the bodywork, to be read from behind
+                for (at, size) in &model.decals {
+                    let mut s = Shape::default();
+                    let ids = [(1.0, -1.0, 0.0, 1.0), (-1.0, -1.0, 1.0, 1.0), (-1.0, 1.0, 1.0, 0.0), (1.0, 1.0, 0.0, 0.0f32)]
+                        .map(|(x, z, a, b): (f32, f32, f32, f32)| s.vertex(v(x * size.x / 2.0, 0.0, z * size.y / 2.0), Vec3::Y, Vec2::new(a, b), Vec4::ONE));
+                    s.quad(ids[0], ids[1], ids[2], ids[3]);
+                    body.spawn((Mesh3d(meshes.add(s.textured())), MeshMaterial3d(sticker.clone()), *at, bevy::light::NotShadowCaster));
+                }
                 body.spawn((Helmet(i), Transform::from_translation(model.head), Visibility::default())).with_children(|p| attach(p, Bone::Head));
                 let rest = Quat::from_rotation_x(-model.steering.1);
                 body.spawn((SteeringWheel(i, rest), Transform::from_translation(model.steering.0).with_rotation(rest), Visibility::default()))
@@ -790,6 +819,28 @@ fn shade(model: &Model) -> Shape {
         }
     }
     s
+}
+
+/// Polished steel mirrors the sky: under the clouds it is grey, never white
+pub fn dull(race: Option<Res<Race>>, finishes: Res<Finishes>, gold: Option<Res<super::props::Gold>>, mut last: Local<i32>, mut materials: ResMut<Assets<StandardMaterial>>) {
+    let Some(race) = race else { return };
+    // By steps: each change sends the vehicles to the card again
+    let inside = race.world.track.in_tunnel(race.world.karts[0].body.t);
+    let step = (super::sky::overcast(&race.world.weather.sky) * 8.0).round() as i32 + 1 + inside as i32 * 100;
+    if step == *last {
+        return;
+    }
+    *last = step;
+    // Under a vault the eye opens: the coins would be flat discs of light
+    if let Some(m) = gold.and_then(|g| materials.get_mut(&g.0)) {
+        let g = 1.0 - race.daylight.night * 0.9975;
+        m.into_inner().emissive = super::props::GLEAM * if inside { g.min(0.012) } else { g };
+    }
+    let k = 1.0 - 0.52 * (step % 100 - 1) as f32 / 8.0;
+    if let Some(m) = finishes.0.get(&Finish::Metal).and_then(|h| materials.get_mut(h)) {
+        // Under a vault the steel has no sky to mirror, only stones in the light of the lanterns
+        m.into_inner().base_color = if inside { Color::linear_rgb(0.30, 0.235, 0.16) } else { Color::linear_rgb(k * 0.88, k * 0.94, k * 1.04) };
+    }
 }
 
 /// Lays the patches on the road, fainter and wider as the vehicle leaves the ground
@@ -886,7 +937,7 @@ pub fn pose(
     for (lamp, material) in &lamps {
         let on = karts[lamp.0].body.braking;
         if let Some(m) = materials.get_mut(&material.0) {
-            let glow = if on { 26_000.0 } else { 500.0 + daylight.night * 60.0 } * if daylight.night > 0.5 { 0.004 } else { 1.0 };
+            let glow = if on { 9_000.0 } else { 500.0 + daylight.night * 1_300.0 } * if daylight.night > 0.5 { 0.0085 } else { 1.0 };
             let wanted = LinearRgba::rgb(glow, glow * 0.02, glow * 0.012);
             if m.emissive != wanted {
                 m.into_inner().emissive = wanted;
@@ -896,7 +947,8 @@ pub fn pose(
     let inside = race.world.track.in_tunnel(karts[0].body.t);
     for (beam, mut light, mut visible) in &mut beams {
         let night = daylight.night > 0.5;
-        light.intensity = if night { 190_000.0 } else { 400_000.0 };
+        // Those who follow must not bleach the back of the player's kart
+        light.intensity = if !night { 400_000.0 } else if beam.0 == 0 { 270_000.0 } else { 9_000.0 };
         visible.set_if_neq(if night || (inside && beam.0 == 0) { Visibility::Inherited } else { Visibility::Hidden });
     }
 }

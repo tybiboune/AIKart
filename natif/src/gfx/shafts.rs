@@ -77,7 +77,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, library: &Library, woods: &[(
         return;
     }
     let (track, terrain) = (&race.world.track, &race.world.terrain);
-    let mut rng = Rng::phase(track.spec.seed, "shafts");
+    let mut rng = Rng::phase(track.spec.look(), "shafts");
     let (mut at, mut uv, mut data, mut ids): (Vec<Vec3>, Vec<Vec2>, Vec<Vec4>, Vec<u32>) = default();
     let mut feet: Vec<Vec3> = vec![];
     for &(start, long) in woods {

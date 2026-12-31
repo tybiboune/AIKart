@@ -47,7 +47,7 @@ pub struct View {
 }
 impl Default for View {
     fn default() -> Self {
-        Self { kart: 0, distance: 5.4, snap: false, fixed: None, alone: false }
+        Self { kart: 0, distance: 5.0, snap: false, fixed: None, alone: false }
     }
 }
 

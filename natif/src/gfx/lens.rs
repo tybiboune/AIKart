@@ -27,10 +27,12 @@ pub struct Lens {
     drops: [Vec4; DROPS],
     /// x: where the trail starts, y: seed, z: 0 fresh flake .. 1 water, w: slant of the path
     tails: [Vec4; DROPS],
+    /// x: contrast of the print, y: how far the deepest shadows stay open
+    grade: Vec4,
 }
 impl Default for Lens {
     fn default() -> Self {
-        Self { state: Vec4::ZERO, drops: [Vec4::ZERO; DROPS], tails: [Vec4::ZERO; DROPS] }
+        Self { state: Vec4::ZERO, drops: [Vec4::ZERO; DROPS], tails: [Vec4::ZERO; DROPS], grade: Vec4::new(1.0, 0.01, 0.0, 0.0) }
     }
 }
 impl FullscreenMaterial for Lens {
@@ -44,6 +46,41 @@ impl FullscreenMaterial for Lens {
             .after(bevy::post_process::bloom::bloom)
             .before(tonemapping)
     }
+}
+
+/// Black point, white point and colour of the finished picture
+#[derive(Component, ExtractComponent, Clone, Copy, ShaderType)]
+#[extract_app(RenderApp)]
+pub struct Print {
+    levels: Vec4,
+}
+impl Default for Print {
+    fn default() -> Self {
+        Self { levels: Vec4::new(0.0, 1.0, 1.0, 0.0) }
+    }
+}
+impl FullscreenMaterial for Print {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://aikart/gfx/shaders/print.wesl".into()
+    }
+    fn schedule_configs(system: ScheduleConfigs<BoxedSystem>) -> ScheduleConfigs<BoxedSystem> {
+        system.in_set(Core3dSystems::PostProcess).after(tonemapping)
+    }
+}
+
+/// The levels follow the scene: a night keeps its shadows, a wood in the haze has none that are deep by itself
+pub fn develop(race: Option<Res<Race>>, view: Res<View>, look: Res<super::camera::Look>, woods: Option<Res<super::plants::Passages>>, time: Res<Time>, mut print: Single<&mut Print>) {
+    let Some(race) = race else { return };
+    let world = &race.world;
+    let night = race.daylight.night;
+    let inside = world.track.in_tunnel(world.karts[view.kart].body.t) as u32 as f32;
+    let under = woods.map_or(0.0, |w| w.depth) * (1.0 - night) * (1.0 - inside);
+    let black = lerp(lerp(look.black, look.black * 0.62, inside) + 0.03 * under + 0.05 * world.weather.sky.fog * (1.0 - inside) - 0.045 * world.weather.snow_cover - 0.045 * world.weather.sky.storm * (1.0 - world.weather.snow_cover), look.black * 0.5, night);
+    let white = lerp(lerp(look.white, look.white - 0.05, under.max(world.weather.sky.rain * 0.9)), 0.80, night * (1.0 - inside));
+    let goal = Vec4::new(black, white, look.colour, 1.0);
+    let ease = if view.snap || print.levels.w == 0.0 { 1.0 } else { 1.0 - (-3.0 * time.delta_secs()).exp() };
+    let step = (goal - print.levels) * ease;
+    print.levels += step;
 }
 
 #[derive(Clone, Copy)]
@@ -94,16 +131,21 @@ impl Glass {
         if flake && rng.chance(0.75) {
             across = aspect * if rng.chance(0.5) { rng.range(0.0, 0.2) } else { rng.range(0.8, 1.0) };
         }
+        // The rain runs down the sides: the road ahead stays in clear view
+        if !flake && rng.chance(0.95) {
+            let side = 0.17 * rng.f().powf(1.4);
+            across = aspect * if rng.chance(0.5) { side } else { 1.0 - side };
+        }
         let seed = rng.f();
         // The wind of the race pushes the water away from the middle
         let slant = (across / aspect - 0.5) * 0.55 * pace.min(1.2) + rng.centered() * 0.1;
-        let radius = if flake { rng.range(0.012, 0.026) } else { 0.0032 + rng.f().powi(3) * 0.021 };
+        let radius = if flake { rng.range(0.012, 0.026) } else { 0.0042 + rng.f().powi(2) * 0.0165 };
         let x = across - slant * y - wander(y, seed);
         self.drops.push(Drop { x, y, radius, speed: 0.0, top: y, seed, slant, age: 0.0, hold: rng.range(0.7, 2.2), melt: if flake { 0.0 } else { 1.0 }, trail: 0.0 });
     }
 
     fn step(&mut self, dt: f32, rain: f32, snow: f32, pace: f32, aspect: f32) {
-        self.owed += Vec2::new(rain * (9.0 + pace * 13.0), snow * (1.6 + pace * 1.8)) * dt;
+        self.owed += Vec2::new(rain * (4.0 + pace * 4.0), snow * (1.6 + pace * 1.8)) * dt;
         while self.owed.x >= 1.0 {
             self.owed.x -= 1.0;
             if self.drops.len() < DROPS {
@@ -170,12 +212,15 @@ impl Glass {
 pub fn update(
     race: Option<Res<Race>>,
     view: Res<View>,
+    look: Res<super::camera::Look>,
     time: Res<Time>,
     mut camera: Single<(&Transform, &Projection, &mut Lens)>,
     mut glass: Local<Glass>,
 ) {
     let Some(race) = race else { return };
     let (at, projection, lens) = &mut *camera;
+    // By night the eye needs what little light there is in the shadows
+    let grade = Vec4::new(lerp(look.contrast, 1.0 + (look.contrast - 1.0) * 0.6, race.daylight.night), 0.012, 0.0, 0.0);
     let world = &race.world;
     let eye = at.translation;
     let (t, d) = world.track.closest(eye.x, eye.z);
@@ -187,13 +232,13 @@ pub fn update(
     let glass = &mut *glass;
     if glass.race != race.id || view.snap {
         // The weather did not start with the picture
-        *glass = Glass { race: race.id, ..default() };
+        *glass = Glass { race: race.id, rng: Rng::new(4242 ^ world.track.spec.look().wrapping_mul(7919) ^ (world.time * 977.0) as u32), ..default() };
         for _ in 0..240 {
             glass.step(1.0 / 30.0, rain, snow, pace, aspect);
         }
     }
     glass.step(time.delta_secs().min(0.05), rain, snow, pace, aspect);
-    let mut next = Lens { state: Vec4::new(rain, snow, glass.beads, time.elapsed_secs()), ..default() };
+    let mut next = Lens { state: Vec4::new(rain, snow, glass.beads, time.elapsed_secs()), grade, ..default() };
     for (i, d) in glass.drops.iter().take(DROPS).enumerate() {
         // It spreads as it lands
         let born = smoothstep(0.0, 0.07, d.age);

@@ -23,6 +23,10 @@ pub struct CloudSettings {
     pub ambient: Vec4,
     pub sun: Vec4,
     pub night: Vec4,
+    /// Light of the sun spread by the mist (cd/m2), and how thick the mist is
+    pub mist: Vec4,
+    /// Colour of the haze at the horizon under rain or snow (cd/m2), and its share
+    pub haze: Vec4,
 }
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
 pub struct CloudMaterial {
@@ -92,6 +96,14 @@ impl Daylight {
 /// The hour of the race. In a wood the sun must fall across the road
 pub fn hour(race: &Race, passages: &[(f32, f32)]) -> Daylight {
     let mut daylight = race.daylight;
+    // On the coast it shines from the open sea and from behind the driver, on the cliff and on the harbour
+    if let Some((_, sea, back)) = race.world.track.land.as_ref().and_then(|l| l.harbour()) {
+        if daylight.night < 0.5 {
+            let from = sea * 0.85 + back * 0.5;
+            let hour = crate::game::daylight(43.0, 0.0, false);
+            return Daylight { azimuth: from.x.atan2(from.y), ..hour };
+        }
+    }
     // The sun stands ahead and to the left of the wood that the road goes through, high enough to pierce its crowns
     if let Some((start, long)) = passages.first() {
         let track = &race.world.track;
@@ -178,7 +190,7 @@ pub fn clear_sky(mut dome: Query<&mut Visibility, With<CloudDome>>) {
 
 /// How much of the sun the clouds hide
 pub fn overcast(s: &aikart_sim::weather::Sky) -> f32 {
-    smoothstep(0.55, 1.0, s.cloud).max(s.snow * 0.96)
+    smoothstep(0.55, 1.0, s.cloud).max(s.snow * lerp(0.96, 1.0, (s.storm * 3.0).min(1.0)))
 }
 
 pub fn follow_weather(
@@ -206,18 +218,28 @@ pub fn follow_weather(
     climate.0 = Climate {
         // Under a downpour the road shines at once, even if it only gets slippery little by little
         ground: Vec4::new(w.wet.max(s.rain * 0.8), w.snow_cover, w.puddles().max(smoothstep(0.55, 1.0, s.rain) * 0.7), s.rain * (1.0 - s.snow)),
-        wind: Vec4::new(blow.x, blow.y, 0.0, daylight.night),
+        // In steps: every change is written to all the materials
+        wind: Vec4::new(blow.x, blow.y, (s.storm * (1.0 - s.snow) * 24.0).round() / 24.0, daylight.night),
         sun: daylight.to_sun().extend(1.0 - overcast(s)),
+        season: super::season::tone(&race),
     };
 
     let overcast = overcast(s);
-    let through = lerp(1.0, 0.045, overcast);
+    let thunder = s.storm * (1.0 - s.snow);
+    // The gaps of a stormy sky still give a side to the light
+    // Mist hides the sky as a cloud would, but lets the disc of the sun through
+    let mist = s.fog * (1.0 - s.rain) * (1.0 - s.storm) * (1.0 - s.snow);
+    let through = (1.0 - 0.42 * mist * mist) * lerp(1.0, lerp(lerp(0.045, 0.012, s.snow), 0.085, thunder * (1.0 - daylight.night)), overcast);
     // By night the same light plays the moon
     let strength = lerp(1.0, 2.8e-4, daylight.night);
     sun.0.illuminance = lux::RAW_SUNLIGHT * through * strength;
-    sun.0.color = if daylight.night > 0.5 { Color::srgb(0.72, 0.82, 1.0) } else { Color::WHITE };
+    sun.0.color = if daylight.night > 0.5 { Color::srgb(0.72, 0.82, 1.0) } else {
+        // The gold of a long afternoon, that the snow keeps white
+        let gold = Vec3::new(1.12, 0.97, 0.78).lerp(Vec3::new(1.04, 1.0, 0.95), w.snow_cover.max(overcast));
+        Color::linear_rgb(gold.x, gold.y, gold.z)
+    };
     // Under a covered sky the light comes from everywhere; by night the stars leave a faint glow
-    let covered = overcast * daylight.elevation.sin().max(0.05).powf(0.7) * lerp(1.0, 0.45, s.storm);
+    let covered = overcast * daylight.elevation.sin().max(0.05).powf(0.7) * lerp(1.0, lerp(0.66, 0.45, s.snow), s.storm);
     ambient.brightness = lerp(covered * lerp(5200.0, 7600.0, s.snow), 5.6, daylight.night);
     ambient.color = if daylight.night > 0.5 { Color::srgb(0.66, 0.78, 1.0) } else { Color::srgb(0.88, 0.94, 1.0) };
     *sun.1 = Transform::default().looking_to(-daylight.to_sun(), Vec3::Y);
@@ -226,7 +248,7 @@ pub fn follow_weather(
     // In fine weather the sunlit ground sends warm light back into the shade, which the blue sky alone would turn navy
     if daylight.night <= 0.5 {
         // Snow sends back far more of it, and coloured by the sky
-        let bounce = Vec3::new(1.0, 0.8, 0.48).lerp(Vec3::new(1.07, 1.13, 1.25), w.snow_cover);
+        let bounce = Vec3::new(1.0, 0.88, 0.70).lerp(Vec3::new(1.07, 1.13, 1.25), w.snow_cover);
         let warm = colour * bounce * lux::RAW_SUNLIGHT * daylight.elevation.sin().max(0.05).powf(0.8) * (1.0 - overcast) * (1.0 - daylight.night) * 0.021 * look.fill;
         let veil = Vec3::new(0.80, 0.89, 1.0) * covered * lerp(5200.0, 7600.0, s.snow);
         let sum = warm + veil;
@@ -237,7 +259,7 @@ pub fn follow_weather(
     // Lightning: for an instant the whole sky lights the scene
     let flash = w.flash * w.flash;
     if flash > 0.002 {
-        let bolt = Vec3::new(0.78, 0.86, 1.0) * flash * lerp(13_000.0, 11.0, daylight.night);
+        let bolt = Vec3::new(0.78, 0.86, 1.0) * flash * lerp(1_900.0, 11.0, daylight.night);
         let c = ambient.color.to_linear();
         let sum = Vec3::new(c.red, c.green, c.blue) * ambient.brightness + bolt;
         let top = sum.max_element();
@@ -250,27 +272,40 @@ pub fn follow_weather(
     // A covered sky is grey whatever the colour of the sun above it
     let grey = Vec3::new(0.9, 0.97, 1.06) * height.powf(0.7) * 2100.0 * lerp(1.0, strength, daylight.night);
     let grey = grey * Vec3::ONE.lerp(Vec3::new(0.42, 0.62, 1.15), daylight.night);
-    let sky = clear.lerp(grey, overcast);
+    // The sun is still in it: mist shines far more than a closed sky
+    let gilded = mist * (1.0 - overcast) * (1.0 - daylight.night);
+    let grey = grey * lerp(1.0, 9.0, gilded) * Vec3::ONE.lerp(Vec3::new(0.94, 0.98, 1.02), gilded);
+    let spread = Vec3::new(1.0, 0.68, 0.36) * 17_000.0 * gilded * height.powf(0.35);
+    let veiled = overcast.max(smoothstep(0.0, 0.85, mist) * 0.97);
+    // Heavy snow clouds: slate decks with cold gaps, as in a storm
+    let gale = s.snow * smoothstep(0.02, 0.30, s.storm) * (1.0 - daylight.night);
+    let sky = clear.lerp(grey, veiled) * Vec3::ONE.lerp(Vec3::new(1.02, 1.12, 1.24), gale);
+    // Under a covered sky no ray of light shows in the air: a plain haze is enough, and costs nothing
+    // Snow in the air is pale and cold, and in the wind it closes the view
+    let cold = Vec3::new(1.02, 1.13, 1.27) * lerp(1.0, 2.6, daylight.night);
+    // A storm leaves the ranges in view, blue and dark
+    let veil = grey * Vec3::ONE.lerp(Vec3::new(0.30, 0.38, 0.52), thunder) * Vec3::ONE.lerp(cold, s.snow);
     for (_, material) in clouds.iter_mut() {
         material.settings = CloudSettings {
-            layer: Vec4::new(lerp(0.4, 0.86, s.cloud) + overcast * 0.12, 0.0075 + s.storm * 0.006, 1500.0 - s.rain * 500.0, 1900.0 + s.storm * 1800.0),
-            drift: Vec4::new(drift.x, drift.y, s.rain.max(s.storm), w.flash * lerp(11_000.0, 3.5, daylight.night)),
-            ambient: sky.extend(0.4 * (1.0 - overcast)),
-            sun: (radiance.lerp(Vec3::splat(radiance.element_sum() / 3.0) * 0.09, overcast) * lerp(1.0, 0.45, daylight.night)).extend(lerp(50.0, 28.0, overcast.max(daylight.night))),
-            night: Vec4::new(daylight.night, overcast, look.filter * (1.0 - overcast) * (1.0 - daylight.night), 0.0),
+            layer: Vec4::new(lerp(0.4, 0.86, s.cloud.max(mist * 0.9)) + veiled * 0.12, (0.0075 + s.storm * 0.006) * (1.0 - 0.96 * smoothstep(0.2, 0.9, mist)), 1500.0 - s.rain * 500.0, lerp(2500.0, 1900.0, overcast) + s.storm * 1800.0),
+            drift: Vec4::new(drift.x, drift.y, s.rain.max(s.storm), w.flash * lerp(1_000.0, 3.5, daylight.night)),
+            ambient: sky.extend(0.4 * (1.0 - veiled)),
+            sun: (radiance.lerp(Vec3::splat(radiance.element_sum() / 3.0) * 0.05, veiled) * lerp(1.0, 0.45, daylight.night)).extend(lerp(lerp(50.0, 28.0, overcast.max(daylight.night)), 10.0, gilded).round()),
+            night: Vec4::new(daylight.night, veiled, look.filter * (1.0 - veiled) * (1.0 - daylight.night), (thunder * overcast * (1.0 - daylight.night)).max(gale)),
+            mist: spread.extend(gilded),
+            haze: veil.extend(overcast * s.rain.max(s.snow) * (1.0 - thunder) * (1.0 - daylight.night)),
         };
     }
     dome.translation = camera.translation();
 
     let (fog, at) = &mut *air;
-    // Under a covered sky no ray of light shows in the air: a plain haze is enough, and costs nothing
-    // Snow in the air is pale and cold, and in the wind it closes the view
-    let cold = Vec3::new(1.02, 1.13, 1.27) * lerp(1.0, 2.6, daylight.night);
     *haze = Haze(
-        grey * lerp(1.0, 0.5, s.storm * (1.0 - s.snow)) * Vec3::ONE.lerp(cold, s.snow),
-        overcast * (s.fog * 0.0026 + s.rain * 0.0030 + s.storm * 0.0012 + s.snow * (0.0040 + 0.0230 * s.storm)),
+        veil,
+        mist * 0.0070 * (1.0 - overcast) + overcast * (s.fog * lerp(0.0026, 0.00020, thunder) + s.rain * lerp(0.0014, 0.00014, thunder) + s.storm * 0.00006 + s.snow * (0.0022 + 0.0110 * s.storm)),
+        spread / (lux::RAW_SUNLIGHT * through),
     );
-    let thick = (s.fog * 0.03 + s.rain * 0.004 + s.snow * s.snow * 0.006) * (1.0 - smoothstep(0.3, 0.7, overcast));
+    // Only a trace of it in the mist: over hundreds of metres this volume takes away more light than it gives
+    let thick = (s.fog * 0.0009 + s.rain * 0.0015 + s.snow * s.snow * 0.006) * (1.0 - smoothstep(0.3, 0.7, overcast));
     let low = smoothstep(0.35, 0.12, daylight.elevation) * (1.0 - daylight.night) * (1.0 - overcast) * 0.0035;
     // Under the crowns the air is damp: the sun draws shafts in it
     let eye = camera.translation();
@@ -282,18 +317,18 @@ pub fn follow_weather(
     // The leaves give their colour to the light of the shade
     let c = ambient.color.to_linear();
     let green = under * (1.0 - daylight.night) * (1.0 - overcast) * (1.0 - w.snow_cover);
-    ambient.color = Color::linear_rgb(c.red * lerp(1.0, 0.95, green), c.green, c.blue * lerp(1.0, 0.55, green));
-    fog.density_factor = thick + low + under * 0.014 * (1.0 - overcast) * (1.0 - s.snow * 0.6);
+    ambient.color = Color::linear_rgb(c.red * lerp(1.0, 0.95, green), c.green, c.blue * lerp(1.0, 0.78, green));
+    fog.density_factor = thick + low + under * 0.0026 * (1.0 - overcast) * (1.0 - s.snow * 0.6);
     // Spots of sun keep their edges, though the leaves that draw them are high above the road
     sun.0.soft_shadow_size = Some(lerp(24.0, 3.0, under));
     ambient.brightness *= lerp(1.0, 0.60, green);
     fog.scattering_asymmetry = lerp(0.8, 0.42, under);
     // Milk-white in the open, gold under the leaves
-    let tint = Vec3::new(7.0, 5.9, 3.7).lerp(Vec3::new(3.0, 3.0, 3.1), w.snow_cover);
+    let tint = Vec3::new(6.6, 6.2, 5.2).lerp(Vec3::new(3.0, 3.0, 3.1), w.snow_cover);
     let tint = Vec3::ONE.lerp(tint, under);
     fog.light_tint = Color::linear_rgb(tint.x, tint.y, tint.z);
     // Only the air below the crowns: above them it is all in the sun, and would veil the shafts
     at.scale = Vec3::new(900.0, 60.0, 900.0).lerp(Vec3::new(120.0, 13.0, 120.0), under);
     let away = if fog.density_factor > 0.0006 { 0.0 } else { -50_000.0 };
-    at.translation = camera.translation() * Vec3::new(1.0, 0.0, 1.0) + Vec3::Y * (lerp(20.0, eye.y + 2.8, under) + away);
+    at.translation = camera.translation() * Vec3::new(1.0, 0.0, 1.0) + Vec3::Y * (lerp(eye.y + 16.0, eye.y + 2.8, under) + away);
 }

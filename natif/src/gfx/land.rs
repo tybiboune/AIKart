@@ -14,6 +14,15 @@ use bevy::prelude::*;
 
 const TILE: usize = 60;
 
+/// Colour of the rock: pale and warm on the island
+pub fn rock_tint(track: &Track) -> Vec4 {
+    if track.land.is_some() || track.spec.number == 5 { Vec4::new(1.06, 1.0, 0.92, 1.0) } else { Vec4::ONE }
+}
+/// The rock of the country: limestone on the island, granite elsewhere
+pub fn rock_layer(track: &Track) -> Layer {
+    if track.land.is_some() || track.spec.number == 5 { Layer::Limestone } else { Layer::Rock }
+}
+
 pub fn ground_material(library: &Library, layers: [Layer; 4], scale: [f32; 4], vegetation: f32, snow: f32) -> GroundMaterial {
     GroundMaterial {
         base: StandardMaterial { perceptual_roughness: 1.0, ..default() },
@@ -26,6 +35,7 @@ pub fn ground_material(library: &Library, layers: [Layer; 4], scale: [f32; 4], v
                 layers: UVec4::from_array(layers.map(|l| l as u32)),
                 scale: Vec4::from_array(scale),
                 options: Vec4::new(vegetation, snow, 0.0, 0.0),
+                rock: Vec4::ONE,
             },
         },
     }
@@ -33,13 +43,10 @@ pub fn ground_material(library: &Library, layers: [Layer; 4], scale: [f32; 4], v
 
 pub fn spawn(commands: &mut Commands, race: &Race, canopy: &Canopy, library: &Library, meshes: &mut Assets<Mesh>, materials: &mut Assets<GroundMaterial>) {
     let (track, terrain) = (&race.world.track, &race.world.terrain);
-    let land = materials.add(ground_material(
-        library,
-        [Layer::Grass, Layer::Meadow, Layer::Dirt, Layer::Rock],
-        [0.34, 0.27, 0.3, 0.15],
-        1.0,
-        1.0,
-    ));
+    let earth = if super::season::country(race) == super::season::Country::Provence { Layer::Ochre } else { Layer::Dirt };
+    let mut land = ground_material(library, [Layer::Grass, Layer::Meadow, earth, rock_layer(track)], [0.34, 0.27, 0.3, 0.15], 1.0, 1.0);
+    land.extension.settings.rock = rock_tint(track);
+    let land = materials.add(land);
     let count = terrain.segments / TILE;
     for tz in 0..count {
         for tx in 0..count {
@@ -59,7 +66,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, canopy: &Canopy, library: &Li
     }
     let bank = materials.add(ground_material(
         library,
-        [Layer::Grass, Layer::Meadow, Layer::Gravel, Layer::Dirt],
+        [Layer::Grass, Layer::Meadow, Layer::Gravel, earth],
         [0.34, 0.27, 0.42, 0.3],
         1.0,
         1.0,
@@ -76,7 +83,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, canopy: &Canopy, library: &Li
     );
     far.extension.settings.options.z = 1.0;
     let far = materials.add(far);
-    for mesh in horizon(terrain, track.land.as_ref()) {
+    for mesh in horizon(terrain, far_seed(track, terrain), track.land.as_ref()) {
         commands.spawn((Level, Mesh3d(meshes.add(mesh)), MeshMaterial3d(far.clone()), bevy::light::NotShadowCaster));
     }
 }
@@ -125,7 +132,6 @@ fn embankments(track: &Track, terrain: &Terrain, canopy: &Canopy) -> Vec<Mesh> {
                 previous = None;
                 continue;
             }
-            let f = track.frame(t);
             let base = s.vertices.len() as u32;
             for &c in &columns {
                 let (edge, drop) = if c <= 0.0 {
@@ -208,20 +214,24 @@ pub fn horizon_height(seed: i32, size: f32, land: Option<&Crossing>, x: f32, z: 
     let hills = (fbm(x / 420.0, z / 420.0, seed + 201, 5) * 0.5 + 0.5).powf(1.5) * 120.0;
     let range = smoothstep(-0.3, 0.4, fbm(x / 3600.0, z / 3600.0, seed + 203, 2));
     let foot = smoothstep(1300.0, 5400.0, r);
-    let mountains = if foot > 0.0 { ridges(x, z, seed + 202).powf(1.12) * 2300.0 * foot * lerp(0.35, 1.0, range) } else { 0.0 };
+    let mountains = if foot > 0.0 { ridges(x, z, seed + 202).powf(1.12) * 2150.0 * foot * lerp(0.35, 1.0, range) * lerp(0.50, 1.18, smoothstep(-0.28, 0.30, fbm(x / 1450.0, z / 1450.0, seed + 207, 2))) } else { 0.0 };
     match land {
         // An island has the open sea on one side
-        Some(land) => land.outer(x, z) + (smoothstep(0.0, 700.0, d) * hills + mountains) * land.inland(x, z),
+        Some(land) => land.outer(x, z) + (smoothstep(0.0, 700.0, d) * hills + mountains) * land.inland(x, z) + land.islands(x, z) * 1.05,
         None => OUTER_Y + smoothstep(0.0, 700.0, d) * hills + mountains,
     }
 }
 
+/// Each circuit has its own summits on the horizon
+pub fn far_seed(track: &Track, terrain: &Terrain) -> i32 {
+    terrain.seed + (track.spec.look() % 9973) as i32
+}
+
 /// Rings of quads widening from the edge of the terrain to the horizon, cut into sectors
-fn horizon(terrain: &Terrain, land: Option<&Crossing>) -> Vec<Mesh> {
+fn horizon(terrain: &Terrain, seed: i32, land: Option<&Crossing>) -> Vec<Mesh> {
     const RINGS: usize = 280;
     const SIDE: usize = 320; // points per side of the square
     const SECTORS: usize = 16;
-    let seed = terrain.seed;
     let around = SIDE * 4;
     let size = terrain.size;
     let half = size / 2.0;

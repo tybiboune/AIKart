@@ -57,7 +57,7 @@ impl Script {
             elevation: get("--sun").and_then(|s| s.parse().ok()),
             times: get("--at").map(numbers).unwrap_or(vec![8.0]),
             kart: get("--kart").and_then(|s| s.parse().ok()).unwrap_or(0),
-            distance: get("--distance").and_then(|s| s.parse().ok()).unwrap_or(5.4),
+            distance: get("--distance").and_then(|s| s.parse().ok()).unwrap_or(5.0),
             eyes: get("--eye").map(|s| s.split('/').filter_map(|v| numbers(v.into()).try_into().ok()).collect()).unwrap_or_default(),
             looks: get("--look").map(|s| s.split('/').filter_map(|v| numbers(v.into()).try_into().ok()).collect()).unwrap_or_default(),
             ui: get("--ui"),
@@ -279,12 +279,28 @@ fn is_moment(script: &Script, world: &aikart_sim::world::World) -> bool {
         Some("paroi") => world.track.cliff(b.t).0 >= 1.0 && world.track.cliff(aikart_sim::track::wrap(b.t + 45.0 / world.track.length)).0 >= 1.0,
         Some("rue3") => along_street(world, b.t).is_some_and(|f| (0.08..0.15).contains(&f)),
         Some("rue2") => along_street(world, b.t).is_some_and(|f| (0.5..0.6).contains(&f)),
+        // On the coast road: above the harbour, then along the rock
+        Some("corniche") => harbour(world, b.pos).is_some_and(|d| (112.0..140.0).contains(&d)),
+        // A dozen metres inside
+        Some("tunnel") => world.track.tunnels.iter().any(|s| (0.0..12.0).contains(&(aikart_sim::track::wrap(b.t - s.start + 26.0 / world.track.length) * world.track.length))),
+        // In the heart of it, between the lanterns
+        Some("voute") => world.track.tunnels.iter().any(|s| (0.0..12.0).contains(&(aikart_sim::track::wrap(b.t - s.start + 1.0 / world.track.length) * world.track.length))),
+        Some("port") => harbour(world, b.pos).is_some_and(|d| (30.0..60.0).contains(&d)),
+        // Out in the open, at full speed, neither rock nor roof over the next hundred metres
+        Some("ouvert") => b.vel.length() > 20.0 && !b.airborne && (0..11).all(|k| { let t = aikart_sim::track::wrap(b.t + k as f32 * 13.0 / world.track.length); !world.track.in_tunnel(t) && world.track.street_level(t) <= 0.0 }),
         Some("derapage") => b.drift != 0.0 && b.drift_level >= 1 && !b.airborne,
         Some("figure") => (0.15..0.4).contains(&b.trick),
         Some("turbo") => (0.2..0.5).contains(&b.mini_turbo) && b.drift == 0.0,
         Some("aspiration") => b.draft > 0.75,
         _ => true,
     }
+}
+
+/// Metres before the road reaches the jetty of the harbour
+fn harbour(world: &aikart_sim::world::World, p: Vec3) -> Option<f32> {
+    let (foot, _, from) = world.track.land.as_ref()?.harbour()?;
+    let d = Vec2::new(p.x, p.z) - foot;
+    (d.length() < 200.0).then(|| d.dot(from))
 }
 
 /// How far along a street this place of the circuit is, 0..1

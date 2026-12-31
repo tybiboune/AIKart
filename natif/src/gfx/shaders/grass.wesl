@@ -120,10 +120,10 @@ fn grow(origin: vec3<f32>, local: vec2<f32>, uv: vec2<f32>, random: vec4<f32>, t
     // Seen from afar the meadow is lit as one surface
     out.normal = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.35 + far * 0.5));
 
-    let dry = step(0.86 - tall * 0.12, random.x);
+    let dry = step(0.86 - tall * 0.12 - settings.climate.season.x * 0.16 - settings.climate.season.y * 0.30, random.x);
     let green = mix(vec3(0.045, 0.105, 0.012), vec3(0.115, 0.195, 0.028), random.z * 0.6 + tall * 0.35);
     let straw = vec3(0.34, 0.265, 0.11);
-    var tint = mix(green, straw, dry * 0.8) * meadow_tint(fine, broad);
+    var tint = mix(green, straw, dry * 0.8) * meadow_tint(fine, broad, settings.climate.season);
     // Seed heads on the tall ones
     tint = mix(tint, vec3(0.36, 0.28, 0.13), smoothstep(0.75, 1.0, t) * tall * step(0.5, random.y) * 0.75);
     tint *= mix(0.30, 1.18, t);

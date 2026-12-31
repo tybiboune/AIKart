@@ -8,7 +8,7 @@ import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_view_bindings::globals;
 @if(PREPASS_PIPELINE)
 import bevy_render::globals::Globals;
-import package::gfx::shaders::common::{Climate, hash21, hash22, tangent_normal, soak, glint, glitter};
+import package::gfx::shaders::common::{Climate, hash21, hash22, tangent_normal, soak, glint, glitter, sink, overshadow};
 
 @if(PREPASS_PIPELINE)
 import bevy_pbr::{prepass::io::{VertexOutput, FragmentOutput}, deferred::functions::deferred_output};
@@ -50,6 +50,10 @@ const PATCH_BROWN = 13;
 const MATT = 14;
 const SNOW = 15;
 const ICE = 16;
+const FLAME = 17;
+const PAVING = 18;
+const DRESSED = 19;
+const VAULT = 20;
 
 /// The room behind a pane: a box seen through the window, whatever the angle
 fn room(pane: vec2<f32>, ray: vec3<f32>, id: f32, stained: f32) -> vec3<f32> {
@@ -99,6 +103,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let n = normalize(in.world_normal);
     let kind = i32(in.color.a + 0.5);
     let night = settings.climate.wind.w;
+    // Under a dark sky people light their lamps before the evening
+    let gloom = (1.0 - night) * (1.0 - settings.climate.sun.w) * smoothstep(0.05, 0.35, max(settings.climate.ground.w, max(settings.climate.wind.z, settings.climate.ground.y)));
     let wet = settings.climate.ground.x;
     let tint = in.color.rgb;
 
@@ -117,12 +123,42 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     var layer = 8u;
     var scale = 0.4;
-    if kind == STONE { layer = 9u; scale = 0.36; }
+    if kind == STONE { layer = 9u; scale = 0.42; }
+    if kind == PAVING { layer = 16u; scale = 0.5; }
+    if kind == DRESSED { layer = 18u; scale = 0.8; }
     if kind == TILES { layer = 10u; scale = 0.5; }
     if kind == WOOD { layer = 11u; scale = 0.55; }
     if kind == GRAVEL { layer = 5u; scale = 0.4; }
     if kind == ASPHALT { layer = 4u; scale = 0.3; }
-    let uv = in.uv * scale;
+    if kind == VAULT { layer = 9u; scale = 0.30; }
+    var uv = in.uv * scale;
+    // Thickness of the relief, in metres
+    var thick = 0.0;
+    if kind == VAULT { thick = 0.17; }
+    if kind == STONE { thick = 0.11; }
+    if kind == PAVING { thick = 0.055; }
+    if kind == TILES { thick = 0.075; }
+    if kind == GRAVEL { thick = 0.05; }
+    if kind == DRESSED { thick = 0.03; }
+    if kind == WOOD { thick = 0.025; }
+    let far = length(view.world_position - p);
+    thick *= smoothstep(42.0, 24.0, far);
+    var lit = 1.0;
+    var deep = 0.0;
+    if thick > 0.001 {
+        // The stones stand out of their joints: the eye looks past the near ones
+        let eye = normalize(view.world_position - p);
+        let slant = vec3(dot(eye, t), dot(eye, b), max(dot(eye, n), 0.18));
+        let run = slant.xy / slant.z * thick * scale;
+        deep = sink(albedo_maps, albedo_sampler, uv, layer, s1 * scale * mip, s2 * scale * mip, run, select(8, 14, far < 14.0));
+        uv -= run * deep;
+        let sun = settings.climate.sun;
+        let up = dot(sun.xyz, n);
+        if up > 0.05 && sun.w > 0.1 && kind != VAULT {
+            let slide = vec2(dot(sun.xyz, t), dot(sun.xyz, b)) / max(up, 0.22) * thick * scale;
+            lit = mix(1.0, overshadow(albedo_maps, albedo_sampler, uv, layer, s1 * scale * mip, s2 * scale * mip, slide, deep), sun.w * (1.0 - night) * smoothstep(0.05, 0.2, up) * smoothstep(42.0, 24.0, far));
+        }
+    }
     let texel = textureSampleGrad(albedo_maps, albedo_sampler, uv, layer, s1 * scale * mip, s2 * scale * mip);
     let surface = textureSampleGrad(surface_maps, albedo_sampler, uv, layer, s1 * scale * mip, s2 * scale * mip);
 
@@ -134,21 +170,36 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var tn = vec3(0.0, 0.0, 1.0);
     var glow = vec3(0.0);
     var porosity = 0.3;
-    if kind == PLASTER || kind == STONE || kind == TILES || kind == WOOD || kind == GRAVEL || kind == ASPHALT {
+    if kind == PLASTER || kind == STONE || kind == PAVING || kind == DRESSED || kind == VAULT || kind == TILES || kind == WOOD || kind == GRAVEL || kind == ASPHALT {
         color = tint * texel.rgb;
         rough = surface.b;
         ao = surface.a;
         tn = tangent_normal(surface);
         porosity = 0.8;
+        // The bottom of the joints is dark, and the stones shade each other
+        let relief = smoothstep(0.001, 0.02, thick);
+        color *= mix(1.0, mix(1.10, 0.50, smoothstep(0.25, 0.85, deep)) * mix(0.42, 1.0, lit), relief);
+        tn = normalize(vec3(tn.xy * mix(1.0, 1.35, relief), tn.z));
         // Weather: every wall is a little different from one place to the next
         color *= 0.86 + broad.x * 0.28;
     }
-    if kind == PLASTER || kind == STONE {
+    if kind == PLASTER || kind == STONE || kind == DRESSED {
         // Damp foot, and long streaks of rain
         let damp = smoothstep(1.1, 0.0, in.uv.y + (fine.x - 0.5) * 0.9);
         color = mix(color, color * vec3(0.52, 0.50, 0.42), damp * 0.7);
         let streak = smoothstep(0.52, 0.8, textureSample(noise_map, noise_sampler, vec2(in.uv.x / 2.3, in.uv.y / 40.0)).z);
-        color *= 1.0 - streak * 0.22;
+        color *= 1.0 - streak * 0.10;
+    }
+    if kind == VAULT {
+        // Dark joints, stones of several quarries, and water that seeps down the wall
+        color *= mix(0.55, 1.06, smoothstep(0.15, 0.62, texel.a));
+        let quarry = textureSample(noise_map, noise_sampler, in.uv / 5.3);
+        color *= mix(vec3(1.06, 0.95, 0.82), vec3(0.72, 0.78, 0.86), smoothstep(0.35, 0.65, quarry.x)) * (0.66 + quarry.y * 0.60);
+        // (from the springing down: at the crown it would draw rings)
+        let seep = smoothstep(0.56, 0.74, textureSample(noise_map, noise_sampler, vec2(in.uv.x / 7.0, in.uv.y / 38.0)).y + (fine.x - 0.5) * 0.30) * smoothstep(0.55, 0.15, -n.y);
+        color *= 1.0 - 0.45 * seep;
+        rough = mix(rough, 0.24, seep * 0.85);
+        tn = normalize(vec3(tn.xy * 1.7, tn.z));
     }
     if kind == TILES {
         color *= 0.8 + fine.y * 0.4;
@@ -171,7 +222,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         reflectance = 0.3;
     }
     if kind == LAMP {
-        glow = tint * vec3(1.0, 0.60, 0.24) * mix(0.0, 95.0, night);
+        glow = tint * vec3(1.0, 0.60, 0.24) * (95.0 * night + 6500.0 * gloom);
+        color = vec3(0.7);
+        rough = 0.3;
+    }
+    if kind == FLAME {
+        // Frosted panes: bright around the flame, amber towards the iron
+        let heart = exp(-dot(in.uv, in.uv) * 90.0);
+        glow = tint * mix(vec3(1.0, 0.50, 0.15), vec3(1.0, 0.80, 0.46), heart) * (0.20 + 0.95 * heart) * mix(21000.0, 95.0, night);
         color = vec3(0.7);
         rough = 0.3;
     }
@@ -194,13 +252,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let lead = smoothstep(0.06, 0.1, min(fract(in.uv.x * 7.0), fract(in.uv.y * 5.0)));
             let hues = array(vec3(0.55, 0.04, 0.03), vec3(0.04, 0.10, 0.50), vec3(0.62, 0.38, 0.04), vec3(0.05, 0.32, 0.12));
             color = hues[i32(h * 3.99)] * 0.35 * lead;
-            glow = hues[i32(h * 3.99)] * lead * 4.0 * night * tint.g;
+            glow = hues[i32(h * 3.99)] * lead * (4.0 * night + 240.0 * gloom) * tint.g;
         } else {
             let ray = vec3(dot(-to_eye, t), dot(-to_eye, b), dot(-to_eye, -n));
             let inside = room(in.uv, normalize(ray), tint.r, 0.0);
             color = inside * 0.10;
             let warm = mix(vec3(1.0, 0.34, 0.06), vec3(1.0, 0.50, 0.15), fract(tint.r * 5.7));
-            glow = inside * warm * 10.0 * night * tint.g;
+            glow = inside * warm * (10.0 * night + 620.0 * gloom) * tint.g;
         }
     }
 
@@ -210,7 +268,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // Snow on the roofs, the sills and the ledges
     let settle = settings.climate.ground.y;
     var crystal = vec4(n, 0.0);
-    if settle > 0.001 && kind != LAMP && kind != GLASS && kind != TAIL && (kind < PATCH_BLACK || kind == MATT) {
+    if settle > 0.001 && kind != LAMP && kind != GLASS && kind != TAIL && (kind < PATCH_BLACK || kind == MATT || kind == PAVING || kind == DRESSED) {
         var snow = smoothstep(0.0, 0.3, settle * 1.3 - (1.0 - smoothstep(0.30, 0.70, n.y)) * 1.35 - fine.x * 0.25);
         // The green of the garden is dull in the cold
         if kind == MATT {
@@ -260,7 +318,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.emissive = vec4(glow * view.exposure, 0.0);
     pbr_input.N = normalize(mix(t * tn.x + b * tn.y + n * tn.z, crystal.xyz, crystal.w));
     // Wet pavement
-    if wet > 0.02 && n.y > 0.8 && kind == STONE && settings.glints[1].w > 0.0 {
+    if wet > 0.02 && n.y > 0.8 && (kind == STONE || kind == PAVING) && settings.glints[1].w > 0.0 {
         let eye = normalize(view.world_position - p);
         let ground = normalize(mix(n, pbr_input.N, 0.4));
         let r = mix(0.4, 0.2, smoothstep(0.35, 0.7, fine.x * 0.6 + ao * 0.4));

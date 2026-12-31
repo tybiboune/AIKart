@@ -23,6 +23,10 @@ pub struct Look {
     pub darker: f32,
     pub saturation: f32,
     pub contrast: f32,
+    /// Black point, white point and colour of the finished picture
+    pub black: f32,
+    pub white: f32,
+    pub colour: f32,
     pub warmth: f32,
     /// Thickness of the air, 1 on Earth: a thin air has a deep sky and clear distances
     pub air: f32,
@@ -33,13 +37,13 @@ pub struct Look {
 }
 impl Default for Look {
     fn default() -> Self {
-        Self { curve: 2.0, darker: 0.3, saturation: 1.35, contrast: 1.06, warmth: 0.0, air: 0.6, filter: 0.45, fill: 5.5 }
+        Self { curve: 2.0, darker: 0.42, saturation: 1.27, contrast: 1.4, black: 0.108, white: 0.88, colour: 0.92, warmth: 0.0, air: 0.6, filter: 0.25, fill: 3.8 }
     }
 }
 impl Look {
     pub fn from_values(v: [f32; 8]) -> Self {
         let [curve, darker, saturation, contrast, warmth, air, filter, fill] = v;
-        Self { curve, darker, saturation, contrast, warmth, air, filter, fill }
+        Self { curve, darker, saturation, contrast, warmth, air, filter, fill, ..default() }
     }
     fn tone_curve(&self) -> Tonemapping {
         match self.curve as u32 {
@@ -58,6 +62,8 @@ pub struct Chase {
     position: Vec3,
     fov: f32,
     tunnel: f32,
+    /// In a street, under its lamps
+    street: f32,
     /// Lean into the bends, and its speed
     roll: f32,
     /// Sinks when the kart lands, then comes back
@@ -102,11 +108,11 @@ pub fn spawn(mut commands: Commands, script: Res<crate::capture::Script>, canvas
         ),
         (
             TemporalAntiAliasing::default(),
-            MotionBlur { shutter_angle: 0.08, samples: 7 },
+            MotionBlur { shutter_angle: 0.032, samples: 7 },
             Bloom { intensity: 0.12, ..Bloom::NATURAL },
             Tonemapping::AgX,
             DebandDither::Enabled,
-            super::lens::Lens::default(),
+            (super::lens::Lens::default(), super::lens::Print::default()),
             ColorGrading {
                 global: ColorGradingGlobal { exposure: 0.0, post_saturation: 1.18, ..default() },
                 shadows: ColorGradingSection { contrast: 1.05, saturation: 0.87, ..default() },
@@ -126,6 +132,7 @@ pub fn spawn(mut commands: Commands, script: Res<crate::capture::Script>, canvas
             "bloom" => c.remove::<Bloom>(),
             "ssao" => c.remove::<ScreenSpaceAmbientOcclusion>(),
             "ssr" => c.remove::<ScreenSpaceReflections>(),
+            "print" => c.remove::<super::lens::Print>(),
             "lens" => c.remove::<super::lens::Lens>(),
             "contact" => c.remove::<ContactShadows>(),
             "fog" => c.remove::<VolumetricFog>(),
@@ -195,8 +202,9 @@ pub fn chase(
     if !chase.ready || view.snap {
         chase.heading = flat;
         chase.position = pose.pos;
-        chase.fov = 62.0;
+        chase.fov = 54.0;
         chase.tunnel = inside;
+        chase.street = world.track.on_street(kart.body.t) as u32 as f32;
         chase.ready = true;
     }
     let ease = |rate: f32| 1.0 - (-rate * dt).exp();
@@ -221,7 +229,8 @@ pub fn chase(
     let follow = Vec3::new(ease(26.0), ease(11.0), ease(26.0));
     chase.position += (pose.pos - chase.position) * follow;
     chase.tunnel = lerp(chase.tunnel, inside, ease(3.0));
-    chase.fov = lerp(chase.fov, 60.0 + pace.min(1.2) * 11.0 + boost * 14.0, ease(6.0));
+    chase.street = lerp(chase.street, world.track.on_street(kart.body.t) as u32 as f32, ease(1.6));
+    chase.fov = lerp(chase.fov, 52.0 + pace.min(1.2) * 8.5 + boost * 14.0, ease(6.0));
 
     let distance = lerp(view.distance, 4.4, chase.tunnel) - boost * 0.7;
     let height = lerp(0.85 + view.distance * 0.25, 2.0, chase.tunnel);
@@ -249,19 +258,28 @@ pub fn chase(
     grading.global.temperature = look.warmth * (1.0 - daylight.night);
     // The shade keeps to greys instead of the blue of the sky
     grading.shadows.saturation = lerp(0.62, 0.87, daylight.night);
-    grading.shadows.contrast = look.contrast;
-    grading.midtones.contrast = look.contrast;
-    grading.highlights.contrast = lerp(1.0, look.contrast, 0.5);
+    // The contrast itself is given by the lens pass: here it would cut the shadows off to pure black
+    grading.shadows.contrast = 1.0;
+    grading.midtones.contrast = 1.0;
+    grading.highlights.contrast = 1.0;
     let curve = look.tone_curve();
     if **tone != curve {
         **tone = curve;
     }
     let dim = smoothstep(0.5, 1.0, world.weather.sky.cloud).max(super::sky::overcast(&world.weather.sky)) * 2.1;
-    exposure.ev100 = lerp(daylight.ev100 - dim * (1.0 - daylight.night), 11.2 - daylight.night * 6.4, chase.tunnel);
+    exposure.ev100 = lerp(daylight.ev100 - dim * (1.0 - daylight.night), 13.2 - daylight.night * 8.4, chase.tunnel);
     // The eye opens up in the shade of the trees
-    exposure.ev100 -= woods.as_ref().map_or(0.0, |w| w.depth) * 0.6 * (1.0 - daylight.night) * (1.0 - chase.tunnel);
+    exposure.ev100 -= woods.as_ref().map_or(0.0, |w| w.depth) * 0.22 * (1.0 - daylight.night) * (1.0 - chase.tunnel);
+    // The mist under the trees is luminous
+    exposure.ev100 -= world.weather.sky.fog * (1.0 - super::sky::overcast(&world.weather.sky)) * 0.32 * (1.0 - daylight.night) * (1.0 - chase.tunnel);
     exposure.ev100 += look.darker * (1.0 - daylight.night) * (1.0 - chase.tunnel);
+    // By night the eye closes a little among the lamps, and the sky stays deep
+    exposure.ev100 += chase.street * daylight.night * 1.15 * (1.0 - chase.tunnel);
+    // Snow sends back so much light that it would burn the picture
+    exposure.ev100 += world.weather.snow_cover * 0.36 * (1.0 - daylight.night) * (1.0 - chase.tunnel);
     let seen = haze.0 * exposure.exposure();
     fog.color = Color::linear_rgb(seen.x, seen.y, seen.z);
-    fog.falloff = FogFalloff::Exponential { density: haze.1 };
+    fog.falloff = FogFalloff::Exponential { density: haze.1 * (1.0 - 0.93 * chase.tunnel) };
+    fog.directional_light_color = Color::linear_rgba(haze.2.x, haze.2.y, haze.2.z, if haze.2.x > 0.0 { 1.0 } else { 0.0 });
+    fog.directional_light_exponent = 9.0;
 }

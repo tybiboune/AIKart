@@ -63,7 +63,9 @@ impl Terrain {
                     let base = if track.bridge[i] { track.lower_y[i] } else { track.samples[i].y };
                     let base = track.land.as_ref().and_then(|_| track.level_around(x, z)).unwrap_or(base);
                     let near = base - 0.6 + fbm(x * 0.04, z * 0.04, seed + 1, 2) * 1.2;
-                    let blend = smoothstep(half_width + 6.0, half_width + 65.0, distance);
+                    // On the corniche the bank drops straight into the sea
+                    let ledge = track.land.as_ref().map_or(0.0, |l| if distance < 70.0 && l.at_sea(x, z) { l.corniche_at(x, z) } else { 0.0 });
+                    let blend = smoothstep(half_width + lerp(6.0, 2.6, ledge), half_width + lerp(65.0, 10.5, ledge), distance);
                     let far = match &track.land {
                         _ if blend <= 0.0 => 0.0,
                         Some(land) => land.height(x, z),
@@ -82,7 +84,9 @@ impl Terrain {
                             let own = track.frame(track.locate(x, z).0).pos.y;
                             let shared = lerp(own, level + ROAD_LIFT, smoothstep(9.0, 22.0, distance));
                             let wanted = shared - STREET_DROP + fbm(x * 0.06, z * 0.06, seed + 9, 2) * 0.5 * smoothstep(10.0, 24.0, distance);
-                            h = lerp(h, wanted, street * (1.0 - smoothstep(STREET_REACH * 0.7, STREET_REACH + 18.0, distance)));
+                            // On the harbour side the quay ends at the water
+                            let quay = 1.0 - ledge * smoothstep(half_width + 4.5, half_width + 8.0, distance);
+                            h = lerp(h, wanted, quay * street * (1.0 - smoothstep(STREET_REACH * 0.7, STREET_REACH + 18.0, distance)));
                         }
                     }
                     if !track.cliffs.is_empty() && distance < 64.0 {

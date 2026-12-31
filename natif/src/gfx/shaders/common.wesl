@@ -4,10 +4,12 @@
 struct Climate {
     /// x: wetness, y: snow cover, z: puddle level, w: rain falling now
     ground: vec4<f32>,
-    /// xy: wind direction * strength, z: unused, w: night 0..1
+    /// xy: wind direction * strength, z: storm 0..1, w: night 0..1
     wind: vec4<f32>,
     /// xyz: towards the sun, w: how much of it comes through the clouds
     sun: vec4<f32>,
+    /// x: autumn, y: dry country of the south
+    season: vec4<f32>,
 }
 
 fn hash21(p: vec2<f32>) -> f32 {
@@ -22,12 +24,61 @@ fn hash22(p: vec2<f32>) -> vec2<f32> {
 }
 
 /// Colour cast of the vegetation at a place. The ground and the blades both use it, so that they match.
-fn meadow_tint(noise: vec4<f32>, broad: vec4<f32>) -> vec3<f32> {
+fn meadow_tint(noise: vec4<f32>, broad: vec4<f32>, season: vec4<f32>) -> vec3<f32> {
     let lush = smoothstep(0.35, 0.65, broad.x * 0.6 + noise.y * 0.4);
     let warm = smoothstep(0.45, 0.75, broad.y);
     var tint = mix(vec3(1.06, 1.0, 0.84), vec3(0.78, 0.92, 0.86), lush);
     tint = mix(tint, vec3(1.2, 1.04, 0.78), warm * 0.5);
+    // Autumn turns the grass to gold in patches, the south dries it
+    tint = mix(tint, mix(vec3(1.42, 1.02, 0.58), vec3(1.95, 1.12, 0.52), warm), season.x * (0.55 + 0.45 * smoothstep(0.35, 0.6, broad.z)));
+    tint = mix(tint, mix(vec3(1.62, 1.22, 0.92), vec3(2.35, 1.62, 1.12), warm), season.y * (0.60 + 0.40 * smoothstep(0.6, 0.35, broad.z)));
     return tint * (0.82 + noise.x * 0.36);
+}
+
+/// Where to read the noise that shapes the sky of a storm, seen in a direction
+fn storm_place(dir: vec3<f32>) -> vec2<f32> {
+    return dir.xz / (max(dir.y, 0.0) + 0.22) * 0.085 + 0.31;
+}
+/// Light of a stormy sky, as a share of the light of an even grey one: slate-blue decks, torn here and there by
+/// a cold white gap, mostly on the side of the sun. The clouds use it, and the wet road that mirrors them.
+/// `broad`, `fine`: noise at the place above, and at three times this place
+fn storm_sky(dir: vec3<f32>, broad: vec4<f32>, fine: vec4<f32>, sun: vec3<f32>) -> vec3<f32> {
+    let side = dot(normalize(dir.xz + vec2(0.0001)), normalize(sun.xz + vec2(0.0001)));
+    let shape = broad.x * 0.62 + fine.y * 0.38 + side * 0.075;
+    let gap = smoothstep(0.52, 0.70, shape);
+    let edge = smoothstep(0.42, 0.56, shape) * (1.0 - gap);
+    let folds = 0.62 + 0.9 * smoothstep(0.25, 0.75, fine.x * 0.6 + broad.z * 0.4);
+    let deck = vec3(0.135, 0.175, 0.245) * folds;
+    // Behind the hills the rain has already passed: a paler band
+    let low = pow(1.0 - saturate(dir.y), 9.0);
+    return deck + vec3(0.30, 0.36, 0.45) * edge * folds + vec3(2.5, 2.7, 2.95) * gap * (0.7 + fine.z * 0.6) + vec3(0.34, 0.41, 0.50) * low;
+}
+
+/// How deep the eye goes into a surface before it meets its relief: 0 at the top, 1 at the bottom of the joints.
+/// `run`: how far the picture slides between the two
+fn sink(maps: texture_2d_array<f32>, how: sampler, uv: vec2<f32>, layer: u32, dx: vec2<f32>, dy: vec2<f32>, run: vec2<f32>, steps: i32) -> f32 {
+    var last = 0.0;
+    var above = 1.0 - textureSampleGrad(maps, how, uv, layer, dx, dy).a;
+    for (var i = 1; i <= steps; i++) {
+        let level = f32(i) / f32(steps);
+        let gap = 1.0 - textureSampleGrad(maps, how, uv - run * level, layer, dx, dy).a - level;
+        if gap <= 0.0 { return mix(last, level, saturate(above / max(above - gap, 0.0001))); }
+        above = gap;
+        last = level;
+    }
+    return 1.0;
+}
+/// Shadow that the relief casts on itself: 1 in the light, 0 behind a taller neighbour.
+/// `run`: how far the light slides over the picture between the top and the bottom
+fn overshadow(maps: texture_2d_array<f32>, how: sampler, uv: vec2<f32>, layer: u32, dx: vec2<f32>, dy: vec2<f32>, run: vec2<f32>, deep: f32) -> f32 {
+    var hidden = 0.0;
+    for (var i = 1; i <= 5; i++) {
+        let up = f32(i) / 5.0;
+        let level = deep * (1.0 - up);
+        let top = 1.0 - textureSampleGrad(maps, how, uv + run * deep * up, layer, dx, dy).a;
+        hidden = max(hidden, (level - top) * (1.2 - up * 0.6));
+    }
+    return 1.0 - smoothstep(0.02, 0.20, hidden);
 }
 
 /// Unpacks normal xy + roughness + occlusion

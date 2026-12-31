@@ -21,6 +21,14 @@ pub const PATCH_BLACK: f32 = 12.0;
 pub const PATCH_BROWN: f32 = 13.0;
 /// Wool, cloth, rubber, skin
 pub const MATT: f32 = 14.0;
+/// A lamp that burns day and night, under a vault
+pub const FLAME: f32 = 17.0;
+/// Old paving stones
+pub const PAVING: f32 = 18.0;
+/// Dressed stone, with the marks of the tool
+pub const DRESSED: f32 = 19.0;
+/// Rough stones that stand out of the wall, inside a tunnel
+pub const VAULT: f32 = 20.0;
 
 pub fn hex(c: u32, kind: f32) -> Vec4 {
     Color::srgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8).to_linear().to_vec3().extend(kind)

@@ -100,6 +100,13 @@ pub struct LevelSpec {
     pub style: Option<Style>,
 }
 
+impl LevelSpec {
+    /// Seed of what is only seen: houses, trees, summits. Each circuit has its own, even when they share the seed of their rules
+    pub fn look(&self) -> u32 {
+        self.seed.wrapping_add(self.number.wrapping_mul(7919))
+    }
+}
+
 pub struct Track {
     pub spec: LevelSpec,
     pub style: Style,
@@ -271,8 +278,9 @@ impl Track {
     }
 
     /// Bridges over the rivers of the island, tunnels through its hills
-    fn cross(mut self, land: Crossing) -> Track {
+    fn cross(mut self, mut land: Crossing) -> Track {
         let n = self.samples.len();
+        land.carve_corniche(&self.samples);
         let ground: Vec<f32> = self.samples.iter().map(|p| land.height(p.x, p.z)).collect();
         let over = |i: usize| self.samples[i % n].y - ground[i % n];
         let mut bridge = vec![false; n];
@@ -336,7 +344,7 @@ impl Track {
             }
         }
         // Where the road climbs the massif, it is cut into the rock, on the side of the summit
-        let high: Vec<bool> = (0..n).map(|i| self.samples[i].y > 26.0 && self.fit_for_cliff(i)).collect();
+        let high: Vec<bool> = (0..n).map(|i| (self.samples[i].y > 26.0 || land.corniche_at(self.samples[i].x, self.samples[i].z) > 0.8) && self.fit_for_cliff(i)).collect();
         let mut i = 0;
         while i < n {
             let start = i;
@@ -508,11 +516,19 @@ impl Track {
             Some(0.0)
         } else if self.on_street(t) {
             Some(PAVEMENT)
-        } else if self.cliff(t).0 > 0.0 {
+        } else if self.cliff(t).0 > 0.0 || self.coastal(t) {
             Some(SHOULDER_WIDTH + 0.2)
         } else {
             None
         }
+    }
+
+    /// Along the sea, with a low wall above the water
+    pub fn coastal(&self, t: f32) -> bool {
+        self.land.as_ref().is_some_and(|l| {
+            let p = self.samples[self.index(t) % self.samples.len()];
+            l.corniche_at(p.x, p.z) >= 0.55
+        })
     }
 
     /// Side of the square map

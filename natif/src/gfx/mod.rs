@@ -2,12 +2,16 @@
 
 pub mod boards;
 pub mod camera;
+pub mod coast;
+pub mod lake;
 pub mod country;
+pub mod feet;
 pub mod fx;
 pub mod kart;
 pub mod land;
 pub mod lens;
 pub mod life;
+pub mod market;
 pub mod masonry;
 pub mod materials;
 pub mod nursery;
@@ -20,10 +24,13 @@ pub mod shafts;
 pub mod shape;
 pub mod glints;
 pub mod rock;
+pub mod season;
+pub mod sight;
 pub mod site;
 pub mod street;
 pub mod sky;
 pub mod textures;
+pub mod tunnel;
 pub mod village;
 pub mod winter;
 
@@ -47,6 +54,38 @@ pub struct Library {
     /// The same leaves in winter
     pub frosted: Handle<Image>,
     pub frosted_surface: Handle<Image>,
+    pub south: Handle<Image>,
+    pub south_surface: Handle<Image>,
+    pub floor: Handle<Image>,
+    pub floor_surface: Handle<Image>,
+    pub flowers: Handle<Image>,
+    pub flowers_surface: Handle<Image>,
+    pub skirt: Handle<Image>,
+    pub skirt_surface: Handle<Image>,
+    pub walls: Handle<Image>,
+    pub walls_surface: Handle<Image>,
+    pub autumn: Handle<Image>,
+    pub autumn_surface: Handle<Image>,
+    pub provence: Handle<Image>,
+    pub provence_surface: Handle<Image>,
+    pub crops: Handle<Image>,
+    pub crops_surface: Handle<Image>,
+    pub alpine: Handle<Image>,
+    pub alpine_surface: Handle<Image>,
+    pub animals: Handle<Image>,
+    pub animals_surface: Handle<Image>,
+    pub dead_leaves: Handle<Image>,
+    pub dead_leaves_surface: Handle<Image>,
+    pub fronts: Handle<Image>,
+    pub fronts_surface: Handle<Image>,
+    pub market: Handle<Image>,
+    pub market_surface: Handle<Image>,
+    pub linen: Handle<Image>,
+    pub linen_surface: Handle<Image>,
+    pub pine: Handle<Image>,
+    pub pine_surface: Handle<Image>,
+    pub fir: Handle<Image>,
+    pub fir_surface: Handle<Image>,
     pub bark: Handle<Image>,
     pub bark_surface: Handle<Image>,
     pub mossy: Handle<Image>,
@@ -71,6 +110,38 @@ impl FromWorld for Library {
             foliage_surface: images.add(set.foliage_surface),
             frosted: images.add(set.frosted),
             frosted_surface: images.add(set.frosted_surface),
+            south: images.add(set.south),
+            south_surface: images.add(set.south_surface),
+            floor: images.add(set.floor),
+            floor_surface: images.add(set.floor_surface),
+            flowers: images.add(set.flowers),
+            flowers_surface: images.add(set.flowers_surface),
+            skirt: images.add(set.skirt),
+            skirt_surface: images.add(set.skirt_surface),
+            walls: images.add(set.walls),
+            walls_surface: images.add(set.walls_surface),
+            autumn: images.add(set.autumn),
+            autumn_surface: images.add(set.autumn_surface),
+            provence: images.add(set.provence),
+            provence_surface: images.add(set.provence_surface),
+            crops: images.add(set.crops),
+            crops_surface: images.add(set.crops_surface),
+            alpine: images.add(set.alpine),
+            alpine_surface: images.add(set.alpine_surface),
+            animals: images.add(set.animals),
+            animals_surface: images.add(set.animals_surface),
+            dead_leaves: images.add(set.dead_leaves),
+            dead_leaves_surface: images.add(set.dead_leaves_surface),
+            fronts: images.add(set.fronts),
+            fronts_surface: images.add(set.fronts_surface),
+            market: images.add(set.market),
+            market_surface: images.add(set.market_surface),
+            linen: images.add(set.linen),
+            linen_surface: images.add(set.linen_surface),
+            pine: images.add(set.pine),
+            pine_surface: images.add(set.pine_surface),
+            fir: images.add(set.fir),
+            fir_surface: images.add(set.fir_surface),
             bark: images.add(set.bark),
             bark_surface: images.add(set.bark_surface),
             mossy: images.add(set.mossy),
@@ -87,7 +158,7 @@ impl FromWorld for Library {
 pub struct WorldClimate(pub Climate);
 /// Rain and snow between the eye and the distance: colour (cd/m2) and density (1/m)
 #[derive(Resource, Default)]
-pub struct Haze(pub Vec3, pub f32);
+pub struct Haze(pub Vec3, pub f32, /** glow around the sun, as a part of its light */ pub Vec3);
 
 pub struct GraphicsPlugin;
 impl Plugin for GraphicsPlugin {
@@ -105,7 +176,9 @@ impl Plugin for GraphicsPlugin {
         bevy::asset::embedded_asset!(app, "shaders/water.wesl");
         bevy::asset::embedded_asset!(app, "shaders/foliage.wesl");
         bevy::asset::embedded_asset!(app, "shaders/lens.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/print.wesl");
         app.add_plugins(bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin::<lens::Lens>::default());
+        app.add_plugins(bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin::<lens::Print>::default());
         let shaders = Shaders::default();
         if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
             // A block of meshes that grows exists twice for a moment: small blocks keep that affordable
@@ -141,14 +214,14 @@ impl Plugin for GraphicsPlugin {
                 MaterialPlugin::<sky::CloudMaterial>::default(),
             ))
             .add_systems(Update, sky::clear_sky.run_if(|s: Res<crate::capture::Script>| s.off.iter().any(|o| o == "clouds")))
-            .add_systems(Update, (spare_reflections, lens::update.after(camera::chase), glints::update.after(camera::chase), shafts::update.after(sky::follow_weather), camera::keep_sky_light.after(sky::follow_weather)))
+            .add_systems(Update, (spare_reflections, lens::update.after(camera::chase), lens::develop.after(camera::chase), glints::update.after(camera::chase), shafts::update.after(sky::follow_weather), season::fly.after(camera::chase), camera::keep_sky_light.after(sky::follow_weather)))
             .add_systems(Startup, (prepare, camera::spawn, fx::setup).chain())
             .add_systems(
                 Update,
                 (
                     build_level.run_if(resource_exists::<Race>),
                     redress.run_if(resource_exists_and_changed::<Redress>),
-                    (kart::pose, kart::cast, camera::chase, plants::mow, nursery::tend, sky::follow_weather, props::animate, powers::animate, life::animate, village::animate, village::furnish, country::vehicles, country::creatures, fx::update).chain(),
+                    ((kart::pose, kart::dull).chain(), kart::cast, camera::chase, plants::mow, nursery::tend, sky::follow_weather, props::animate, powers::animate, life::animate, village::animate, village::furnish, country::vehicles, country::creatures, coast::rock, fx::update).chain(),
                     (weather_materials::<GroundMaterial>, weather_materials::<RoadMaterial>, weather_materials::<GrassMaterial>, weather_materials::<WaterMaterial>, weather_materials::<FoliageMaterial>, weather_materials::<BuildingMaterial>),
                 )
                     .chain()
@@ -221,17 +294,19 @@ fn build_level(
     let start = std::time::Instant::now();
     let on = |part: &str| !script.off.iter().any(|o| o == part);
     let race = race.bypass_change_detection();
-    let site = site::Site::plan(race);
+    let sight = sight::Sight::new(&race.world.track, &race.world.terrain);
+    let site = site::Site::plan(race, &sight);
     let masonry = buildings.add(village::building_material(&library));
-    let grove = plants::plan(race, &site);
+    let grove = plants::plan(race, &site, &sight);
     let woods = grove.passages.clone();
     commands.insert_resource(plants::Passages { list: woods.clone(), depth: 0.0 });
-    land::spawn(&mut commands, &race, &grove.canopy, &library, &mut meshes, &mut grounds);
+    land::spawn(&mut commands, &race, &grove.floor, &library, &mut meshes, &mut grounds);
     if on("road") {
-        road::spawn(&mut commands, &race, &library, &mut meshes, &mut images, &mut roads, &mut grounds, &mut standard);
+        road::spawn(&mut commands, &race, &library, &mut meshes, &mut images, &mut roads, &mut grounds, &mut standard, &masonry);
     }
     commands.remove_resource::<nursery::Nursery>();
     if on("plants") {
+        season::spawn(&mut commands, &race, &sight, &grove.fields, &library, &mut meshes, &mut foliage);
         plants::spawn(&mut commands, &race, &site, grove, &library, &mut meshes, &mut images, &mut foliage, &mut grass, &mut water, &mut grounds);
     }
     if on("props") {
@@ -242,6 +317,11 @@ fn build_level(
     }
     if on("village") {
         village::spawn(&mut commands, &race, &site, &mut meshes, &masonry);
+        market::spawn(&mut commands, &race, &site, &library, &mut meshes, &mut foliage);
+    }
+    if on("coast") {
+        coast::spawn(&mut commands, &race, &site.clear, &mut meshes, &masonry);
+        lake::spawn(&mut commands, &race, &site.clear, &mut meshes, &masonry);
     }
     commands.remove_resource::<country::Traffic>();
     if on("country") && !race.world.track.arena {

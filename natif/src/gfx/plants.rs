@@ -4,8 +4,9 @@ use super::land::ground_material;
 use super::materials::*;
 use super::nursery::{melt, Kit, Nursery};
 use super::shape::{Shape, Vertex};
+use super::feet::{bed, dress, perch, skirt, verge, Perch, Soil};
 use super::grove::{fern, fork, limb, root, trunk, Canopy, Crown};
-use super::textures::{clamp_sampler, foliage_cell, Layer};
+use super::textures::{clamp_sampler, flower_cell, foliage_cell, Layer};
 use super::Library;
 use crate::game::{Level, Race};
 use aikart_sim::noise::{fbm, smoothstep};
@@ -27,6 +28,10 @@ pub enum Species {
     Birch,
     Fir,
     Bush,
+    /// The south: umbrella pines, cypresses, and bushes in flower
+    Pine,
+    Cypress,
+    Oleander,
 }
 /// Meshes of a tree at three distances: wood, leaves
 struct Grown {
@@ -36,7 +41,7 @@ struct Grown {
 }
 
 /// A spray of leaves: two crossed cards, whose normals follow the round shape of the crown
-fn spray(out: &mut Shape, at: Vec3, dir: Vec3, size: f32, cell: Vec2, crown: Vec3, radius: f32, rng: &mut Rng, cards: usize) {
+fn spray(out: &mut Shape, at: Vec3, dir: Vec3, size: f32, uv: Rect, crown: Vec3, radius: f32, rng: &mut Rng, cards: usize) {
     let dir = dir.normalize_or(Vec3::Y);
     let spin = rng.f() * TAU;
     let phase = rng.f();
@@ -44,7 +49,6 @@ fn spray(out: &mut Shape, at: Vec3, dir: Vec3, size: f32, cell: Vec2, crown: Vec
     for k in 0..cards {
         let around = Quat::from_axis_angle(dir, spin + k as f32 * PI / cards as f32);
         let side = around * dir.any_orthonormal_vector();
-        let uv = foliage_cell(cell);
         let droop = Vec3::Y * -0.12 * size;
         let corners = [
             (at - side * size * 0.5, Vec2::new(uv.min.x, uv.max.y), 0.35),
@@ -73,11 +77,11 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
             let r = height * rng.range(0.036, 0.046);
             // Short bole, then great boughs that carry the crown
             let split = height * rng.range(0.27, 0.36);
-            let lean = Vec3::new(rng.centered(), 0.0, rng.centered()) * height * 0.07;
+            let lean = Vec3::new(rng.centered(), 0.0, rng.centered()).normalize_or(Vec3::X) * height * rng.range(0.02, 0.11);
             let bole: Vec<Vec3> = (0..=5)
                 .map(|k| {
                     let f = k as f32 / 5.0;
-                    lean * f * f + Vec3::new(rng.centered(), 0.0, rng.centered()) * 0.16 * f + Vec3::Y * split * 1.25 * f
+                    lean * f * (0.35 + 0.65 * f) + Vec3::new(rng.centered(), 0.0, rng.centered()) * 0.62 * (f * (1.6 - f)) + Vec3::Y * split * 1.25 * f
                 })
                 .collect();
             let turn = rng.f() * TAU;
@@ -121,7 +125,7 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
                 let dir = (*d + (*p - centre).normalize_or(Vec3::Y) * 0.55 - Vec3::Y * 0.12).normalize_or(Vec3::Y);
                 // One tree in four is a beech
                 let cell = if seed / 17 % 4 == 3 && !bare { Vec2::new(2.0, 1.0) } else { Vec2::ZERO };
-                spray(&mut leaves, *p - dir * size * 0.3, dir, size, cell, centre, radius, &mut rng, cards);
+                spray(&mut leaves, *p - dir * size * 0.3, dir, size, foliage_cell(cell), centre, radius, &mut rng, cards);
             }
             Grown { wood, leaves, height }
         }
@@ -131,8 +135,14 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
             let clear = height * 0.28;
             let crown_radius = height * 0.24;
             let crown = Vec3::Y * (clear + (height - clear) * 0.52);
-            let wobble = |rng: &mut Rng, y: f32| Vec3::new(rng.centered() * 0.5, y, rng.centered() * 0.5) * Vec3::new(y / height, 1.0, y / height);
+            // It grew towards the light, then straightened up
+            let side = Vec3::new(rng.centered(), 0.0, rng.centered()).normalize_or(Vec3::X) * height * rng.range(0.05, 0.15);
+            let wobble = |rng: &mut Rng, y: f32| {
+                let f = y / height;
+                Vec3::new(rng.centered() * 1.2 * f.sqrt(), y, rng.centered() * 1.2 * f.sqrt()) * Vec3::new((f * 3.0).min(1.0), 1.0, (f * 3.0).min(1.0)) + side * (f * PI * 0.62).sin()
+            };
             let trunk: Vec<Vec3> = (0..=6).map(|k| wobble(&mut rng, k as f32 / 6.0 * height * 0.9)).collect();
+            let crown = trunk[4].with_y(crown.y);
             let r = height * 0.017;
             let roots: Vec<f32> = (0..5).map(|k| (k as f32 + rng.f()) / 5.0 * TAU).collect();
             super::grove::trunk(&mut wood, &trunk, r * 1.25, r * 0.16, 0.8, &roots, sides, seed as i32);
@@ -162,7 +172,7 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
                     let at = on + scatter * crown_radius * 0.34;
                     let dir = out * 0.8 + Vec3::new(rng.centered(), 0.35 + if birch { -0.5 } else { 0.0 }, rng.centered());
                     let size = height * if birch { 0.115 } else { 0.165 } * rng.range(0.8, 1.2) * scale;
-                    spray(&mut leaves, at - dir.normalize() * size * 0.35, dir, size, cell, crown, crown_radius, &mut rng, cards);
+                    spray(&mut leaves, at - dir.normalize() * size * 0.35, dir, size, foliage_cell(cell), crown, crown_radius, &mut rng, cards);
                 }
             }
             Grown { wood, leaves, height }
@@ -171,7 +181,13 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
             let height = rng.range(9.0, 14.0);
             let r = height * 0.021;
             let roots: Vec<f32> = (0..5).map(|k| (k as f32 + rng.f() * 0.7) / 5.0 * TAU).collect();
-            trunk(&mut wood, &[Vec3::ZERO, Vec3::Y * height * 0.5, Vec3::Y * height * 0.97], r, r * 0.12, 0.9, &roots, sides, seed as i32);
+            // Pushed aside by the snow when it was young, it found the vertical again
+            let side = Vec3::new(rng.centered(), 0.0, rng.centered()).normalize_or(Vec3::X) * height * rng.range(0.015, 0.06);
+            let swing = Vec3::new(-side.z, 0.0, side.x) * 0.5;
+            let stem = |f: f32| side * (f * PI * 0.75).sin() + swing * (f * TAU * 0.8).sin() * f + Vec3::Y * height * 0.97 * f;
+            trunk(&mut wood, &(0..=7).map(|k| stem(k as f32 / 7.0)).collect::<Vec<_>>(), r, r * 0.12, 0.9, &roots, sides, seed as i32);
+            // One side has less light than the other
+            let (poor, loss) = (rng.f() * TAU, rng.range(0.1, 0.34));
             let whorls = [24, 17, 12][detail];
             for w in 0..whorls {
                 let f = w as f32 / whorls as f32;
@@ -181,12 +197,12 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
                 let turn = rng.f() * TAU;
                 for k in 0..count {
                     let a = turn + k as f32 / count as f32 * TAU + rng.centered() * 0.3;
-                    let len = reach * rng.range(0.82, 1.15);
+                    let len = reach * rng.range(0.70, 1.18) * (1.0 - loss * (0.5 + 0.5 * (a - poor).cos()));
                     // Branches sag under their weight, the young ones at the top still point up
                     let fall = -0.42 + f * 0.75 + rng.centered() * 0.12;
                     let dir = Vec3::new(a.cos(), fall, a.sin()).normalize();
                     let across = Vec3::new(-a.sin(), 0.0, a.cos());
-                    let from = Vec3::Y * y;
+                    let from = stem(y / (height * 0.97));
                     let uv = foliage_cell(Vec2::Y);
                     let (shade, phase) = (0.38 + f * 0.32, rng.f());
                     // Older branches hang more: seen from the side, each tier covers the next
@@ -224,7 +240,82 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
                 let up = rng.range(0.1, 1.0);
                 let dir = Vec3::new(a.cos() * (1.1 - up * 0.7), up, a.sin() * (1.1 - up * 0.7)).normalize();
                 let at = dir * height * rng.range(0.1, 0.55);
-                spray(&mut leaves, at, dir, height * rng.range(0.42, 0.62) * [1.0, 1.25, 1.7][detail], Vec2::new(1.0, 1.0), crown, height * 0.75, &mut rng, 2);
+                spray(&mut leaves, at, dir, height * rng.range(0.42, 0.62) * [1.0, 1.25, 1.7][detail], foliage_cell(Vec2::ONE), crown, height * 0.75, &mut rng, 2);
+            }
+            limb(&mut wood, &[Vec3::Y * -0.3, Vec3::Y * height * 0.4], 0.04, 0.02, 4, (0.0, 0.0), 0.0);
+            Grown { wood, leaves, height }
+        }
+        Species::Pine => {
+            let height = rng.range(9.5, 13.0);
+            let r = height * 0.025;
+            let lean = Vec3::new(rng.centered(), 0.0, rng.centered()) * height * 0.26;
+            let on = |f: f32| lean * (f * f * (1.6 - 0.6 * f)) + Vec3::Y * height * 0.8 * f;
+            let bole: Vec<Vec3> = (0..=6).map(|k| on(k as f32 / 6.0)).collect();
+            let roots: Vec<f32> = (0..5).map(|k| (k as f32 + rng.f()) / 5.0 * TAU).collect();
+            trunk(&mut wood, &bole, r, r * 0.5, 0.9, &roots, [14, 8, 5][detail], seed as i32);
+            // A flat dome held up by boughs that spread like the ribs of an umbrella
+            let radius = height * rng.range(0.36, 0.44);
+            let middle = lean + Vec3::Y * height * 0.78;
+            let dome = |a: f32, d: f32| middle + Vec3::new(a.cos() * d * radius, height * 0.17 * (1.0 - d * d).max(0.0).sqrt(), a.sin() * d * radius);
+            let spin = rng.f() * TAU;
+            for k in 0..9 {
+                let a = spin + (k as f32 + rng.centered() * 0.6) / 9.0 * TAU;
+                let from = on(rng.range(0.7, 1.0));
+                let to = dome(a, rng.range(0.55, 0.88)) - Vec3::Y * height * 0.03;
+                let bend = from.lerp(to, 0.5) - Vec3::Y * height * 0.035;
+                if detail < 2 {
+                    limb(&mut wood, &[from, bend, to], r * 0.42, r * 0.1, [7, 5, 4][detail], (0.0, 0.4), 0.0);
+                }
+            }
+            let (count, cards, scale) = [(240, 2, 1.0), (115, 2, 1.36), (50, 2, 1.95)][detail];
+            let (count, scale) = if distant { (22, scale * 1.35) } else { (count, scale) };
+            for k in 0..count {
+                // Even over the disc, thinner below
+                let d = ((k as f32 + 0.5) / count as f32).sqrt();
+                let a = k as f32 * 2.399963 + rng.centered() * 0.4;
+                let under = k % 5 == 0;
+                let p = dome(a, d) + Vec3::new(rng.centered(), rng.centered() * 0.5 - if under { 1.3 } else { 0.0 }, rng.centered()) * height * 0.03;
+                let out = Vec3::new(a.cos(), 0.0, a.sin()) * (0.25 + d * 1.05) + Vec3::Y * if under { 0.12 } else { 0.9 - d * 0.55 };
+                let size = height * 0.17 * rng.range(0.85, 1.2) * scale;
+                let dir = out.normalize();
+                spray(&mut leaves, p - dir * size * 0.6, dir, size, foliage_cell(Vec2::new(1.0, 2.0)), middle - Vec3::Y * height * 0.12, radius * 1.05, &mut rng, cards);
+            }
+            Grown { wood, leaves, height }
+        }
+        Species::Cypress => {
+            let height = rng.range(8.0, 12.0);
+            limb(&mut wood, &[Vec3::Y * -0.4, Vec3::Y * height * 0.5], height * 0.016, height * 0.006, [8, 5, 4][detail], (0.0, 0.0), 0.0);
+            let (count, scale) = [(150, 1.0), (72, 1.35), (34, 1.8)][detail];
+            let (count, scale) = if distant { (17, scale * 1.3) } else { (count, scale) };
+            for k in 0..count {
+                let f = (k as f32 + rng.f()) / count as f32;
+                let a = k as f32 * 2.399963 + rng.centered() * 0.5;
+                // A spindle: full from the ground, pointed at the top
+                let wide = height * 0.085 * ((f + 0.05) * 3.4).min(1.0) * (1.0 - f).powf(0.55);
+                let axis = Vec3::Y * height * (0.03 + 0.86 * f);
+                let out = Vec3::new(a.cos(), 0.0, a.sin());
+                let dir = (Vec3::Y + out * rng.range(0.1, 0.36)).normalize();
+                let size = height * 0.115 * scale * rng.range(0.85, 1.15) * (1.0 - f * 0.35);
+                spray(&mut leaves, axis + out * wide * 0.75, dir, size, foliage_cell(Vec2::Y), axis - Vec3::Y * 0.4, wide + 0.35, &mut rng, 2);
+            }
+            Grown { wood, leaves, height }
+        }
+        Species::Oleander => {
+            let height = rng.range(1.7, 2.6);
+            let crown = Vec3::Y * height * 0.4;
+            let count = [34, 18, 9][detail];
+            for k in 0..count * if bare { 1 } else { 2 } {
+                let a = rng.f() * TAU;
+                let up = rng.range(0.1, 1.0);
+                let dir = Vec3::new(a.cos() * (1.0 - up * 0.65), up, a.sin() * (1.0 - up * 0.65)).normalize();
+                let wide = [1.0, 1.3, 1.8][detail];
+                if k < count {
+                    spray(&mut leaves, dir * height * rng.range(0.1, 0.5), dir, height * rng.range(0.38, 0.55) * wide, foliage_cell(Vec2::X), crown, height * 0.7, &mut rng, 2);
+                } else {
+                    // Spikes of pink flowers all around
+                    let size = height * rng.range(0.26, 0.36) * wide;
+                    spray(&mut leaves, dir * height * rng.range(0.52, 0.72), (dir + Vec3::Y * 0.3).normalize(), size, flower_cell(0), crown - Vec3::Y, height * 0.6, &mut rng, 2);
+                }
             }
             limb(&mut wood, &[Vec3::Y * -0.3, Vec3::Y * height * 0.4], 0.04, 0.02, 4, (0.0, 0.0), 0.0);
             Grown { wood, leaves, height }
@@ -235,13 +326,19 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
 /// A boulder: a sphere worn by noise, with flat broken faces
 /// `moss`: how much of it is green
 fn boulder(seed: u32, moss: f32) -> Shape {
+    rounded(seed, moss, 28)
+}
+fn pebble(seed: u32, moss: f32) -> Shape {
+    rounded(seed, moss, 9)
+}
+fn rounded(seed: u32, moss: f32, segments: usize) -> Shape {
     let mut rng = Rng::new(seed);
     let cuts: Vec<(Vec3, f32)> = (0..9)
         .map(|_| (Vec3::new(rng.centered(), rng.centered() * 0.8, rng.centered()).normalize_or(Vec3::Y), rng.range(0.62, 0.92)))
         .collect();
     let stretch = Vec3::new(rng.range(0.9, 1.35), rng.range(0.6, 0.95), rng.range(0.85, 1.2));
     let s = seed as i32;
-    let mut shape = Shape::sphere(1.0, 28);
+    let mut shape = Shape::sphere(1.0, segments);
     for v in &mut shape.vertices {
         let mut p = v.pos;
         for (n, d) in &cuts {
@@ -292,6 +389,12 @@ fn scatter(rng: &mut Rng, draw: impl Fn(&mut Rng) -> Vec2, tries: usize, spacing
         }
     }
     out
+}
+
+/// Leans by at most `most` radians, to any side: no tree stands quite upright
+fn tilt(rng: &mut Rng, most: f32) -> Quat {
+    let a = rng.f() * TAU;
+    Quat::from_axis_angle(Vec3::new(a.cos(), 0.0, a.sin()), most * rng.f().sqrt())
 }
 
 /// Anywhere on a square of land
@@ -384,7 +487,7 @@ fn through(track: &Track, passages: &[(f32, f32)], x: f32, z: f32) -> f32 {
     passages.iter().map(|(s, l)| smoothstep(-5.0, 25.0, along(*s)) * smoothstep(-5.0, 25.0, l - along(*s))).fold(0.0, f32::max) * smoothstep(78.0, 48.0, d)
 }
 
-const SPECIES: [Species; 4] = [Species::Fir, Species::Oak, Species::Birch, Species::Bush];
+const SPECIES: [Species; 7] = [Species::Fir, Species::Oak, Species::Birch, Species::Bush, Species::Pine, Species::Cypress, Species::Oleander];
 
 /// The woods that the road of the current race goes through
 #[derive(Resource, Default)]
@@ -406,28 +509,43 @@ pub struct Grove {
     taken: Vec<(Vec2, f32)>,
     rng: Rng,
     pub canopy: Canopy,
+    pub fields: Vec<super::season::Field>,
+    /// Boulders at the edge of the road
+    boulders: Vec<Placed>,
+    sight: super::sight::Sight,
+    /// Where dead leaves cover the ground: under a wood, hardly under a tree alone in the grass
+    pub floor: Canopy,
     pub passages: Vec<(f32, f32)>,
 }
 
-pub fn plan(race: &Race, site: &super::site::Site) -> Grove {
+pub fn plan(race: &Race, site: &super::site::Site, sight: &super::sight::Sight) -> Grove {
     let (track, terrain) = (&race.world.track, &race.world.terrain);
-    let mut rng = Rng::phase(track.spec.seed, "plants");
+    let mut rng = Rng::phase(track.spec.look(), "plants");
+    let winter = race.world.weather.winter();
     let seed = terrain.seed;
     let mountain = track.style == Style::Mountain || track.layout == Layout::Summit;
     let half = track.width() / 2.0;
     // Nothing grows through the stands and the houses
     let mut taken: Vec<(Vec2, f32)> = site.clear.clone();
+    let fields = super::season::fields(race, site, sight);
+    taken.extend(fields.iter().flat_map(|f| f.ground()));
+    let country = super::season::country(race);
+    let (autumn, provence) = (country == super::season::Country::Autumn, country == super::season::Country::Provence);
     let mut canopy = Canopy::new(terrain.size);
+    let mut floor = Canopy::new(terrain.size);
     // On a large map the trees are only thick where they are seen from the road
     let room = terrain.size - 40.0;
     let wide = (terrain.size / 900.0).powi(2);
     let seen = |x: f32, z: f32| if track.land.is_some() { 0.12 + 0.88 * smoothstep(330.0, 90.0, track.closest(x, z).1) } else { 1.0 };
     let passages = passages(track, seed);
     info!("woods crossed by the road: {passages:?}");
+    let south = |x: f32, z: f32| super::coast::riviera(track, x, z);
+    let warm = if track.land.is_some() { [1500, 1300, 5200] } else if provence { [500, 1500, 1500] } else { [0; 3] };
     let tries: [usize; 4] = if mountain { [14000, 1700, 1800, 6000] } else { [6500, 9000, 5000, 8000] };
+    let tries = tries.into_iter().chain(warm);
     let mut places = vec![];
     // First the old trees that hold their boughs over the road
-    let giants = if passages.is_empty() {
+    let mut giants = if passages.is_empty() {
         vec![]
     } else {
         let metres: f32 = passages.iter().map(|p| p.1).sum();
@@ -437,54 +555,103 @@ pub fn plan(race: &Race, site: &super::site::Site) -> Grove {
             if from_road < 3.4 || n.y < 0.70 || terrain.height(x, z) < WATER_LEVEL + 0.8 || !rng.chance(through(track, &passages, x, z)) {
                 return None;
             }
-            let size = rng.range(1.15, 1.7);
+            let size = rng.range(1.0, 1.75);
             Some(
                 Transform::from_xyz(x, terrain.ground(track, x, z) - 0.08, z)
-                    .with_rotation(Quat::from_rotation_y(rng.f() * TAU))
+                    .with_rotation(tilt(rng, 0.13) * Quat::from_rotation_y(rng.f() * TAU))
                     .with_scale(Vec3::new(size, size * rng.range(0.95, 1.15), size)),
             )
         })
     };
+    giants.extend(avenue(track, terrain, &passages, super::sky::hour(race, &passages).to_sun(), &mut rng, &mut taken));
+    let hedges = hedges(track, terrain, sight, &passages, winter, mountain, &mut rng, &mut taken);
+    let boulders = boulders(track, terrain, mountain, &mut rng, &mut taken);
+    let gardens = super::coast::planted(track, terrain, &site.clear);
+    taken.extend(gardens.iter().map(|(kind, at)| (at.translation.xz(), if *kind == super::coast::Planted::Pine { 2.0 } else { 0.7 })));
     for (species, tries) in SPECIES.into_iter().zip(tries) {
         let (spacing, margin) = match species {
             Species::Fir => (1.5, 0.8),
             Species::Oak => (2.8, 0.7),
             Species::Birch => (1.6, 1.2),
             Species::Bush => (0.7, 0.4),
+            Species::Pine => (4.2, 1.4),
+            Species::Cypress => (1.5, 1.6),
+            Species::Oleander => (1.1, 0.5),
         };
-        let mut placed = scatter(&mut rng, anywhere(room), (tries as f32 * wide) as usize, spacing, &mut taken, |x, z, rng| {
+        let mut placed = scatter(&mut rng, anywhere(room), (tries as f32 * wide * 1.35) as usize, spacing, &mut taken, |x, z, rng| {
             let h = terrain.height(x, z);
             let n = terrain.normal(x, z);
             if h < WATER_LEVEL + 0.8 || n.y < 0.72 || track.closest(x, z).1 < half + SHOULDER_WIDTH + BANK_REACH * 0.55 + margin - 1.5 * through(track, &passages, x, z) {
                 return None;
             }
+            // No tree where nobody would see it; its shade counts beside the road
+            if !sight.tree(x, z) && track.closest(x, z).1 > 34.0 {
+                return None;
+            }
             let w = wooded(track, &passages, seed, x, z);
             // Old oaks along the road, unless it is high in the mountains
-            let kind = fbm(x / 70.0, z / 70.0, seed + 43, 2) + h * 0.012 - if mountain { 0.0 } else { 0.35 * through(track, &passages, x, z) };
+            let kind = fbm(x / 70.0, z / 70.0, seed + 43, 2) + h * 0.012 + if winter { 0.30 } else { 0.0 } - if mountain { 0.0 } else { 0.35 * through(track, &passages, x, z) };
             let chance = match species {
                 Species::Fir => w * smoothstep(-0.2, 0.3, kind),
                 Species::Oak => 0.04 + w * 0.9 * smoothstep(0.3, -0.2, kind),
                 Species::Birch => 0.03 + w * (1.0 - w) * 2.2,
                 Species::Bush => 0.1 + w * (1.0 - w) * 2.6 + w * 0.08,
+                Species::Pine | Species::Cypress | Species::Oleander => 1.0,
+            };
+            let warm = if provence { 0.55 } else { south(x, z) };
+            // Fewer firs among the colours of autumn
+            let chance = if autumn && !mountain && species == Species::Fir { chance * 0.3 } else { chance };
+            let chance = match species {
+                Species::Fir | Species::Birch | Species::Oak => chance * (1.0 - warm),
+                Species::Bush => chance * (1.0 - warm * 0.5),
+                Species::Pine => warm * smoothstep(-0.12, 0.22, fbm(x / 40.0, z / 40.0, seed + 91, 2)),
+                Species::Cypress => warm * smoothstep(0.12, 0.3, fbm(x / 26.0, z / 26.0, seed + 92, 2)),
+                Species::Oleander => warm * smoothstep(38.0, 12.0, track.closest(x, z).1),
             };
             rng.chance(chance * seen(x, z)).then(|| {
-                let size = rng.range(0.75, 1.25);
+                // Young ones among the old
+                let size = if rng.chance(0.24) { rng.range(0.42, 0.72) } else { rng.range(0.78, 1.32) };
+                let lean = match species { Species::Oak | Species::Birch => 0.15, Species::Pine => 0.12, Species::Fir => 0.075, _ => 0.05 };
                 Transform::from_xyz(x, terrain.ground(track, x, z) - 0.06, z)
-                    .with_rotation(Quat::from_rotation_y(rng.f() * TAU))
-                    .with_scale(Vec3::new(size, size * rng.range(0.92, 1.12), size))
+                    .with_rotation(tilt(rng, lean) * Quat::from_rotation_y(rng.f() * TAU))
+                    .with_scale(Vec3::new(size, size * rng.range(0.86, 1.16), size))
             })
         });
-        if species == Species::Oak {
-            placed.extend(giants.iter().map(|p| Placed { at: p.at }));
+        let garden = match species {
+            Species::Pine => Some(super::coast::Planted::Pine),
+            Species::Cypress => Some(super::coast::Planted::Cypress),
+            Species::Oleander => Some(super::coast::Planted::Oleander),
+            _ => None,
+        };
+        if let Some(kind) = garden {
+            placed.extend(gardens.iter().filter(|p| p.0 == kind).map(|p| Placed { at: p.1 }));
+        }
+        if species == Species::Bush {
+            placed.extend(hedges.iter().map(|p| Placed { at: p.at }));
+        }
+        // Under the snow firs loaded to the ground replace most of the bare oaks
+        let share = match (winter, species) {
+            (false, Species::Oak) => 0..3,
+            (true, Species::Oak) => 0..1,
+            (true, Species::Fir) => 1..3,
+            _ => 0..0,
+        };
+        if !share.is_empty() {
+            placed.extend(giants.iter().enumerate().filter(|(i, _)| share.contains(&(i % 3))).map(|(_, p)| Placed { at: p.at }));
         }
         let (reach, shade) = match species {
             Species::Fir => (4.4, 0.75),
             Species::Oak => (6.2, 0.85),
             Species::Birch => (3.4, 0.45),
             Species::Bush => (1.6, 0.25),
+            Species::Pine => (4.6, 0.6),
+            Species::Cypress => (1.3, 0.5),
+            Species::Oleander => (1.7, 0.3),
         };
         for p in &placed {
             canopy.add(p.at.translation, reach * p.at.scale.x, shade);
+            let c = p.at.translation;
+            floor.add(c, reach * p.at.scale.x, shade * (if autumn { 0.8 } else { 0.24 } + if autumn { 0.2 } else { 0.76 } * smoothstep(0.15, 0.5, wooded(track, &passages, seed, c.x, c.z))));
         }
         places.push(placed);
     }
@@ -495,10 +662,133 @@ pub fn plan(race: &Race, site: &super::site::Site) -> Grove {
             for out in [-34.0f32, -22.0, -11.0, 11.0, 22.0, 34.0] {
                 let p = track.road_point(t, out);
                 canopy.add(p, 11.0, 0.45 * through(track, &passages, p.x, p.z));
+                floor.add(p, 11.0, 0.45 * through(track, &passages, p.x, p.z));
             }
         }
     }
-    Grove { places, taken, rng, canopy, passages }
+    Grove { places, taken, rng, canopy, floor, passages, fields, boulders, sight: sight.clone() }
+}
+
+/// Free ground beside the road, `away` metres from its edge
+fn roadside(track: &Track, terrain: &Terrain, t: f32, side: f32, away: f32) -> Option<Vec3> {
+    let half = track.width() / 2.0;
+    let f = track.frame(t);
+    let p = f.pos + f.left * side * (half + away);
+    let (wall, rock) = track.cliff(t);
+    let shut = [-7.0f32, 0.0, 7.0].iter().any(|k| {
+        let u = wrap(t + k / track.length);
+        track.in_tunnel(u) || track.on_bridge(u) || track.on_street(u) || track.walled(u)
+    });
+    let y = terrain.ground(track, p.x, p.z);
+    (!shut && !(wall > 0.0 && rock * side > 0.0) && track.closest(p.x, p.z).1 > half + away - 0.6 && y > WATER_LEVEL + 0.6 && (-1.8..4.0).contains(&(y - f.pos.y))).then(|| p.with_y(y))
+}
+/// Hedgerows, on the side where they hide the least of the view
+#[allow(clippy::too_many_arguments)]
+fn hedges(track: &Track, terrain: &Terrain, sight: &super::sight::Sight, passages: &[(f32, f32)], winter: bool, mountain: bool, rng: &mut Rng, taken: &mut Vec<(Vec2, f32)>) -> Vec<Placed> {
+    let mut out = vec![];
+    if track.arena || winter || mountain {
+        return out;
+    }
+    let mut s = 30.0 + rng.f() * 25.0;
+    while s < track.length - 30.0 {
+        let long = rng.range(16.0, 42.0);
+        let f = track.frame(wrap((s + long / 2.0) / track.length));
+        let view = |side: f32| {
+            let p = f.pos + f.left * side * 30.0;
+            sight.score(p.x, p.z)
+        };
+        let side = if view(1.0) < view(-1.0) { 1.0 } else { -1.0 };
+        let mut d = 0.0;
+        while d < long {
+            let t = wrap((s + d) / track.length);
+            d += rng.range(0.95, 1.35);
+            let Some(p) = roadside(track, terrain, t, side, rng.range(3.0, 3.7)) else { continue };
+            if through(track, passages, p.x, p.z) > 0.3 || taken.iter().any(|(c, r)| *r > 0.9 && c.distance(p.xz()) < r + 0.2) {
+                continue;
+            }
+            let size = rng.range(0.72, 1.12) * smoothstep(-0.5, 5.0, d.min(long - d) + 2.0);
+            taken.push((p.xz(), 0.6));
+            out.push(Placed { at: Transform::from_translation(p - Vec3::Y * 0.1).with_rotation(Quat::from_rotation_y(rng.f() * TAU)).with_scale(Vec3::new(size, size * rng.range(0.85, 1.2), size)) });
+        }
+        s += long + rng.range(28.0, 80.0);
+    }
+    out
+}
+/// A large stone and its small ones, at the edge of the road
+fn boulders(track: &Track, terrain: &Terrain, mountain: bool, rng: &mut Rng, taken: &mut Vec<(Vec2, f32)>) -> Vec<Placed> {
+    let mut out = vec![];
+    if track.arena {
+        return out;
+    }
+    let mut s = 25.0;
+    while s < track.length - 25.0 {
+        let side = rng.sign();
+        for k in 0..3 + rng.below(4) {
+            let t = wrap((s + rng.centered() * if k == 0 { 0.0 } else { 7.0 }) / track.length);
+            let size = if k == 0 { rng.range(0.75, 1.5) } else { rng.range(0.2, 0.55) };
+            let Some(p) = roadside(track, terrain, t, side, 2.5 + size * 0.8 + rng.f() * 1.6) else { continue };
+            if taken.iter().any(|(c, r)| c.distance(p.xz()) < r + size * 0.5) {
+                continue;
+            }
+            taken.push((p.xz(), size * 0.7));
+            out.push(Placed { at: Transform::from_translation(p - Vec3::Y * size * 0.22).with_rotation(tilt(rng, 0.3) * Quat::from_rotation_y(rng.f() * TAU)).with_scale(Vec3::splat(size)) });
+        }
+        s += if mountain { rng.range(16.0, 38.0) } else { rng.range(40.0, 110.0) };
+    }
+    out
+}
+
+/// Old trees in short rows along the open road, on the side of the sun: they frame the view,
+/// hold their boughs over the bitumen and lay a moving lace of light on it
+fn avenue(track: &Track, terrain: &Terrain, passages: &[(f32, f32)], sun: Vec3, rng: &mut Rng, taken: &mut Vec<(Vec2, f32)>) -> Vec<Placed> {
+    let mut out = vec![];
+    if track.arena {
+        return out;
+    }
+    let half = track.width() / 2.0;
+    let metre = 1.0 / track.length;
+    let sun = sun.with_y(0.0).normalize_or(Vec3::X);
+    let mut s = 34.0 + rng.f() * 20.0;
+    while s < track.length - 30.0 {
+        let lit = track.frame(wrap(s * metre)).left.dot(sun);
+        let side = if lit.abs() < 0.2 { rng.sign() } else if rng.chance(0.86) { lit.signum() } else { -lit.signum() };
+        for _ in 0..2 + rng.below(4) {
+            let t = wrap(s * metre);
+            let f = track.frame(t);
+            for (side, chance) in [(side, 1.0), (-side, 0.34)] {
+              for away in [3.7f32, 5.2, 7.0] {
+                let p = f.pos + f.left * side * (half + away + rng.f() * 1.5);
+                let (wall, rock) = track.cliff(t);
+                let shut = [-12.0f32, 0.0, 12.0].iter().any(|k| { let u = wrap(t + k * metre); track.in_tunnel(u) || track.on_bridge(u) || track.on_street(u) });
+                let ground = terrain.ground(track, p.x, p.z);
+                let fits = !shut
+                    && !(wall > 0.0 && rock * side > 0.0)
+                    && track.closest(p.x, p.z).1 > half + 3.3
+                    && terrain.normal(p.x, p.z).y > 0.55
+                    && ground > WATER_LEVEL + 0.8
+                    && (-3.7..4.5).contains(&(ground - f.pos.y))
+                    && through(track, passages, p.x, p.z) < 0.25
+                    && taken.iter().all(|(c, r)| c.distance(p.xz()) > r + 1.0);
+                if fits && rng.chance(chance) {
+                    let size = rng.range(0.92, 1.42);
+                    taken.push((p.xz(), 2.5));
+                    out.push(Placed {
+                        at: Transform::from_xyz(p.x, terrain.ground(track, p.x, p.z) - 0.08, p.z)
+                            .with_rotation(tilt(rng, 0.12) * Quat::from_rotation_y(rng.f() * TAU))
+                            .with_scale(Vec3::new(size, size * rng.range(0.95, 1.12), size)),
+                    });
+                }
+                if fits {
+                    break;
+                }
+              }
+            }
+            s += rng.range(8.5, 13.5);
+        }
+        s += rng.range(14.0, 40.0);
+    }
+    info!("{} old trees along the open road", out.len());
+    out
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -516,30 +806,49 @@ pub fn spawn(
     grounds: &mut Assets<GroundMaterial>,
 ) {
     let (track, terrain) = (&race.world.track, &race.world.terrain);
-    let Grove { places, mut taken, mut rng, canopy, passages } = grove;
+    let Grove { places, mut taken, mut rng, canopy, passages, boulders, sight, .. } = grove;
     let seed = terrain.seed;
     let mountain = track.style == Style::Mountain || track.layout == Layout::Summit;
     let half = track.width() / 2.0;
     let winter = race.world.weather.winter();
+    let country = super::season::country(race);
+    let warm_country = track.land.is_some() || country == super::season::Country::Provence;
 
     let base = StandardMaterial { double_sided: true, cull_mode: None, alpha_mode: AlphaMode::Mask(0.5), ..default() };
-    let leaf = |tint: Vec3, foliage: &mut Assets<FoliageMaterial>| {
+    let leaf = |tint: Vec3, needles: bool, south: bool, foliage: &mut Assets<FoliageMaterial>| {
+        let (color, surface) = if winter {
+            (&library.frosted, &library.frosted_surface)
+        } else if south {
+            (&library.south, &library.south_surface)
+        } else if country == super::season::Country::Autumn {
+            (&library.autumn, &library.autumn_surface)
+        } else if country == super::season::Country::Provence {
+            (&library.provence, &library.provence_surface)
+        } else {
+            (&library.foliage, &library.foliage_surface)
+        };
         foliage.add(FoliageMaterial {
             base: base.clone(),
             extension: Foliage {
-                color: if winter { library.frosted.clone() } else { library.foliage.clone() },
-                surface: if winter { library.frosted_surface.clone() } else { library.foliage_surface.clone() },
-                settings: FoliageSettings { climate: default(), tint: tint.extend(if winter { -1.0 } else { 0.0 }) },
+                color: color.clone(),
+                surface: surface.clone(),
+                settings: FoliageSettings { climate: default(), tint: tint.extend(if winter { -1.0 } else if needles { 0.25 } else { 0.0 }) },
                 mossy: library.mossy.clone(),
             },
         })
     };
-    let wood = |tint: Vec3, birch: bool, foliage: &mut Assets<FoliageMaterial>| {
+    let wood = |tint: Vec3, species: Species, foliage: &mut Assets<FoliageMaterial>| {
+        let (color, surface) = match species {
+            Species::Birch => (&library.birch, &library.birch_surface),
+            Species::Pine => (&library.pine, &library.pine_surface),
+            Species::Fir => (&library.fir, &library.fir_surface),
+            _ => (&library.bark, &library.bark_surface),
+        };
         foliage.add(FoliageMaterial {
             base: StandardMaterial::default(),
             extension: Foliage {
-                color: if birch { library.birch.clone() } else { library.bark.clone() },
-                surface: if birch { library.birch_surface.clone() } else { library.bark_surface.clone() },
+                color: color.clone(),
+                surface: surface.clone(),
                 settings: FoliageSettings { climate: default(), tint: tint.extend(1.0) },
                 mossy: library.mossy.clone(),
             },
@@ -557,7 +866,7 @@ pub fn spawn(
     // Ferns at the foot of the trees along the road
     let mut nursery = Nursery::new(96.0);
     let mut settled: Vec<(Transform, usize)> = vec![];
-    let fronds = leaf(Vec3::new(0.95, 1.0, 0.9), foliage);
+    let fronds = leaf(Vec3::new(0.95, 1.0, 0.9), false, false, foliage);
     let tufts: Vec<usize> = (0..4)
         .map(|k| {
             let tuft = meshes.add(fern(300 + k, foliage_cell(Vec2::new(2.0, 0.0))).textured());
@@ -600,21 +909,204 @@ pub fn spawn(
             settled.push((at, tufts[ferns % tufts.len()]));
         }
     }
+    // Every trunk near the road gets what gathers at its foot
+    let plate = |color: &Handle<Image>, surface: &Handle<Image>, foliage: &mut Assets<FoliageMaterial>| {
+        foliage.add(FoliageMaterial {
+            base: base.clone(),
+            extension: Foliage {
+                color: color.clone(),
+                surface: surface.clone(),
+                settings: FoliageSettings { climate: default(), tint: Vec4::new(1.0, 1.0, 1.0, 0.4) },
+                mossy: library.mossy.clone(),
+            },
+        })
+    };
+    let (floor, flowers) = (plate(&library.floor, &library.floor_surface, foliage), plate(&library.flowers, &library.flowers_surface, foliage));
+    let (wreath, walls) = (plate(&library.skirt, &library.skirt_surface, foliage), plate(&library.walls, &library.walls_surface, foliage));
+    let dressings: Vec<(Soil, Vec<usize>)> = [Soil::Leaves, Soil::Needles, Soil::Meadow, Soil::South]
+        .into_iter()
+        .map(|soil| {
+            let kits = (0..6)
+                .map(|k| {
+                    let (things, plants) = dress(soil, 700 + k + soil as u32 * 40, 0.42, winter);
+                    let mut parts = vec![(meshes.add(things.textured()), floor.clone(), false)];
+                    if !plants.is_empty() {
+                        parts.push((meshes.add(plants.textured()), flowers.clone(), false));
+                    }
+                    let ring = skirt(soil, 1700 + k + soil as u32 * 40, 0.42, winter);
+                    if !ring.is_empty() {
+                        parts.push((meshes.add(ring.textured()), wreath.clone(), false));
+                    }
+                    nursery.kit(Kit { details: vec![parts], ends: vec![42.0], distant: vec![] })
+                })
+                .collect();
+            (soil, kits)
+        })
+        .collect();
+    // Wild flowers along the road, in drifts, where neither wood nor village takes the ground
+    let mut clumps = 0;
+    if !winter && !track.arena {
+        let kits: Vec<usize> = (0..10)
+            .map(|k| {
+                let shape = meshes.add(bed(2300 + k, warm_country).textured());
+                nursery.kit(Kit { details: vec![vec![(shape, flowers.clone(), false)]], ends: vec![62.0], distant: vec![] })
+            })
+            .collect();
+        let whole = [(0.0, track.length)];
+        let draw = beside(track, &whole, SHOULDER_WIDTH + 0.9, 15.0);
+        for _ in 0..(track.length * 9.0) as usize {
+            let p = draw(&mut rng);
+            let drift = smoothstep(-0.10, 0.14, fbm(p.x / 17.0, p.y / 17.0, seed + 83, 3));
+            if !rng.chance(drift * smoothstep(0.95, 0.55, wooded(track, &passages, seed, p.x, p.y))) {
+                continue;
+            }
+            let (t, _) = track.locate(p.x, p.y);
+            let (y, n) = (terrain.ground(track, p.x, p.y), terrain.normal(p.x, p.y));
+            let paved = site.bare.iter().chain(&site.lawn).any(|(c, r)| c.distance(p) < r + 0.8);
+            if track.in_tunnel(t) || track.on_street(t) || n.y < 0.80 || y < WATER_LEVEL + 0.5 || y < track.frame(t).pos.y - 5.0 || track.closest(p.x, p.y).1 < half + SHOULDER_WIDTH + 1.2 || paved {
+                continue;
+            }
+            // One sort leads over some twenty metres
+            let sort = (fbm(p.x / 40.0, p.y / 40.0, seed + 91, 2) * 9.0 + 20.0) as usize + rng.below(3) as usize;
+            let lie = Quat::from_rotation_arc(Vec3::Y, n);
+            settled.push((Transform::from_xyz(p.x, y, p.y).with_rotation(lie * Quat::from_rotation_y(rng.f() * TAU)).with_scale(Vec3::splat(rng.range(0.8, 1.25))), kits[sort % kits.len()]));
+            clumps += 1;
+        }
+    }
+    // The edge of the road is never a clean line: the grass comes over the gravel
+    if !winter && !track.arena {
+        let soils = if warm_country { [Soil::South, Soil::Leaves] } else { [Soil::Meadow, Soil::Leaves] };
+        let kits = soils.map(|soil| {
+            (0..6)
+                .map(|k| {
+                    let shape = meshes.add(verge(2600 + k + soil as u32 * 20, soil).textured());
+                    nursery.kit(Kit { details: vec![vec![(shape, wreath.clone(), false)]], ends: vec![48.0], distant: vec![] })
+                })
+                .collect::<Vec<usize>>()
+        });
+        let count = (track.length / 0.75) as usize;
+        for k in 0..count * 2 {
+            let t = wrap((k / 2) as f32 / count as f32 + rng.f() * 0.6 / track.length);
+            let side = if k % 2 == 0 { 1.0 } else { -1.0 };
+            let f = track.frame(t);
+            // Tongues of grass, wider here and there
+            let reach = fbm(t * track.length / 9.0, side * 40.0, seed + 97, 3);
+            let p = f.pos + f.left * side * (half + SHOULDER_WIDTH * (0.86 - 0.55 * reach.max(0.0)) + rng.f() * 0.55);
+            if track.in_tunnel(t) || track.on_street(t) || reach < -0.22 || track.closest(p.x, p.z).1 < half + 0.75 {
+                continue;
+            }
+            let y = terrain.ground(track, p.x, p.z);
+            if y < f.pos.y - 0.6 || y < WATER_LEVEL + 0.2 {
+                continue;
+            }
+            let shaded = canopy.at(p.x, p.z) > 0.5;
+            let at = Transform::from_xyz(p.x, y - 0.01, p.z).looking_to(f.heading * if rng.chance(0.5) { 1.0 } else { -1.0 }, Vec3::Y).with_scale(Vec3::splat(rng.range(0.75, 1.2)));
+            settled.push((at, kits[shaded as usize][k / 2 % 6]));
+        }
+    }
+    info!("{clumps} clumps of wild flowers");
+    let mut trunks: Vec<(Vec2, f32)> = vec![];
+    for (species, trees) in SPECIES.into_iter().zip(&places) {
+        if matches!(species, Species::Bush | Species::Oleander) {
+            continue;
+        }
+        for (k, p) in trees.iter().enumerate() {
+            let c = p.at.translation;
+            if track.closest(c.x, c.z).1 > half + 48.0 {
+                continue;
+            }
+            let soil = match species {
+                Species::Pine | Species::Cypress => Soil::South,
+                _ if wooded(track, &passages, seed, c.x, c.z) < 0.35 => Soil::Meadow,
+                Species::Fir => Soil::Needles,
+                _ => Soil::Leaves,
+            };
+            // The trunks of oaks are the widest
+            let wide = p.at.scale.x * if species == Species::Oak { 1.25 } else { 0.72 };
+            let lie = Quat::from_rotation_arc(Vec3::Y, terrain.normal(c.x, c.z));
+            let at = Transform::from_xyz(c.x, terrain.ground(track, c.x, c.z), c.z)
+                .with_rotation(lie * Quat::from_rotation_y(c.x * 3.0 + c.z))
+                .with_scale(Vec3::splat(wide.clamp(0.6, 1.5)));
+            let kits = &dressings.iter().find(|d| d.0 == soil).expect("a dressing for every soil").1;
+            settled.push((at, kits[k % kits.len()]));
+            trunks.push((Vec2::new(c.x, c.z), wide));
+        }
+    }
+    // On the fronts of the tunnels and on the ledges of the cliffs
+    if !winter {
+        let mut spots: Vec<(Vec3, Vec3, f32, Perch)> = vec![];
+        for (k, tunnel) in track.tunnels.iter().enumerate() {
+            spots.extend(super::tunnel::garden(track, tunnel.start, tunnel.len * track.length, 900 + k as u32));
+        }
+        for (k, (p, size)) in super::rock::ledges(track, terrain, track.spec.look() ^ 0x2f).into_iter().enumerate() {
+            let out = terrain.normal(p.x, p.z);
+            let out = Vec3::new(out.x, 0.0, out.z).normalize_or(Vec3::X);
+            let sort = match k % 5 { 0 | 1 => Perch::Fern, 2 => Perch::Moss, _ => Perch::Sun };
+            spots.push((p + out * 0.12, out, size * 1.7, if track.land.is_some() && sort == Perch::Fern { Perch::Sun } else { sort }));
+        }
+        for group in spots.chunks(24) {
+            let origin = group[0].0;
+            let mut s = Shape::default();
+            for (p, out, size, sort) in group {
+                perch(&mut s, *p - origin, *out, *size, *sort, &mut rng);
+            }
+            commands.spawn((Level, Transform::from_translation(origin), Mesh3d(meshes.add(s.textured())), MeshMaterial3d(walls.clone()), VisibilityRange::abrupt(0.0, 75.0), NotShadowCaster));
+        }
+    }
+    // Ferns and moss along the foot of the walls, in the tunnels
+    if !winter {
+        for tunnel in &track.tunnels {
+            let metres = tunnel.len * track.length;
+            for k in 0..(metres * 2.4) as usize {
+                let d = metres * (k as f32 + rng.f()) / (metres * 2.4);
+                // Little grows where daylight never comes
+                let dark = smoothstep(4.0, 26.0, d.min(metres - d));
+                if rng.chance(dark * 0.55) {
+                    continue;
+                }
+                let f = track.frame(wrap(tunnel.start + d / track.length));
+                let side = if rng.chance(0.5) { 1.0 } else { -1.0 };
+                let p = f.pos + f.left * side * (super::tunnel::foot() - rng.range(0.10, 0.55)) + Vec3::Y * 0.08;
+                let at = Transform::from_translation(p).with_rotation(Quat::from_rotation_y(rng.f() * TAU)).with_scale(Vec3::splat(rng.range(0.30, 0.72)));
+                settled.push((at, tufts[k % tufts.len()]));
+            }
+        }
+    }
     let mut total = 0;
     for (species, mut places) in SPECIES.into_iter().zip(places) {
         let (leaf_tint, bark_tint) = match species {
             Species::Oak => (Vec3::new(1.0, 1.0, 0.95), Vec3::new(0.95, 0.9, 0.84)),
             Species::Birch => (Vec3::new(1.0, 1.02, 0.85), Vec3::ONE),
-            Species::Fir => (Vec3::new(0.95, 1.0, 1.0), Vec3::new(0.95, 0.74, 0.6)),
+            Species::Fir => (Vec3::new(0.95, 1.0, 1.0), Vec3::new(0.92, 0.84, 0.76)),
             Species::Bush => (Vec3::new(0.95, 1.0, 0.9), Vec3::new(0.7, 0.65, 0.6)),
+            Species::Pine => (Vec3::new(0.94, 1.0, 0.82), Vec3::new(0.74, 0.76, 0.76)),
+            Species::Cypress => (Vec3::new(1.0, 1.05, 0.95), Vec3::new(0.8, 0.72, 0.65)),
+            Species::Oleander => (Vec3::new(1.0, 1.0, 0.95), Vec3::new(0.7, 0.65, 0.6)),
         };
+        if places.is_empty() && matches!(species, Species::Pine | Species::Cypress | Species::Oleander) {
+            continue;
+        }
         // Cold bark, in the light of the snow
         let bark_tint = if winter { bark_tint * Vec3::new(0.58, 0.62, 0.72) } else { bark_tint };
-        let (leaf, wood) = (leaf(leaf_tint, foliage), wood(bark_tint, species == Species::Birch, foliage));
-        let far = if species == Species::Bush { [20.0, 60.0, 240.0] } else { [26.0, 95.0, 4000.0] };
+        // In autumn no two trees have the same colour: gold, orange, red, and some still green
+        let shades: &[Vec3] = if country == super::season::Country::Autumn && matches!(species, Species::Oak | Species::Birch | Species::Bush) {
+            &[Vec3::new(1.55, 1.75, 1.10), Vec3::new(1.45, 1.30, 0.90), Vec3::new(1.35, 2.10, 1.0), Vec3::new(1.60, 1.10, 1.0)]
+        } else {
+            &[Vec3::ONE]
+        };
+        let coats: Vec<_> = shades
+            .iter()
+            .map(|s| leaf(leaf_tint * *s, matches!(species, Species::Pine | Species::Cypress), warm_country && matches!(species, Species::Cypress | Species::Oleander | Species::Bush), foliage))
+            .collect();
+        let wood = wood(bark_tint, species, foliage);
+        let low = matches!(species, Species::Bush | Species::Oleander);
+        let far = if low { [20.0, 60.0, 240.0] } else { [26.0, 95.0, 4000.0] };
         let mut crowns = vec![];
-        let variants: Vec<usize> = (0..4)
+        // Those seen most have more shapes
+        let sorts = if matches!(species, Species::Fir | Species::Oak | Species::Birch) { 7 } else { 4 };
+        let variants: Vec<usize> = (0..sorts)
             .map(|k| {
+                let leaf = coats[k as usize % coats.len()].clone();
                 let mut distant = vec![];
                 let details = (0..3)
                     .map(|d| {
@@ -625,13 +1117,13 @@ pub fn spawn(
                             let g = grow(species, 100 + k * 17 + species as u32 * 1000, 3, winter);
                             distant = vec![(g.wood, wood.clone()), (g.leaves, leaf.clone())];
                         }
-                        vec![(meshes.add(g.wood.textured()), wood.clone(), species != Species::Bush), (meshes.add(g.leaves.textured()), leaf.clone(), true)]
+                        vec![(meshes.add(g.wood.textured()), wood.clone(), !low), (meshes.add(g.leaves.textured()), leaf.clone(), true)]
                     })
                     .collect();
                 nursery.kit(Kit { details, ends: far.to_vec(), distant })
             })
             .collect();
-        info!("{species:?}: {} triangles from afar", crowns.iter().map(|c| c[0].0.indices.len() / 3).sum::<usize>() / 4);
+        info!("{species:?}: {} triangles from afar", crowns.iter().map(|c| c[0].0.indices.len() / 3).sum::<usize>() / sorts as usize);
         total += places.len();
         if species == Species::Bush {
             places.extend(site.shrubs.iter().map(|(p, h)| Placed { at: Transform::from_translation(*p).with_scale(Vec3::splat(*h)).with_rotation(Quat::from_rotation_y(p.x * 7.0)) }));
@@ -641,8 +1133,9 @@ pub fn spawn(
         }
         // Woods on the hills beyond the map: the simplest trees, their crowns only
         if matches!(species, Species::Fir | Species::Oak) {
-            let mut far_rng = Rng::phase(track.spec.seed, if species == Species::Fir { "far firs" } else { "far oaks" });
-            let hills = |x: f32, z: f32| super::land::horizon_height(seed, terrain.size, track.land.as_ref(), x, z);
+            let mut far_rng = Rng::phase(track.spec.look(), if species == Species::Fir { "far firs" } else { "far oaks" });
+            let far = super::land::far_seed(track, terrain);
+            let hills = |x: f32, z: f32| super::land::horizon_height(far, terrain.size, track.land.as_ref(), x, z);
             let inner = terrain.size / 2.0;
             let mut planted = 0;
             let mut hillsides: std::collections::HashMap<IVec2, Vec<(Transform, usize)>> = Default::default();
@@ -666,21 +1159,23 @@ pub fn spawn(
                 planted += 1;
                 let size = far_rng.range(1.1, 1.9);
                 let at = Transform::from_xyz(x, h - 0.8, z).with_rotation(Quat::from_rotation_y(far_rng.f() * TAU)).with_scale(Vec3::splat(size));
-                hillsides.entry((Vec2::new(x, z) / 500.0).floor().as_ivec2()).or_default().push((at, planted % 4));
+                hillsides.entry((Vec2::new(x, z) / 500.0).floor().as_ivec2()).or_default().push((at, planted % sorts as usize));
             }
             for (key, woods) in hillsides {
                 let centre = (key.as_vec2() + 0.5) * 500.0;
                 melt(commands, meshes, woods.iter().map(|(at, k)| (*at, crowns[*k].as_slice())), Vec3::new(centre.x, 0.0, centre.y), false);
             }
         }
-        settled.extend(places.iter().enumerate().map(|(i, p)| (p.at, variants[i % 4])));
+        settled.extend(places.iter().enumerate().map(|(i, p)| (p.at, variants[i % variants.len()])));
     }
     nursery.settle(commands, meshes, settled);
     info!("{} tiles of distant trees, vertices of each sort {:?}", nursery.count(), nursery.weights());
     commands.insert_resource(nursery);
 
     // Boulders on the slopes and in the meadows
-    let stone = grounds.add(ground_material(library, [Layer::Grass, Layer::Meadow, Layer::Dirt, Layer::Rock], [0.34, 0.27, 0.3, 0.42], 0.0, 1.0));
+    let mut stone = ground_material(library, [Layer::Grass, Layer::Meadow, Layer::Dirt, super::land::rock_layer(track)], [0.34, 0.27, 0.3, 0.42], 0.0, 1.0);
+    stone.extension.settings.rock = super::land::rock_tint(track);
+    let stone = grounds.add(stone);
     let stones: Vec<Handle<Mesh>> = (0..6).map(|k| meshes.add(boulder(40 + k, 0.0).mesh())).collect();
     let cushion = grounds.add(ground_material(library, [Layer::Moss, Layer::Meadow, Layer::Dirt, Layer::Boulder], [0.9, 0.27, 0.3, 0.42], 0.0, 1.0));
     let cushions: Vec<Handle<Mesh>> = (0..6).map(|k| meshes.add(boulder(40 + k, 1.0).mesh())).collect();
@@ -702,6 +1197,9 @@ pub fn spawn(
         if !clearing(x, z, 0.5) || !rng.chance(0.14 + (1.0 - n.y) * 2.2 + canopy.at(x, z) * 0.3) {
             return None;
         }
+        if sight.near(x, z) > 200.0 {
+            return None;
+        }
         let size = 0.25 + rng.f().powi(4) * 2.4;
         Some(
             Transform::from_xyz(x, ground_at(x, z) - size * 0.18, z)
@@ -709,6 +1207,14 @@ pub fn spawn(
                 .with_scale(Vec3::splat(size)),
         )
     });
+    rocks.extend(boulders);
+    rocks.extend(super::lake::stones(track, terrain).into_iter().map(|at| Placed { at }));
+    // Those that the waves reach are black with salt and weed
+    let reef = grounds.add(ground_material(library, [Layer::Moss, Layer::Meadow, Layer::Dirt, Layer::Reef], [0.9, 0.27, 0.3, 0.33], 0.0, 1.0));
+    for (i, at) in super::coast::rocks(track, terrain).into_iter().enumerate() {
+        let washed = at.translation.y < WATER_LEVEL + 1.3;
+        commands.spawn((Level, Mesh3d(stones[i % stones.len()].clone()), MeshMaterial3d(if washed { &reef } else { &stone }.clone()), at, VisibilityRange::abrupt(0.0, 90.0 + at.scale.x * 420.0)));
+    }
     let plain = rocks.len();
     rocks.extend(mossy);
     for (i, p) in rocks.iter().enumerate() {
@@ -721,10 +1227,33 @@ pub fn spawn(
             VisibilityRange::abrupt(0.0, 90.0 + size * 420.0),
         ));
     }
-    info!("{total} trees and bushes, {ferns} ferns, {} rocks", rocks.len());
+    // Pebbles between the roots
+    let pebbles: Vec<Handle<Mesh>> = (0..5)
+        .map(|k| {
+            let mut rng = Rng::new(860 + k);
+            let mut s = Shape::default();
+            for j in 0..5 + rng.below(5) as u32 {
+                let (a, r, size) = (rng.f() * TAU, rng.range(0.5, 1.5), 0.05 + 0.13 * rng.f().powi(2));
+                s.add(&pebble(k * 20 + j, 0.7), Transform::from_xyz(a.cos() * r, size * 0.25, a.sin() * r).with_scale(Vec3::splat(size)));
+            }
+            meshes.add(s.mesh())
+        })
+        .collect();
+    for (k, (p, wide)) in trunks.iter().enumerate() {
+        let lie = Quat::from_rotation_arc(Vec3::Y, terrain.normal(p.x, p.y));
+        commands.spawn((
+            Level,
+            Mesh3d(pebbles[k % pebbles.len()].clone()),
+            MeshMaterial3d(if winter { &stone } else { &cushion }.clone()),
+            Transform::from_xyz(p.x, terrain.ground(track, p.x, p.y), p.y).with_rotation(lie * Quat::from_rotation_y(p.x * 5.0)).with_scale(Vec3::splat(wide.clamp(0.7, 1.5))),
+            VisibilityRange::abrupt(0.0, 40.0),
+            NotShadowCaster,
+        ));
+    }
+    info!("{total} trees and bushes, {ferns} ferns, {} rocks, {} dressed trunks", rocks.len(), trunks.len());
 
     // Grass: three densities of the same tile
-    let (heights, growth) = land_maps(track, terrain, site, &canopy);
+    let (heights, growth) = land_maps(track, terrain, site, &canopy, |x, z| wooded(track, &passages, seed, x, z), &trunks);
     let heights = images.add(heights);
     // The sea goes on to the horizon
     let sea = if track.land.is_some() { 24_000.0 } else { terrain.size };
@@ -733,7 +1262,7 @@ pub fn spawn(
         Mesh3d(meshes.add(Plane3d::default().mesh().size(sea, sea))),
         MeshMaterial3d(water.add(WaterMaterial {
             base: default(),
-            extension: Water { heights: heights.clone(), noise: library.noise.clone(), settings: WaterSettings { climate: default(), land: Vec4::new(terrain.size, WATER_LEVEL, 0.0, 0.0) } },
+            extension: Water { heights: heights.clone(), noise: library.noise.clone(), settings: WaterSettings { climate: default(), land: Vec4::new(terrain.size, WATER_LEVEL, if track.land.is_some() { 1.0 } else { 0.0 }, 0.0) } },
         })),
         Transform::from_xyz(0.0, WATER_LEVEL, 0.0),
         NotShadowCaster,
@@ -760,7 +1289,7 @@ pub fn spawn(
 }
 
 /// Heights of the land, and what grows where: r density, g height of the grass, b extra height of embankments / 16
-fn land_maps(track: &Track, terrain: &Terrain, site: &super::site::Site, canopy: &Canopy) -> (Image, Image) {
+fn land_maps(track: &Track, terrain: &Terrain, site: &super::site::Site, canopy: &Canopy, wood: impl Fn(f32, f32) -> f32 + Sync, trunks: &[(Vec2, f32)]) -> (Image, Image) {
     let row = terrain.segments + 1;
     let side = terrain.size;
     let half = track.width() / 2.0;
@@ -792,6 +1321,18 @@ fn land_maps(track: &Track, terrain: &Terrain, site: &super::site::Site, canopy:
             }
         }
     }
+    // Nobody mows against a trunk
+    let mut wild = vec![0f32; n * n];
+    for (p, wide) in trunks {
+        let (cx, cz, r) = ((p.x + side / 2.0) * metre, (p.y + side / 2.0) * metre, wide.max(0.7) * 1.7 * metre);
+        for j in (cz - r).max(0.0) as usize..=((cz + r).max(0.0) as usize).min(n - 1) {
+            for i in (cx - r).max(0.0) as usize..=((cx + r).max(0.0) as usize).min(n - 1) {
+                let d = (i as f32 + 0.5 - cx).hypot(j as f32 + 0.5 - cz) / r;
+                let w = &mut wild[j * n + i];
+                *w = w.max(1.0 - smoothstep(0.35, 1.0, d));
+            }
+        }
+    }
     let growth = aikart_sim::terrain::parallel_rows(n, |j| {
         (0..n)
             .flat_map(|i| {
@@ -819,8 +1360,15 @@ fn land_maps(track: &Track, terrain: &Terrain, site: &super::site::Site, canopy:
                 }
                 // Little grass grows in the shade
                 let shade = canopy.at(x, z);
-                density *= 1.0 - 0.9 * smoothstep(0.3, 0.85, shade);
+                // but under a tree that stands alone the light comes in from the sides
+                let deep = 0.35 + 0.55 * smoothstep(0.3, 0.75, wood(x, z));
+                density *= 1.0 - deep * smoothstep(0.3, 0.85, shade);
                 tall *= (1.0 - 0.8 * mown[j * n + i]) * (1.0 - 0.5 * shade);
+                if density > 0.0 && lift <= 0.0 {
+                    let w = wild[j * n + i];
+                    density = density.max(w * 0.62);
+                    tall = (tall + w * 0.35).min(1.0);
+                }
                 let b = |v: f32| (v.clamp(0.0, 1.0) * 65535.0) as u16;
                 [b(density), b(tall), b(lift), 65535].into_iter().flat_map(|v| v.to_le_bytes())
             })

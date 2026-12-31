@@ -15,7 +15,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::text::{FontSize, FontSource, FontWeight, LetterSpacing};
 use bevy::window::{CursorOptions, PrimaryWindow};
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::PI;
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, PartialEq, Debug)]

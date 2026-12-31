@@ -146,9 +146,9 @@ pub fn cliffs(track: &Track, terrain: &Terrain, winter: bool) -> Vec<Shape> {
                     let n = (g(a, b + 1).0 - g(a, b - 1).0).cross(g(a + 1, b).0 - g(a - 1, b).0).normalize_or(Vec3::Y);
                     // Earth and grass on the ledges
                     let patch = fbm(p.x / 4.0, p.z / 4.0, terrain.seed + 61, 2) * 0.16;
-                    let green = smoothstep(0.7, 0.86, n.y + patch);
+                    let green = smoothstep(0.80, 0.96, n.y + patch) * 0.82;
                     let meadow = smoothstep(-0.1, 0.3, fbm(p.x / 21.0, p.z / 21.0, terrain.seed + 31, 2));
-                    let soil = smoothstep(0.58, 0.72, n.y + patch) * (1.0 - green) * 0.6;
+                    let soil = smoothstep(0.62, 0.84, n.y + patch) * (1.0 - green) * 0.6;
                     s.vertex(p, n, Vec2::ZERO, Vec4::new(green * (1.0 - meadow), green * meadow, soil, (1.0 - green - soil).max(0.0)) * (1.0 - dark * (1.0 - green * 0.6)));
                 }
             }
@@ -205,6 +205,10 @@ pub fn barriers(track: &Track) -> Vec<Shape> {
     let profile = [(0.055, 0.42), (0.0, 0.46), (0.0, 0.50), (0.075, 0.565), (0.075, 0.605), (0.0, 0.67), (0.0, 0.71), (0.055, 0.75)];
     let mut out = vec![];
     for c in &track.cliffs {
+        // Above the sea there is a wall of stone instead
+        if track.coastal(wrap(c.start + c.len * 0.5)) {
+            continue;
+        }
         let metres = c.len * track.length;
         let steps = (metres / 1.3).ceil() as usize;
         let side = -c.side;

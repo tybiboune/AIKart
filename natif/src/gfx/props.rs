@@ -57,16 +57,23 @@ fn question() -> Shape {
         })
         .chain([Vec3::new(0.0, -0.06, 0.0), Vec3::new(0.0, -0.13, 0.0)])
         .collect();
-    let mut s = Shape::tube(&arc, |_| 0.066, 12);
-    s.add(&Shape::sphere(0.078, 16), Transform::from_xyz(0.0, -0.27, 0.0));
+    let mut s = Shape::tube(&arc, |_| 0.050, 14);
+    s.add(&Shape::sphere(0.062, 18), Transform::from_xyz(0.0, -0.27, 0.0));
     s
 }
+
+/// The gold of the coins
+#[derive(Resource)]
+pub struct Gold(pub Handle<StandardMaterial>);
+/// What the coins shine by themselves, so that they stand out in the sun
+pub const GLEAM: LinearRgba = LinearRgba::rgb(46.0, 24.0, 3.0);
 
 pub fn spawn(commands: &mut Commands, race: &Race, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) {
     let (track, features) = (&race.world.track, &race.world.features);
     // What stands out in full sun would blind at night
     let g = 1.0 - race.daylight.night * 0.9975;
-    let gold = materials.add(StandardMaterial { base_color: Color::srgb(1.0, 0.73, 0.24), metallic: 1.0, perceptual_roughness: 0.2, emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(260.0, 150.0, 22.0) * g, ..default() });
+    let gold = materials.add(StandardMaterial { base_color: Color::srgb(1.0, 0.76, 0.33), metallic: 1.0, perceptual_roughness: 0.24, emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: GLEAM * g, ..default() });
+    commands.insert_resource(Gold(gold.clone()));
     let coin = meshes.add(coin().mesh());
     for (i, c) in features.coins.iter().enumerate() {
         commands.spawn((Level, CoinMark(i), Mesh3d(coin.clone()), MeshMaterial3d(gold.clone()), Transform::from_translation(c.pos)));
@@ -84,7 +91,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, meshes: &mut Assets<Mesh>, ma
         ..default()
     });
     let light = materials.add(StandardMaterial { base_color: Color::srgb(0.75, 0.45, 1.0), emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(9000.0, 2600.0, 16000.0) * g, perceptual_roughness: 0.3, ..default() });
-    let mark = materials.add(StandardMaterial { base_color: Color::WHITE, emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(17000.0, 11500.0, 1500.0) * g, perceptual_roughness: 0.3, ..default() });
+    let mark = materials.add(StandardMaterial { base_color: Color::WHITE, emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(15000.0, 8600.0, 700.0) * g, perceptual_roughness: 0.3, ..default() });
     let cube = meshes.add(Shape::rounded_box(Vec3::splat(0.96), 0.1).mesh());
     let mut frame = Shape::default();
     for axis in 0..3 {
@@ -95,7 +102,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, meshes: &mut Assets<Mesh>, ma
                 1 => Vec3::new(a, c, b),
                 _ => Vec3::new(a, b, c),
             };
-            frame.add(&Shape::tube(&[edge(-0.44), edge(0.44)], |_| 0.032, 8), Transform::IDENTITY);
+            frame.add(&Shape::tube(&[edge(-0.44), edge(0.44)], |_| 0.019, 8), Transform::IDENTITY);
         }
     }
     let (frame, question) = (meshes.add(frame.mesh()), meshes.add(question().mesh()));
@@ -138,7 +145,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, meshes: &mut Assets<Mesh>, ma
     let bands = 9;
     for k in 0..bands {
         let f = (k as f32 + 0.5) / bands as f32;
-        let color = if k % 2 == 0 { Vec4::new(0.95, 0.47, 0.03, 1.0) } else { grey(0.75) };
+        let color = if k % 2 == 0 { Vec4::new(0.50, 0.17, 0.012, 1.0) } else { grey(0.045) };
         let board = Shape::rounded_box(Vec3::new(w, 0.05, l / bands as f32 / slope.cos() + 0.004), 0.008).tinted(color);
         ramp.add(&board, Transform::from_xyz(0.0, h * f - 0.02, l * f).with_rotation(Quat::from_rotation_x(-slope)));
     }

@@ -58,15 +58,15 @@ pub struct Site {
 
 impl Site {
     /// Everything is placed on the land as it was made, then the railway and the lane grade it
-    pub fn plan(race: &mut Race) -> Site {
-        let mut site = Self::settle(race);
+    pub fn plan(race: &mut Race, sight: &super::sight::Sight) -> Site {
+        let mut site = Self::settle(race, sight);
         if !race.world.track.arena {
             let world = &mut race.world;
             super::country::plan(&world.track, &mut world.terrain, &mut site);
         }
         site
     }
-    fn settle(race: &Race) -> Site {
+    fn settle(race: &Race, sight: &super::sight::Sight) -> Site {
         let (track, terrain) = (&race.world.track, &race.world.terrain);
         let mut site = Site::default();
         for s in life::stands(race) {
@@ -77,7 +77,7 @@ impl Site {
         }
         super::street::plan(track, terrain, &mut site);
         let street_plots = site.plots.clone();
-        let mut rng = Rng::phase(track.spec.seed, "site");
+        let mut rng = Rng::phase(track.spec.look(), "site");
         let stands = life::stands(race);
         let mountain = track.style == Style::Mountain;
         let edge = track.width() / 2.0 + SHOULDER_WIDTH + BANK_REACH;
@@ -148,17 +148,17 @@ impl Site {
                 let count = (first..first + n).take_while(|i| inside(*i)).count();
                 let metres = count as f32 / n as f32 * track.length;
                 let gap = if place.town { 15.5 } else { 18.0 };
-                let mut found = settle(first as f32 / n as f32, metres, gap, track.spec.seed.wrapping_mul(977).wrapping_add(k as u32)).1.plots;
+                let mut found = settle(first as f32 / n as f32, metres, gap, track.spec.look().wrapping_mul(977).wrapping_add(k as u32)).1.plots;
                 site.plots.append(&mut found);
             }
         }
         let mut best: (f32, Site) = (0.0, Site::default());
         if let Some(street) = track.streets.first().filter(|_| track.land.is_none()) {
-            best.1 = settle(street.start, street.len * track.length, 16.0, track.spec.seed.wrapping_mul(977)).1;
+            best.1 = settle(street.start, street.len * track.length, 16.0, track.spec.look().wrapping_mul(977)).1;
         }
         for first in 0..if track.land.is_some() || !track.streets.is_empty() { 0 } else { 48 } {
             let from = first as f32 / 48.0;
-            let (mut score, trial) = settle(from, 150.0, 19.0, track.spec.seed.wrapping_mul(977).wrapping_add(first));
+            let (mut score, trial) = settle(from, 150.0, 19.0, track.spec.look().wrapping_mul(977).wrapping_add(first));
             // Seen from the start as little as from anywhere else, but never on the line itself
             score *= smoothstep(0.0, 0.06, (from + 75.0 / track.length - 1.0).abs().min(from + 0.03));
             if score > best.0 {
@@ -179,6 +179,11 @@ impl Site {
             let p = Vec3::new(rng.centered() * room, 0.0, rng.centered() * room);
             let (t, d) = track.closest(p.x, p.z);
             if !(edge + 14.0..120.0).contains(&d) || !fits(&site, p, 9.0, slope, edge + 2.0) {
+                continue;
+            }
+            // Where the road leads the eye; less and less demanding as places run out
+            let tried = k as f32 / if track.land.is_some() { 4000.0 } else { 400.0 };
+            if sight.score(p.x, p.z) < 0.34 * (1.0 - tried * 1.4) {
                 continue;
             }
             let front = track.frame(t).pos - p;

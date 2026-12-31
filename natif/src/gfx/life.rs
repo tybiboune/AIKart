@@ -10,6 +10,7 @@ use aikart_sim::track::SHOULDER_WIDTH;
 use aikart_sim::world::Phase;
 use bevy::light::NotShadowCaster;
 use bevy::material::OpaqueRendererMethod;
+use aikart_sim::terrain::WATER_LEVEL;
 use bevy::prelude::*;
 use std::f32::consts::{PI, TAU};
 
@@ -71,7 +72,8 @@ pub fn stands(race: &Race) -> Vec<Transform> {
                 let p = front + f.heading * STAND.x * *a + out * STAND.z * *b;
                 let (_, d) = track.closest(p.x, p.z);
                 let ground = terrain.height(p.x, p.z);
-                d > reach - 0.8 && ground < f.pos.y + 1.6 && ground > f.pos.y - 9.0
+                // On firm ground: never on tall legs, nor in the water
+                d > reach - 0.8 && ground < f.pos.y + 1.6 && ground > f.pos.y - 4.0 && ground > WATER_LEVEL + 0.5
             });
             let near = [-0.06f32, 0.0, 0.06].iter().any(|d| track.in_tunnel(t + d) || track.on_bridge(t + d));
             if clear && !near && found.iter().all(|s: &Transform| s.translation.distance(front) > STAND.x + 2.0) {
@@ -105,6 +107,16 @@ fn stand() -> (Shape, Shape) {
             solid.add(&block(Vec3::new(0.06, y + 13.1, 0.955), Vec3::new(x, (y - 13.1) / 2.0 - 0.06, z), if r % 2 == 0 { rgb(0.032, 0.036, 0.05) } else { rgb(0.04, 0.045, 0.062) }), Transform::IDENTITY);
             solid.add(&block(Vec3::new(0.08, 0.26, 0.955), Vec3::new(x, y - 0.28, z), rgb(0.72, 0.04, 0.12)), Transform::IDENTITY);
             solid.add(&block(Vec3::new(0.08, 0.07, 0.955), Vec3::new(x, y - 0.5, z), rgb(0.85, 0.84, 0.8)), Transform::IDENTITY);
+        }
+        // The frame shows on the cladding: posts, rails and braces
+        for r in 0..=ROWS {
+            let (z, y) = (-(r as f32) * 0.95 - 0.12, 0.45 + (r.min(ROWS - 1)) as f32 * 0.45);
+            metal.add(&pole(Vec3::new(s * (half + 0.09), -4.0, z), Vec3::new(s * (half + 0.09), y, z), 0.035, steel), Transform::IDENTITY);
+        }
+        for k in 0..5 {
+            let (z, y) = (-(k as f32) * 0.95 - 0.12, k as f32 * 0.45);
+            metal.add(&pole(Vec3::new(s * (half + 0.12), y - 1.7, z), Vec3::new(s * (half + 0.12), y + 0.45, z - 0.95), 0.024, steel), Transform::IDENTITY);
+            metal.add(&pole(Vec3::new(s * (half + 0.12), y - 0.5, z), Vec3::new(s * (half + 0.12), y - 0.5, -(ROWS as f32) * 0.95 - 0.12), 0.02, steel), Transform::IDENTITY);
         }
         let back = -(ROWS as f32) * 0.95 - 0.12;
         let top = 0.9 + ROWS as f32 * 0.45;
@@ -248,7 +260,7 @@ fn balloon(seed: u32) -> Shape {
 
 pub fn spawn(commands: &mut Commands, race: &Race, finishes: &Finishes, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) {
     let (track, terrain) = (&race.world.track, &race.world.terrain);
-    let mut rng = Rng::phase(track.spec.seed, "life");
+    let mut rng = Rng::phase(track.spec.look(), "life");
     let matt = finishes.0[&Finish::Matt].clone();
     let metal = finishes.0[&Finish::Metal].clone();
     let half = track.width() / 2.0;
@@ -385,7 +397,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, finishes: &Finishes, meshes: 
         let a = (k as f32 + rng.f() * 0.7) / 5.0 * TAU;
         let far = rng.range(230.0, 620.0);
         let home = Vec3::new(a.cos() * far, rng.range(75.0, 170.0), a.sin() * far);
-        commands.spawn((Level, Balloon { home, phase: rng.f() * TAU }, Transform::from_translation(home), Mesh3d(meshes.add(balloon(k + track.spec.seed).mesh())), MeshMaterial3d(cloth.clone()), NotShadowCaster));
+        commands.spawn((Level, Balloon { home, phase: rng.f() * TAU }, Transform::from_translation(home), Mesh3d(meshes.add(balloon(k + track.spec.look()).mesh())), MeshMaterial3d(cloth.clone()), NotShadowCaster));
     }
 }
 

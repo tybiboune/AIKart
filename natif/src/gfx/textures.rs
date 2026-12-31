@@ -38,8 +38,20 @@ pub enum Layer {
     /// Dead leaves, moss and twigs under the trees
     Litter = 14,
     Moss = 15,
+    /// Old paving stones
+    Paving = 16,
+    /// Pale beds of the cliffs by the sea
+    Limestone = 17,
+    /// Dressed stone: arches, sills, copings
+    Ashlar = 18,
+    /// Black rock with salt and weed, washed by the waves
+    Reef = 19,
+    /// Dead leaves of autumn
+    Fallen = 20,
+    /// Pale earth and small stones of Provence
+    Ochre = 21,
 }
-const LAYERS: [Layer; 16] = [
+const LAYERS: [Layer; 22] = [
     Layer::Grass,
     Layer::Meadow,
     Layer::Dirt,
@@ -56,6 +68,12 @@ const LAYERS: [Layer; 16] = [
     Layer::Packed,
     Layer::Litter,
     Layer::Moss,
+    Layer::Paving,
+    Layer::Limestone,
+    Layer::Ashlar,
+    Layer::Reef,
+    Layer::Fallen,
+    Layer::Ochre,
 ];
 
 /// One texel of a surface. Colours are sRGB values in 0..1.
@@ -128,24 +146,6 @@ impl Canvas {
         }
     }
 
-    fn disc(&mut self, x: f32, y: f32, r: f32, color: Vec3, height: f32, rough: f32) {
-        let reach = r.ceil() as i32;
-        let n = self.size as i32;
-        for j in -reach..=reach {
-            for i in -reach..=reach {
-                let d = ((i * i + j * j) as f32).sqrt() / r;
-                if d > 1.0 {
-                    continue;
-                }
-                let (ix, iy) = ((x as i32 + i).rem_euclid(n), (y as i32 + j).rem_euclid(n));
-                let t = &mut self.texels[(iy * n + ix) as usize];
-                let h = height + (1.0 - d * d).sqrt() * 0.08;
-                if h > t.height {
-                    *t = Texel { color: color * (0.8 + 0.25 * (1.0 - d)), height: h, rough, ao: 1.0 };
-                }
-            }
-        }
-    }
 }
 
 fn grass(size: usize) -> Canvas {
@@ -185,56 +185,6 @@ fn grass(size: usize) -> Canvas {
     c
 }
 
-fn meadow(size: usize) -> Canvas {
-    let mut c = Canvas::new(size, |u, v| {
-        let n = fbm_tiled(u * 10.0, v * 10.0, 10, 31, 5);
-        Texel {
-            color: mix(hex(0x3a2f1c), hex(0x5d4c2c), n * 0.5 + 0.5),
-            height: 0.12 + n * 0.06,
-            rough: 0.95,
-            ao: 0.5,
-        }
-    });
-    let mut rng = Rng::new(902);
-    let s = size as f32;
-    for i in 0..21_000 {
-        let layer = i as f32 / 21_000.0;
-        let (x, y) = (rng.f() * s, rng.f() * s);
-        let patch = fbm_tiled(x / s * 4.0, y / s * 4.0, 4, 33, 3) * 0.5 + 0.5;
-        let dry = rng.f() < 0.25 + patch * 0.35;
-        let green = mix(hex(0x4d5f22), hex(0x7a8a38), rng.f());
-        let (root, tip) = if dry {
-            (hex(0x7b683a), mix(hex(0xb9a263), hex(0xd2c080), rng.f()))
-        } else {
-            (green * 0.65, green * 1.25)
-        };
-        let base = 0.12 + layer * 0.35;
-        c.blade(
-            x,
-            y,
-            rng.f() * std::f32::consts::TAU,
-            rng.range(22.0, 62.0),
-            rng.range(1.4, 2.8),
-            rng.centered() * 1.1,
-            root,
-            tip,
-            (base, base + rng.range(0.2, 0.42)),
-        );
-    }
-    // Clover
-    for _ in 0..620 {
-        let (x, y) = (rng.f() * s, rng.f() * s);
-        let a = rng.f() * std::f32::consts::TAU;
-        let green = mix(hex(0x3c6424), hex(0x568436), rng.f());
-        let r = rng.range(4.0, 7.0);
-        let h = rng.range(0.55, 0.8);
-        for k in 0..3 {
-            let b = a + k as f32 * std::f32::consts::TAU / 3.0;
-            c.disc(x + b.cos() * r, y + b.sin() * r, r * 0.85, green, h, 0.6);
-        }
-    }
-    c
-}
 
 fn dirt(size: usize) -> Canvas {
     Canvas::new(size, |u, v| {
@@ -305,6 +255,9 @@ fn painted(bytes: &[u8], light: f32) -> Canvas {
         pass(&pass(from, 1, n), n, 1)
     };
     let (fine, broad, wide) = (blur(&grey, 2), blur(&grey, 28), blur(&grey, 120));
+    // The dark joints pull down what is next to them: each stone becomes round
+    let joints: Vec<f32> = (0..n * n).map(|i| smoothstep(-0.03, -0.17, fine[i] - broad[i])).collect();
+    let sunk = blur(&blur(&joints, 9), 9);
     let mean = grey.iter().sum::<f32>() / (n * n) as f32;
     let texels = (0..n * n)
         .map(|i| {
@@ -313,13 +266,23 @@ fn painted(bytes: &[u8], light: f32) -> Canvas {
             Texel {
                 // The large light and dark areas would betray the repetition from afar
                 color: color[i] * light * (1.0 + (mean / wide[i].max(0.05) - 1.0) * 0.8),
-                height: (0.5 + relief).clamp(0.0, 1.0),
+                height: (0.66 + relief * 0.62 - joints[i] * 0.22 - sunk[i] * 0.62).clamp(0.0, 1.0),
                 rough: 0.86 - (grey[i] - mean) * 0.2,
                 ao: 1.0 - hollow * 0.55,
             }
         })
         .collect();
     Canvas { size: n, texels }
+}
+
+/// The same, brought to a given average colour: the tint of each wall or roof is chosen elsewhere
+fn repainted(bytes: &[u8], average: Vec3) -> Canvas {
+    let mut canvas = painted(bytes, 1.0);
+    let mean = canvas.texels.iter().map(|t| t.color).sum::<Vec3>() / canvas.texels.len() as f32;
+    for t in &mut canvas.texels {
+        t.color = (t.color * average / mean).min(Vec3::ONE);
+    }
+    canvas
 }
 
 /// A picture with all its smaller versions, so that it does not sparkle from afar
@@ -356,28 +319,6 @@ pub fn logo() -> Image {
     with_levels(picture(include_bytes!("../../art/textures/logo.png"), "png"))
 }
 
-fn asphalt(size: usize) -> Canvas {
-    Canvas::new(size, |u, v| {
-        let broad = fbm_tiled(u * 5.0, v * 5.0, 5, 81, 4);
-        let (a1, a2, id) = cells_tiled(u * 150.0, v * 150.0, 150, 82);
-        let (b1, _, id2) = cells_tiled(u * 72.0, v * 72.0, 72, 83);
-        let grain = fbm_tiled(u * 256.0, v * 256.0, 256, 84, 2);
-        // Stone chips standing out of the binder
-        let chip = smoothstep(0.02, 0.22, a2 - a1);
-        let big = if id2 < 0.3 { smoothstep(0.42, 0.25, b1) } else { 0.0 };
-        let tone = if big > 0.5 { (id2 * 37.0).fract() } else { id };
-        let binder = hex(0x26272a);
-        let stone = mix(hex(0x3c3d40), hex(0x77746f), tone * tone);
-        let cover = chip.max(big);
-        let height = 0.35 + cover * 0.3 * (0.6 + tone * 0.6) + grain * 0.05 + broad * 0.05;
-        Texel {
-            color: mix(binder, stone, cover * 0.75) * (0.96 + broad * 0.16 + grain * 0.06),
-            height,
-            rough: lerp(0.93, 0.78, cover),
-            ao: 0.62 + cover * 0.38,
-        }
-    })
-}
 
 fn gravel(size: usize) -> Canvas {
     Canvas::new(size, |u, v| {
@@ -450,56 +391,8 @@ fn plaster(size: usize) -> Canvas {
 }
 
 /// Rubble stones laid in rough courses, pointed with lime
-fn masonry(size: usize) -> Canvas {
-    Canvas::new(size, |u, v| {
-        let wx = fbm_tiled(u * 14.0, v * 14.0, 14, 151, 3) * 0.022;
-        let wy = fbm_tiled(u * 14.0, v * 14.0, 14, 152, 3) * 0.013;
-        let (d1, d2, id) = cells_tiled((u + wx) * 9.0, (v + wy) * 18.0, 9, 153);
-        let edge = d2 - d1;
-        let stone = smoothstep(0.06, 0.2, edge);
-        let grain = fbm_tiled(u * 90.0, v * 90.0, 90, 154, 4);
-        let face = fbm_tiled(u * 24.0, v * 24.0, 24, 155, 4);
-        let tone = (id * 713.0).fract();
-        let warm = (id * 391.0).fract();
-        let block = mix(mix(hex(0x8e8678), hex(0xcfc5b2), tone), hex(0xc2a27c), warm * warm * 0.7);
-        let mortar = mix(hex(0xb8ad9a), hex(0xcabfac), grain * 0.5 + 0.5);
-        Texel {
-            color: mix(mortar * 0.86, block * (0.95 + face * 0.18 + grain * 0.1), stone),
-            height: (0.22 + stone * (0.42 + (id - 0.5) * 0.3) + face * 0.12 * stone + grain * 0.04).clamp(0.0, 1.0),
-            rough: 0.88 + grain * 0.06,
-            ao: 0.5 + smoothstep(0.02, 0.26, edge) * 0.5,
-        }
-    })
-}
 
 /// Curved clay tiles: each row rests on the one below. v runs up the slope.
-fn tiles(size: usize) -> Canvas {
-    const ROWS: f32 = 8.0;
-    const COLUMNS: f32 = 10.0;
-    Canvas::new(size, |u, v| {
-        let row = (v * ROWS).floor();
-        let up = (v * ROWS).fract();
-        let shifted = u * COLUMNS + if row as i32 % 2 == 0 { 0.5 } else { 0.0 };
-        let column = shifted.floor().rem_euclid(COLUMNS);
-        let id = hash3(column as i32, row as i32, 0, 161);
-        let other = hash3(column as i32, row as i32, 1, 162);
-        let across = (shifted.fract() - 0.5) * 2.0 + (other - 0.5) * 0.1;
-        let dome = (1.0 - across * across).max(0.0).sqrt();
-        // The rounded lower lip of the tile
-        let lip = smoothstep(0.0, 0.05, up - (id - 0.5) * 0.06);
-        let grain = fbm_tiled(u * 120.0, v * 120.0, 120, 163, 3);
-        let moss = smoothstep(0.12, 0.5, fbm_tiled(u * 6.0, v * 6.0, 6, 164, 5)) * smoothstep(0.75, 0.2, dome);
-        let under = 1.0 - smoothstep(0.78, 1.0, up);
-        let tone = 0.62 + id * 0.34 + grain * 0.08;
-        let clay = Vec3::new(tone, tone * (0.93 + other * 0.09), tone * (0.88 + other * 0.12));
-        Texel {
-            color: mix(clay, hex(0x6c7050), moss * 0.5) * (0.62 + 0.38 * under) * (0.72 + 0.28 * dome),
-            height: (0.12 + dome * 0.42 + (1.0 - up) * 0.3 * lip + (id - 0.5) * 0.05).clamp(0.0, 1.0),
-            rough: 0.78 + grain * 0.08 + moss * 0.1,
-            ao: (0.4 + 0.6 * smoothstep(0.0, 0.5, dome)) * (0.45 + 0.55 * under),
-        }
-    })
-}
 
 /// Upright boards with their grain, knots and joints
 fn planks(size: usize) -> Canvas {
@@ -539,8 +432,13 @@ fn relief(layer: Layer) -> f32 {
         Layer::Planks => 16.0,
         Layer::Boulder => 26.0,
         Layer::Packed => 14.0,
-        Layer::Litter => 26.0,
+        Layer::Litter | Layer::Fallen => 26.0,
+        Layer::Ochre => 16.0,
         Layer::Moss => 22.0,
+        Layer::Paving => 24.0,
+        Layer::Limestone => 30.0,
+        Layer::Ashlar => 9.0,
+        Layer::Reef => 30.0,
     }
 }
 
@@ -655,6 +553,43 @@ pub struct TextureSet {
     pub foliage_surface: Image,
     pub frosted: Image,
     pub frosted_surface: Image,
+    /// Cypress, bougainvillea and olive in place of the trees of the north
+    pub south: Image,
+    pub south_surface: Image,
+    /// Cut-out pictures in cells of 4 x 4: mushrooms, moss, cones and dead leaves / wild flowers and tall grass
+    pub floor: Image,
+    pub floor_surface: Image,
+    pub flowers: Image,
+    pub flowers_surface: Image,
+    /// Grasses, clover, ivy, moss, stones, leaves and brambles / what grows on walls
+    pub skirt: Image,
+    pub skirt_surface: Image,
+    pub walls: Image,
+    pub walls_surface: Image,
+    pub autumn: Image,
+    pub autumn_surface: Image,
+    pub provence: Image,
+    pub provence_surface: Image,
+    /// Rows of the fields / leaves on the ground
+    pub crops: Image,
+    pub crops_surface: Image,
+    pub alpine: Image,
+    pub alpine_surface: Image,
+    pub animals: Image,
+    pub animals_surface: Image,
+    pub dead_leaves: Image,
+    pub dead_leaves_surface: Image,
+    /// Village life: doors and shop fronts / market stalls, barrels, benches / linen and garlands
+    pub fronts: Image,
+    pub fronts_surface: Image,
+    pub market: Image,
+    pub market_surface: Image,
+    pub linen: Image,
+    pub linen_surface: Image,
+    pub pine: Image,
+    pub pine_surface: Image,
+    pub fir: Image,
+    pub fir_surface: Image,
     pub bark: Image,
     pub bark_surface: Image,
     /// The same bark under moss
@@ -665,8 +600,24 @@ pub struct TextureSet {
 
 pub fn build_all() -> TextureSet {
     let (albedo, surface) = ground_arrays();
-    let (foliage, foliage_surface) = foliage_atlas(false);
-    let (frosted, frosted_surface) = foliage_atlas(true);
+    let (foliage, foliage_surface) = foliage_atlas(Leafage::Summer);
+    let (frosted, frosted_surface) = foliage_atlas(Leafage::Frost);
+    let (south, south_surface) = foliage_atlas(Leafage::South);
+    let (autumn, autumn_surface) = foliage_atlas(Leafage::Autumn);
+    let (provence, provence_surface) = foliage_atlas(Leafage::Provence);
+    let (crops, crops_surface) = plate(include_bytes!("../../art/textures/planche-cultures.png"));
+    let (alpine, alpine_surface) = plate(include_bytes!("../../art/textures/planche-alpine.png"));
+    let (animals, animals_surface) = plate(include_bytes!("../../art/textures/planche-petits-animaux.png"));
+    let (dead_leaves, dead_leaves_surface) = plate(include_bytes!("../../art/textures/planche-feuilles-automne.png"));
+    let (floor, floor_surface) = plate(include_bytes!("../../art/textures/planche-sol-foret.png"));
+    let (flowers, flowers_surface) = plate(include_bytes!("../../art/textures/planche-fleurs.png"));
+    let (skirt, skirt_surface) = plate(include_bytes!("../../art/textures/planche-pied-arbre.png"));
+    let (walls, walls_surface) = plate(include_bytes!("../../art/textures/planche-murs.png"));
+    let (fronts, fronts_surface) = plate(include_bytes!("../../art/textures/planche-portes.png"));
+    let (market, market_surface) = plate(include_bytes!("../../art/textures/planche-marche.png"));
+    let (linen, linen_surface) = plate(include_bytes!("../../art/textures/planche-linge.png"));
+    let (pine, pine_surface) = bark_maps(include_bytes!("../../art/textures/ecorce-pin.jpg"), 0.9);
+    let (fir, fir_surface) = bark_maps(include_bytes!("../../art/textures/ecorce-sapin.jpg"), 0.9);
     let (bark, bark_surface) = bark_maps(include_bytes!("../../art/textures/ecorce-chene.jpg"), 0.9);
     let (mossy, _) = bark_maps(include_bytes!("../../art/textures/ecorce-moussue.jpg"), 0.8);
     let (birch, birch_surface) = bark_maps(include_bytes!("../../art/textures/ecorce-bouleau.jpg"), 0.9);
@@ -680,6 +631,38 @@ pub fn build_all() -> TextureSet {
         foliage_surface,
         frosted,
         frosted_surface,
+        south,
+        south_surface,
+        floor,
+        floor_surface,
+        flowers,
+        flowers_surface,
+        skirt,
+        skirt_surface,
+        walls,
+        walls_surface,
+        autumn,
+        autumn_surface,
+        provence,
+        provence_surface,
+        crops,
+        crops_surface,
+        alpine,
+        alpine_surface,
+        animals,
+        animals_surface,
+        dead_leaves,
+        dead_leaves_surface,
+        fronts,
+        fronts_surface,
+        market,
+        market_surface,
+        linen,
+        linen_surface,
+        pine,
+        pine_surface,
+        fir,
+        fir_surface,
         bark,
         bark_surface,
         mossy,
@@ -710,20 +693,26 @@ fn ground_arrays() -> (Image, Image) {
     for layer in LAYERS {
         let canvas = match layer {
             Layer::Grass => grass(LAYER_SIZE),
-            Layer::Meadow => meadow(LAYER_SIZE),
+            Layer::Meadow => repainted(include_bytes!("../../art/textures/prairie-fleurie.jpg"), Vec3::new(0.40, 0.45, 0.20)),
             Layer::Dirt => dirt(LAYER_SIZE),
             Layer::Rock => painted(include_bytes!("../../art/textures/falaise.jpg"), 0.9),
             Layer::Boulder => painted(include_bytes!("../../art/textures/roche-moussue.jpg"), 0.95),
-            Layer::Asphalt => asphalt(LAYER_SIZE),
+            Layer::Asphalt => repainted(include_bytes!("../../art/textures/asphalte.jpg"), Vec3::new(0.235, 0.235, 0.24)),
+            Layer::Limestone => repainted(include_bytes!("../../art/textures/falaise-calcaire.jpg"), Vec3::new(0.80, 0.745, 0.65)),
+            Layer::Ashlar => repainted(include_bytes!("../../art/textures/pierre-taille.jpg"), Vec3::new(0.86, 0.84, 0.80)),
+            Layer::Reef => painted(include_bytes!("../../art/textures/rocher-marin.jpg"), 1.0),
             Layer::Gravel => gravel(LAYER_SIZE),
             Layer::Concrete => concrete(LAYER_SIZE),
             Layer::Snow => painted(include_bytes!("../../art/textures/neige-fraiche.jpg"), 1.05),
             Layer::Packed => painted(include_bytes!("../../art/textures/neige-tassee.jpg"), 1.0),
             Layer::Litter => painted(include_bytes!("../../art/textures/sous-bois.jpg"), 0.92),
+            Layer::Fallen => painted(include_bytes!("../../art/textures/sol-automne.jpg"), 1.0),
+            Layer::Ochre => painted(include_bytes!("../../art/textures/terre-provence.jpg"), 0.95),
             Layer::Moss => painted(include_bytes!("../../art/textures/mousse.jpg"), 0.72),
             Layer::Plaster => plaster(LAYER_SIZE),
-            Layer::Masonry => masonry(LAYER_SIZE),
-            Layer::Tiles => tiles(LAYER_SIZE),
+            Layer::Masonry => repainted(include_bytes!("../../art/textures/mur-pierres.jpg"), Vec3::new(0.68, 0.64, 0.575)),
+            Layer::Paving => repainted(include_bytes!("../../art/textures/paves.jpg"), Vec3::new(0.60, 0.565, 0.51)),
+            Layer::Tiles => repainted(include_bytes!("../../art/textures/tuiles-anciennes.jpg"), Vec3::new(0.80, 0.78, 0.75)),
             Layer::Planks => planks(LAYER_SIZE),
         };
         let (c, s, m) = encode(shade(&canvas, relief(layer)), LAYER_SIZE);
@@ -850,12 +839,49 @@ fn cloud_detail() -> Image {
     volume(32, |p| billow(p * 3.0, 3, 21) * 0.6 + billow(p * 6.0, 6, 22) * 0.3 + billow(p * 12.0, 12, 23) * 0.1)
 }
 
-/// Cells of the foliage atlas (3 x 3): oak, birch, fern / fir branch, bush
+/// Cells of the foliage atlas (3 x 3): oak, birch, fern / fir branch, bush, beech / ivy, pine, four wild flowers
 pub const FOLIAGE_CELLS: usize = 3;
 /// Where a cell lies in the atlas
 pub fn foliage_cell(cell: Vec2) -> Rect {
     let n = FOLIAGE_CELLS as f32;
     Rect::from_corners((cell + Vec2::splat(0.007)) / n, (cell + Vec2::splat(0.993)) / n)
+}
+
+/// One of the four pictures that share the last cell: foxgloves, daisies / lavender, broom
+pub fn flower_cell(k: usize) -> Rect {
+    let corner = Vec2::splat(2.0) + Vec2::new((k % 2) as f32, (k / 2) as f32) * 0.5;
+    Rect::from_corners((corner + 0.01) / FOLIAGE_CELLS as f32, (corner + 0.49) / FOLIAGE_CELLS as f32)
+}
+
+/// Where a picture lies in a plate of 4 x 4
+pub fn plate_cell(k: usize) -> Rect {
+    let corner = Vec2::new((k % 4) as f32, (k / 4) as f32);
+    Rect::from_corners((corner + 0.012) / 4.0, (corner + 0.988) / 4.0)
+}
+/// A plate of cut-out pictures; their colour already runs on under the transparent rim
+fn plate(bytes: &[u8]) -> (Image, Image) {
+    let picture = picture(bytes, "png");
+    let n = picture.width() as usize;
+    let data = picture.data.expect("decoded picture");
+    let color = |x: usize, y: usize| {
+        let k = (y.min(n - 1) * n + x.min(n - 1)) * 4;
+        Vec4::new(data[k] as f32, data[k + 1] as f32, data[k + 2] as f32, data[k + 3] as f32) / 255.0
+    };
+    let grey = |x: usize, y: usize| color(x, y).truncate().element_sum() / 3.0;
+    let level = (0..n * n)
+        .map(|k| {
+            let (x, y) = (k % n, k / n);
+            let c = color(x, y);
+            let slope = Vec2::new(grey(x.saturating_sub(1), y) - grey(x + 1, y), grey(x, y.saturating_sub(1)) - grey(x, y + 1));
+            Shaded {
+                color: Vec4::new(to_linear(c.x), to_linear(c.y), to_linear(c.z), c.w),
+                normal: (slope * 0.8).extend(1.0).normalize(),
+                rough: 0.7,
+                ao: 0.95,
+            }
+        })
+        .collect();
+    encode_cutout(level, n)
 }
 
 struct Leaves {
@@ -961,7 +987,18 @@ impl Leaves {
 }
 
 /// `frosted`: the same cells in winter: bare twigs under the rime, a fir branch and a bush loaded with snow
-fn foliage_atlas(frosted: bool) -> (Image, Image) {
+#[derive(Clone, Copy, PartialEq)]
+enum Leafage {
+    Summer,
+    Frost,
+    /// Cypresses, olive trees and bougainvillea
+    South,
+    Autumn,
+    /// Plane trees and olive trees
+    Provence,
+}
+fn foliage_atlas(kind: Leafage) -> (Image, Image) {
+    let frosted = kind == Leafage::Frost;
     const N: usize = 1536;
     let half = (N / FOLIAGE_CELLS) as f32;
     let mut l = Leaves { size: N, color: vec![Vec4::ZERO; N * N], normal: vec![Vec3::Z; N * N], height: vec![0.0; N * N] };
@@ -1012,14 +1049,34 @@ fn foliage_atlas(frosted: bool) -> (Image, Image) {
         l.branch((2, 0), art!("fougere-neige"), 0.95);
         l.branch((0, 2), art!("lierre-neige"), 1.0);
     } else {
-        l.branch((0, 0), art!("branche-chene"), 0.92);
-        l.branch((1, 0), art!("branche-bouleau"), 0.9);
-        l.branch((2, 1), art!("branche-hetre"), 0.88);
-        l.branch((1, 1), art!("branche-noisetier"), 0.85);
-        l.branch((0, 1), art!("branche-sapin"), 0.86);
+        let [oak, beech, birch, bush, fir]: [&[u8]; 5] = match kind {
+            Leafage::South => [art!("branche-chene"), art!("branche-hetre"), art!("branche-bougainvillier"), art!("branche-olivier"), art!("branche-cypres")],
+            Leafage::Autumn => [art!("branche-chene-automne"), art!("branche-hetre-automne"), art!("branche-bouleau-automne"), art!("branche-hetre-automne"), art!("branche-sapin")],
+            Leafage::Provence => [art!("branche-platane"), art!("branche-olivier"), art!("branche-olivier"), art!("branche-noisetier"), art!("branche-sapin")],
+            _ => [art!("branche-chene"), art!("branche-hetre"), art!("branche-bouleau"), art!("branche-noisetier"), art!("branche-sapin")],
+        };
+        let south = kind == Leafage::South;
+        l.branch((0, 0), oak, 0.92);
+        l.branch((2, 1), beech, 0.88);
+        l.branch((1, 0), birch, if south { 0.95 } else { 0.9 });
+        l.branch((1, 1), bush, if south { 0.92 } else { 0.85 });
+        l.branch((0, 1), fir, if south { 0.92 } else { 0.86 });
         l.branch((2, 0), art!("fougere"), 0.9);
         l.branch((0, 2), art!("lierre"), 0.9);
+        l.branch((2, 2), art!("fleurs"), 0.95);
+        if kind == Leafage::Autumn {
+            // The ferns have rusted
+            let cell = N / FOLIAGE_CELLS;
+            for y in 0..cell {
+                for x in 2 * cell..3 * cell {
+                    let c = &mut l.color[y * N + x];
+                    let light = c.x * 0.3 + c.y * 0.6 + c.z * 0.1;
+                    *c = (c.truncate() * 0.2 + light * Vec3::new(1.42, 0.78, 0.30) * 0.95).min(Vec3::ONE).extend(c.w);
+                }
+            }
+        }
     }
+    l.branch((1, 2), art!("branche-pin"), 0.95);
     // Colour bleeds under the transparent texels so that the edges do not darken
     for _ in 0..12 {
         let before = l.color.clone();

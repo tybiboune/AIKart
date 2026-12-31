@@ -27,7 +27,7 @@ fn cell(k: usize) -> [Vec2; 4] {
 
 /// Where the billboards stand: beside the road, turned towards the drivers who come
 pub fn plan(track: &Track, terrain: &Terrain, site: &mut Site) {
-    let mut rng = Rng::phase(track.spec.seed, "boards");
+    let mut rng = Rng::phase(track.spec.look(), "boards");
     let edge = track.width() / 2.0 + SHOULDER_WIDTH;
     let steps = (track.length / 14.0) as usize;
     let mut last = -1000.0;
@@ -108,7 +108,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, library: &Librar
         opaque_render_method: if night > 0.5 { bevy::material::OpaqueRendererMethod::Forward } else { bevy::material::OpaqueRendererMethod::Auto },
         ..default()
     });
-    let first = track.spec.seed as usize;
+    let first = track.spec.look() as usize;
     let mut post = billboard();
     if race.world.weather.winter() {
         let snow = super::winter::settle(&post, true, 9);

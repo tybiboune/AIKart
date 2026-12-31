@@ -23,7 +23,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var out: FragmentOutput;
     let q = in.uv * 2.0 - 1.0;
     let r = length(q);
-    if r > 1.0 { discard; }
+    let ember = settings.options.x > 0.5 && in.uv_b.x < -0.5;
+    if r > 1.0 && !ember { discard; }
     let age = in.uv_b.y;
     let glow = settings.options.x;
     // Each puff is turned its own way, and unfolds as it ages
@@ -34,7 +35,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let puff = n.x * 0.55 + curl.y * 0.45;
     let body = (1.0 - r * r) * 1.3 - (1.0 - puff) * (0.95 + age * 0.6);
     var alpha = smoothstep(0.0, 0.62, body);
-    if glow > 0.5 { alpha = pow(1.0 - r, 1.8); }
+    var heat = in.color.rgb;
+    if ember {
+        // A grain of hot metal: a white thread, a halo that dies at once, a tail that cools
+        let taper = saturate(1.0 - q.y * q.y);
+        let thread = exp(-q.x * q.x * 18.0);
+        alpha = (thread + 0.16 * exp(-abs(q.x) * 5.0) * (1.0 - abs(q.x))) * taper * taper;
+        heat = mix(heat * vec3(1.0, 0.72, 0.5), vec3(dot(heat, vec3(0.5))) + heat, thread * taper * (1.0 - age));
+    } else if glow > 0.5 { alpha = pow(1.0 - r, 1.8); }
     var soft = 1.0;
 @if(DEPTH_PREPASS) {
     let behind = -depth_ndc_to_view_z(prepass_depth(in.position, 0u));
@@ -43,7 +51,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 }
     alpha *= in.color.a * soft;
     if glow > 0.5 {
-        out.color = vec4(in.color.rgb * alpha * view.exposure, 0.0);
+        out.color = vec4(heat * alpha * view.exposure, 0.0);
         return out;
     }
     var pbr_input = pbr_types::pbr_input_new();

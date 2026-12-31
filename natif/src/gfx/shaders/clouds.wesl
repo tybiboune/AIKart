@@ -2,6 +2,7 @@
 
 import bevy_pbr::render::mesh_view_bindings::{view, globals, lights};
 import bevy_pbr::render::forward_io::VertexOutput;
+import package::gfx::shaders::common::{storm_place, storm_sky};
 
 struct CloudSettings {
     /// x: cover 0..1, y: density, z: altitude of the base, w: thickness
@@ -12,8 +13,12 @@ struct CloudSettings {
     ambient: vec4<f32>,
     /// rgb: colour of the sun at the clouds' altitude, w: number of steps
     sun: vec4<f32>,
-    /// x: night 0..1, y: overcast 0..1, z: part of the sky taken away by the polarising filter
+    /// x: night 0..1, y: overcast 0..1, z: part of the sky taken away by the polarising filter, w: storm by day 0..1
     night: vec4<f32>,
+    /// rgb: light of the sun spread by the mist (cd/m2), w: thickness of the mist 0..1
+    mist: vec4<f32>,
+    /// rgb: colour of the haze at the horizon (cd/m2), w: its share
+    haze: vec4<f32>,
 }
 
 @group(3) @binding(0) var shape_map: texture_3d<f32>;
@@ -31,12 +36,49 @@ fn shell(dir: vec3<f32>, altitude: f32) -> f32 {
     return -b + sqrt(max(b * b - c, 0.0));
 }
 
+/// Cumulus of fine weather: each one rises from its own footprint on a common flat floor, the taller the wider,
+/// and swells into round heads. A map gathers them in banks where one great cloud rules over the small ones.
+fn cumulus(q: vec3<f32>, height: f32, detailed: bool) -> f32 {
+    let map = textureSampleLevel(noise_map, shape_sampler, q.xz / 23000.0, 0.0);
+    let bank = smoothstep(0.42, 0.64, map.x * 0.7 + map.y * 0.3);
+    let cell = textureSampleLevel(shape_map, shape_sampler, vec3(q.x / 13500.0, 0.37, q.z / 10000.0), 0.0).r;
+    let least = mix(0.68, 0.40, bank) - (settings.layer.x - 0.4) * 0.45;
+    let foot = saturate((cell - least) / 0.34);
+    if foot <= 0.0 { return 0.0; }
+    let crest = pow(foot, 0.55) * mix(0.20, 0.80, bank * bank);
+    if height > crest + 0.22 { return 0.0; }
+    // Heads upon heads: 900 m, 500 m, then the cauliflower
+    // The noise is stretched upwards: heads stay as wide as they are tall, and never rise in needles
+    let r = q * vec3(1.0, 1.7, 1.0);
+    let heads = textureSampleLevel(shape_map, shape_sampler, r / 3900.0, 0.0).r;
+    let knobs = textureSampleLevel(shape_map, shape_sampler, r.zxy / 1500.0, 0.0).r;
+    var e = min(foot * 2.4, (crest - height) * 4.6) + (heads - 0.42) * 0.95 + (knobs - 0.42) * 0.90;
+    // Crumbs of cloud are smaller than the stride of the ray and would only sparkle
+    e -= 0.30 * smoothstep(0.34, 0.0, foot);
+    if e <= 0.0 { return 0.0; }
+    if detailed {
+        let f = textureSampleLevel(detail_map, shape_sampler, q / 1050.0 + vec3(0.0, globals.time * 0.003, 0.0), 0.0).r;
+        let g = textureSampleLevel(detail_map, shape_sampler, q.yzx / 330.0, 0.0).r;
+        let h = textureSampleLevel(detail_map, shape_sampler, q.zxy / 115.0, 0.0).r;
+        // Seen from below the edges are frayed: shreds hang there, the floor is never a clean cut
+        let under = smoothstep(0.30, 0.02, height);
+        e -= ((1.0 - f) * (0.90 + under * 0.62) + (1.0 - g) * (0.42 + under * 0.32) + (1.0 - h) * 0.15) * (1.0 - saturate(e * 0.8) * mix(0.82, 0.60, under));
+        e *= smoothstep(0.0, 0.05, height - (1.0 - f) * 0.07);
+        return smoothstep(0.0, mix(0.58, 0.85, under), e) * settings.layer.y * 1.25;
+    }
+    // The floor is level: the air condenses at one height
+    e *= smoothstep(0.0, 0.045, height);
+    return smoothstep(0.0, 0.30, e) * settings.layer.y * 1.25;
+}
+
 fn density(p: vec3<f32>, height: f32, detailed: bool) -> f32 {
     let drift = settings.drift.xy;
     let q = vec3(p.x + drift.x, p.y, p.z + drift.y);
+    if settings.night.y < 0.35 { return cumulus(q, height, detailed); }
     let map = textureSampleLevel(noise_map, shape_sampler, q.xz / 21000.0, 0.0);
     let local = smoothstep(0.32, 0.68, map.x * 0.7 + map.y * 0.3);
-    let cover = settings.layer.x * mix(0.62, 1.25, local);
+    // In fine weather they gather in banks, with wide clear sky between them
+    let cover = settings.layer.x * mix(mix(0.40, 1.52, local), mix(0.62, 1.25, local), settings.night.y);
     // Flat base, rounded top
     let profile = smoothstep(0.0, 0.1, height) * smoothstep(1.0, 0.35, height);
     let large = textureSampleLevel(shape_map, shape_sampler, q / 6100.0, 0.0).r;
@@ -138,12 +180,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
                 var e = 1.0;
                 for (var k = 0; k < 3; k++) {
                     scatter += a * exp(-depth * e) * mix(0.0796, phase, e);
-                    a *= 0.62;
-                    e *= 0.32;
+                    a *= 0.56;
+                    e *= 0.30;
                 }
                 let powder = 1.0 - exp(-depth * 1.6 - d * 90.0);
-                let sunlit = settings.sun.rgb * scatter * mix(1.0, powder, 0.5) * 3.1;
-                let sky = settings.ambient.rgb * mix(0.42, 1.0, h) * (1.0 - settings.drift.z * 0.55 * (1.0 - h));
+                let sunlit = settings.sun.rgb * scatter * mix(1.0, powder, 0.55) * 2.9;
+                // The hollows between the heads see less of the sky
+                let open = mix(1.0, 0.45 + 0.55 * exp(-d * 60.0), 1.0 - settings.night.y);
+                let sky = settings.ambient.rgb * mix(0.42, 1.0, h) * (1.0 - settings.drift.z * 0.55 * (1.0 - h)) * open;
                 let glow = vec3(0.75, 0.82, 1.0) * settings.drift.w * (1.0 - h * 0.5);
                 let through = exp(-d * stride);
                 let captured = transmittance * (1.0 - through);
@@ -175,6 +219,30 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let shade = 0.8 + 0.35 * textureSampleLevel(noise_map, shape_sampler, pc / 30000.0, 0.0).x;
     light += settings.ambient.rgb * mix(1.15, 0.7, settings.drift.z) * shade * veil;
     alpha += veil;
+    // A storm has its own light: dark decks and cold gaps, over the relief of the clouds
+    let storm = settings.night.w;
+    if storm > 0.0 {
+        let at = storm_place(dir) + settings.drift.xy / 90000.0;
+        let broad = textureSampleLevel(noise_map, shape_sampler, at, 0.0);
+        let fine = textureSampleLevel(noise_map, shape_sampler, at * 3.0, 0.0);
+        let relief = clamp(dot(light, vec3(0.333)) / max(dot(settings.ambient.rgb, vec3(0.333)) * 0.75, 1.0), 0.45, 1.7);
+        let own = settings.ambient.rgb * storm_sky(dir, broad, fine, sun) * mix(1.0, relief, 0.75) + vec3(0.75, 0.82, 1.0) * settings.drift.w * 0.35;
+        light = mix(light, own * alpha, storm);
+    }
+    // In the mist the sky is one bright sheet, gold around a pale disc
+    if settings.mist.w > 0.0 {
+        let near = max(c, 0.0);
+        let glow = 0.42 * pow(0.5 + 0.5 * c, 3.0) + pow(near, 9.0) + 0.9 * pow(near, 70.0) + 7.0 * smoothstep(0.99972, 0.99986, c);
+        light = mix(light, settings.ambient.rgb * mix(1.13, 0.98, smoothstep(0.08, 0.7, dir.y)) * mix(vec3(0.86, 0.95, 1.08), vec3(1.0), smoothstep(-0.8, 0.5, c)) * alpha, settings.mist.w);
+        light += settings.mist.rgb * glow * alpha;
+    }
+    // Rain and snow close the horizon: the summits melt into the same grey as the foot of the sky
+    if settings.haze.w > 0.0 {
+        let torn = textureSampleLevel(noise_map, shape_sampler, vec2(atan2(dir.x, dir.z) * 0.9, dir.y * 2.6) + settings.drift.xy / 60000.0, 0.0);
+        let low = smoothstep(0.44, 0.05, dir.y + (torn.x - 0.5) * 0.34) * settings.haze.w;
+        light = mix(light, settings.haze.rgb, low);
+        alpha = mix(alpha, 1.0, low);
+    }
     // As with a filter on the lens, the open sky gets deeper with height while the clouds stay bright
     alpha += settings.night.z * smoothstep(0.0, 0.45, dir.y) * (1.0 - alpha);
     // A night is not black: deep blue, a little lighter towards the horizon

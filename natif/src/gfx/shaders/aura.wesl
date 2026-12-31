@@ -44,6 +44,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         light = (0.10 + rim * 0.95) * lines;
         cover = cover * (0.35 + rim * 0.65);
     }
-    let k = settings.options.y;
+    // The bubble of a rival right against the camera must not cover the picture
+    let near = smoothstep(2.2, 4.5, length(view.world_position - in.world_position.xyz));
+    let k = settings.options.y * near;
     return vec4(settings.color.rgb * light * view.exposure * k, cover * k);
 }

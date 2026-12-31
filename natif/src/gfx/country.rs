@@ -312,7 +312,7 @@ fn portal() -> Shape {
 
 /// Railway and lane of a circuit, and the room they take. The land is graded along them.
 pub fn plan(track: &Track, terrain: &mut Terrain, site: &mut Site) {
-    let mut rng = Rng::phase(track.spec.seed, "country");
+    let mut rng = Rng::phase(track.spec.look(), "country");
     let near = track.width() / 2.0 + SHOULDER_WIDTH;
     site.rail = corridor(track, terrain, site, near + 14.0, None, &mut rng, 0.035, 16);
     if let Some(path) = &site.rail {
@@ -767,7 +767,7 @@ fn strip(path: &[Vec3], from: (f32, f32), to: (f32, f32), c: Vec4) -> Shape {
 
 pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, meshes: &mut Assets<Mesh>, material: &Handle<BuildingMaterial>) {
     let (track, terrain) = (&race.world.track, &race.world.terrain);
-    let mut rng = Rng::phase(track.spec.seed, "country life");
+    let mut rng = Rng::phase(track.spec.look(), "country life");
     let seen = |far: f32| VisibilityRange { start_margin: 0.0..0.0, end_margin: far * 0.92..far, use_aabb: false };
     let mut long = 0.0;
 
@@ -856,7 +856,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, meshes: &mut Ass
         // The train
         let mut units: Vec<(f32, Shape)> = vec![(9.6, engine()), (5.2, tender())];
         for k in 0..5u32 {
-            units.push((COACH, coach(track.spec.seed.wrapping_mul(7).wrapping_add(k), [0x8e1f2b, 0x8e1f2b, 0x1f4d78][(track.spec.seed as usize + k as usize / 4) % 3])));
+            units.push((COACH, coach(track.spec.look().wrapping_mul(7).wrapping_add(k), [0x8e1f2b, 0x8e1f2b, 0x1f4d78][(track.spec.look() as usize + k as usize / 4) % 3])));
         }
         for (index, (size, shape)) in units.into_iter().enumerate() {
             let mut e = commands.spawn((Level, Carriage { index, long: size, behind: long + size / 2.0 }, Transform::default(), Visibility::Hidden, Mesh3d(meshes.add(shape.textured())), MeshMaterial3d(material.clone())));

@@ -7,7 +7,7 @@ import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_view_bindings::globals;
 @if(PREPASS_PIPELINE)
 import bevy_render::globals::Globals;
-import package::gfx::shaders::common::{Climate, hash22, meadow_tint, tangent_normal, ripples, soak, glitter};
+import package::gfx::shaders::common::{Climate, hash22, meadow_tint, tangent_normal, ripples, soak, glitter, sink, overshadow};
 
 @if(PREPASS_PIPELINE)
 import bevy_pbr::{prepass::io::{VertexOutput, FragmentOutput}, deferred::functions::deferred_output};
@@ -24,6 +24,8 @@ struct GroundSettings {
     scale: vec4<f32>,
     /// x: 1 when the vegetation tint applies, y: how much snow settles, z: ambient dirt streaks, w: light bouncing between the walls of a tunnel (cd/m2)
     options: vec4<f32>,
+    /// Tint of the bare rock
+    rock: vec4<f32>,
 }
 
 @if(PREPASS_PIPELINE)
@@ -88,7 +90,7 @@ fn mountains(p: vec3<f32>, n: vec3<f32>, distance: f32, broad: vec4<f32>) -> Dis
     let dz = (spurs(p.xz + vec2(0.0, step_), level) - h) / step_;
     var out: Distant;
     // Snow fills the gullies and rounds the spurs
-    out.normal = normalize(n - vec3(dx, 0.0, dz) * mix(0.18, mix(0.95, 0.50, winter), force));
+    out.normal = normalize(n - vec3(dx, 0.0, dz) * mix(0.14, mix(0.44, 0.42, winter), force));
     let slope = 1.0 - out.normal.y;
     let patches = textureSampleLevel(noise_map, noise_sampler, p.xz / 640.0, level);
     let grain = textureSampleLevel(noise_map, noise_sampler, p.xz / 95.0, max(level - 1.0, 0.0));
@@ -103,18 +105,26 @@ fn mountains(p: vec3<f32>, n: vec3<f32>, distance: f32, broad: vec4<f32>) -> Dis
     // Alpine grass, brown and thin, then rock where it is steep or high
     color = mix(color, vec3(0.17, 0.155, 0.075), smoothstep(limit - 30.0, limit + 160.0, height) * 0.7);
     let beds = textureSampleLevel(noise_map, noise_sampler, vec2(height / 210.0, (p.x + p.z) / 1900.0), level * 0.6);
-    let stone = mix(vec3(0.10, 0.105, 0.12), vec3(0.30, 0.285, 0.27), beds.x * 0.6 + grain.z * 0.4);
+    var stone = mix(vec3(0.105, 0.112, 0.125), vec3(0.285, 0.275, 0.262), beds.x * 0.6 + grain.z * 0.4);
+    // The real rock, at the scale of a wall: cracks and ledges that the snow follows
+    let fine_ = max(log2(distance * 0.0034), 0.0);
+    let wall = textureSampleLevel(albedo_maps, albedo_sampler, vec2((p.x + p.z) * 0.72, p.y) / 240.0, 3u, fine_);
+    let broad_wall = textureSampleLevel(albedo_maps, albedo_sampler, vec2((p.x - p.z) * 0.72, p.y) / 790.0 + 0.37, 3u, max(fine_ - 1.7, 0.0));
+    let crag = wall.a * 0.55 + broad_wall.a * 0.45;
+    stone *= mix(0.42, 1.55, smoothstep(0.28, 0.72, crag));
     let bare = smoothstep(0.26, 0.44, slope + smoothstep(limit, limit + 420.0, height) * 0.16 + (grain.x - 0.5) * 0.12);
     color = mix(color, stone, bare);
     // Snow: lower on the slopes that turn away from the sun, never on the walls
     let line = height + (patches.y - 0.5) * 210.0 - out.normal.z * 110.0;
-    let hold = smoothstep(0.60, 0.50, slope - smoothstep(560.0, 1100.0, line) * 0.12 + (grain.y - 0.5) * 0.22 + (beds.x - 0.5) * 0.16);
-    var snow = smoothstep(560.0, 700.0, line) * hold;
+    // It melts on the spurs and stays in the gullies
+    let hollow = (0.5 - h / 80.0) * force * 0.16 * (1.0 - winter);
+    let hold = smoothstep(mix(0.31, 0.52, winter), mix(0.20, 0.41, winter), slope - hollow - smoothstep(660.0, 1250.0, line) * 0.13 + (grain.y - 0.5) * 0.16 + (beds.x - 0.5) * 0.12 + (crag - 0.5) * 0.42);
+    var snow = smoothstep(mix(700.0, 640.0, winter), mix(980.0, 860.0, winter), line) * hold;
     // In winter it lies everywhere but on the walls, and powders the woods
     snow = max(snow, winter * smoothstep(0.50, 0.34, slope + (grain.y - 0.5) * 0.18 + (beds.x - 0.5) * 0.12) * mix(1.0, 0.34 + 0.3 * grain.z, wooded));
-    color = mix(color, vec3(0.80, 0.84, 0.90), snow);
+    color = mix(color, mix(vec3(0.66, 0.70, 0.77), vec3(0.80, 0.84, 0.90), winter), snow);
     // Kilometres of air turn everything towards the blue
-    out.color = mix(color, vec3(0.30, 0.42, 0.62), (1.0 - exp(-distance / 11000.0)) * mix(0.85, 0.4, snow));
+    out.color = mix(color, vec3(0.42, 0.52, 0.66), (1.0 - exp(-distance / 8500.0)) * mix(0.85, 0.4, snow));
     return out;
 }
 
@@ -153,6 +163,40 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let raw = in.color / max(in.color.r + in.color.g + in.color.b + in.color.a, 0.001);
     var weights = raw * (0.55 + vec4(fine.x, 1.0 - fine.x, fine.y, fine.z) * 0.9);
 
+    // Relief: the eye goes down between the stones of the layer that shows most
+    var lit = 1.0;
+    var sunk = 0.0;
+    var thick = 0.0;
+    if distance < 38.0 {
+        var most = 0u;
+        for (var k = 1u; k < 4u; k++) { if weights[k] > weights[most] { most = k; } }
+        let kind = settings.layers[most];
+        thick = 0.05;
+        if kind == 3u { thick = 0.30; }
+        if kind == 17u || kind == 19u { thick = 0.24; }
+        if kind == 9u { thick = 0.09; }
+        if kind == 0u || kind == 1u { thick = 0.04; }
+        thick *= smoothstep(38.0, 20.0, distance) * (1.0 - settings.climate.ground.y * 0.6);
+        let eye = normalize(view.world_position - p);
+        let sun = settings.climate.sun;
+        let s = settings.scale[most];
+        // How far the point seen slides along the surface, from the top of the relief to its bottom
+        let slide = (eye / max(dot(eye, n), 0.20) - n) * thick;
+        let light = (sun.xyz / max(dot(sun.xyz, n), 0.22) - n) * thick;
+        var run = slide.xz;
+        var slant_ = light.xz;
+        if side == 1u { run = slide.zy; slant_ = light.zy; }
+        if side == 2u { run = slide.xy; slant_ = light.xy; }
+        let k = pick * 8.0;
+        let at = uv * s + hash22(vec2(floor(k) + step(0.5, fract(k)), 3.7));
+        sunk = sink(albedo_maps, albedo_sampler, at, kind, gx * s, gy * s, run * s, select(7, 12, distance < 14.0));
+        uv -= run * sunk;
+        let up = dot(sun.xyz, n);
+        if up > 0.05 && sun.w > 0.1 {
+            lit = overshadow(albedo_maps, albedo_sampler, at - run * s * sunk, kind, gx * s, gy * s, slant_ * s, sunk);
+            lit = mix(1.0, lit, sun.w * (1.0 - settings.climate.wind.w) * smoothstep(0.05, 0.2, up) * smoothstep(38.0, 20.0, distance));
+        }
+    }
     var layers: array<Sampled, 4>;
     var top = 0.0;
     for (var k = 0u; k < 4u; k++) {
@@ -160,7 +204,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let s = settings.scale[k];
         layers[k] = sample_layer(settings.layers[k], uv * s, gx * s, gy * s, pick);
         // Bare rock: beds of stone on the cliffs, old weathered blocks on what lies flat
-        if settings.layers[k] == 3u && side == 0u {
+        if (settings.layers[k] == 3u || settings.layers[k] == 17u) && side == 0u {
             let flat_ = smoothstep(0.66, 0.8, n.y + (fine.x - 0.5) * 0.16);
             if flat_ > 0.0 {
                 let old = sample_layer(12u, uv * s * 1.6, gx * s * 1.6, gy * s * 1.6, pick);
@@ -196,35 +240,43 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     // Under the trees: dead leaves, moss, twigs. Its share is what the colours have beyond one.
     let shade = saturate(in.color.r + in.color.g + in.color.b + in.color.a - 1.0) * settings.options.x * (1.0 - settings.options.z);
+    let autumn = settings.climate.season.x;
     if shade > 0.02 {
-        let s = sample_layer(14u, uv * 0.5, gx * 0.5, gy * 0.5, pick);
-        let far = sample_layer(14u, uv * 0.13, gx * 0.13, gy * 0.13, pick);
+        let dead = select(14u, 20u, autumn > 0.5);
+        let s = sample_layer(dead, uv * 0.5, gx * 0.5, gy * 0.5, pick);
+        let far = sample_layer(dead, uv * 0.13, gx * 0.13, gy * 0.13, pick);
         let k = smoothstep(20.0, 90.0, distance) * 0.6;
         let litter = smoothstep(0.30, 0.62, shade * 1.05 + (fine.x - 0.5) * 0.7 + (s.color.a - color.a) * 0.35);
         // Moss gathers in cushions
-        let moss = smoothstep(0.52, 0.72, fine.y + (s.color.a - 0.5) * 0.3) * 0.65;
+        let moss = smoothstep(0.52, 0.72, fine.y + (s.color.a - 0.5) * 0.3) * 0.65 * (1.0 - autumn * 0.8);
         let mixed = mix(s.color.rgb, far.color.rgb, k);
-        let leaves = mixed * vec3(0.92, 0.94, 0.80);
+        let leaves = mixed * mix(vec3(0.92, 0.94, 0.80), vec3(1.12, 0.98, 0.82), autumn);
         let damp = mix(leaves, dot(leaves, vec3(0.3, 0.6, 0.1)) * vec3(0.62, 1.02, 0.20), moss);
         color = mix(color, vec4(damp, s.color.a), litter);
         surface = mix(surface, mix(s.surface, far.surface, k), litter);
         vegetation *= 1.0 - litter;
     }
 
-    var albedo = color.rgb * mix(vec3(0.86 + broad.z * 0.28), meadow_tint(fine, broad), vegetation);
+    var albedo = color.rgb * mix(vec3(0.86 + broad.z * 0.28), meadow_tint(fine, broad, settings.climate.season), vegetation);
     var rough = surface.b;
     var ao = surface.a;
-    if settings.layers.w == 3u && raw.w > 0.02 {
+    if (settings.layers.w == 3u || settings.layers.w == 17u) && raw.w > 0.02 {
         // Rock is not one grey: warm beds, cold beds, dark streaks where the water runs, lichen
         let beds = textureSample(noise_map, noise_sampler, vec2((p.y + fine.x * 6.0) / 23.0, (p.x + p.z) / 190.0));
         let runs = textureSample(noise_map, noise_sampler, vec2((p.x - p.z) / 11.0, p.y / 120.0));
         var tint = mix(vec3(0.94, 0.97, 1.03), vec3(1.26, 1.10, 0.86), smoothstep(0.35, 0.7, beds.x));
         tint *= mix(0.86, 1.16, beds.y);
         tint *= 1.0 - 0.42 * smoothstep(0.56, 0.78, runs.z) * smoothstep(0.85, 0.5, n.y);
-        albedo *= mix(vec3(1.0), tint, raw.w);
+        albedo *= mix(vec3(1.0), tint * settings.rock.rgb, raw.w);
     }
     var tn = tangent_normal(surface);
+    // The grain of the rock is finer than its picture tells: close by, too much relief would turn it to wax
+    tn = normalize(vec3(tn.xy * (1.0 - 0.25 * saturate(raw.w)), tn.z));
     tn = normalize(vec3(tn.xy * mix(1.0, 0.45, smoothstep(30.0, 160.0, distance)), tn.z));
+
+    let carved = smoothstep(0.004, 0.03, thick);
+    albedo *= mix(1.0, mix(1.08, 0.55, smoothstep(0.3, 0.9, sunk)) * mix(0.45, 1.0, lit), carved * (1.0 - vegetation * 0.5));
+    tn = normalize(vec3(tn.xy * (1.0 + 0.3 * carved), tn.z));
 
     // Rain: soaked ground, then standing water in the hollows of flat parts
     let climate = settings.climate;

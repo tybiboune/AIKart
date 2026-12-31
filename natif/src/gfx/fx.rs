@@ -4,6 +4,7 @@ use super::shape::Shape;
 use super::sky::Daylight;
 use super::Library;
 use crate::game::{Happened, Race};
+use aikart_sim::noise::lerp;
 use aikart_sim::rng::Rng;
 use aikart_sim::world::{Event, Phase};
 use bevy::asset::RenderAssetUsages;
@@ -102,6 +103,8 @@ struct Mark {
 
 #[derive(Resource)]
 pub struct Effects {
+    /// Where the camera was at the last picture
+    seen: Option<Vec3>,
     puffs: Vec<Puff>,
     marks: Vec<Mark>,
     next_mark: usize,
@@ -114,11 +117,11 @@ pub struct Effects {
 }
 impl Default for Effects {
     fn default() -> Self {
-        Self { puffs: vec![], marks: vec![], next_mark: 0, last: vec![], owed: vec![], rng: Rng::new(77), changed: false, bolt: (0, 9.0, vec![]) }
+        Self { seen: None, puffs: vec![], marks: vec![], next_mark: 0, last: vec![], owed: vec![], rng: Rng::new(77), changed: false, bolt: (0, 9.0, vec![]) }
     }
 }
 const MARKS: usize = 6000;
-const PUFFS: usize = 2600;
+const PUFFS: usize = 4600;
 
 #[derive(Component)]
 pub(crate) struct Smoke;
@@ -169,7 +172,7 @@ pub fn setup(
 
     let mut rng = Rng::new(9);
     let mut drops = Shape::default();
-    for _ in 0..34_000 {
+    for _ in 0..52_000 {
         let random = Vec4::new(rng.f(), rng.f(), rng.f(), rng.f());
         let ids = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| drops.vertex(Vec3::new(x, y, 0.0), Vec3::Y, Vec2::ZERO, random));
         drops.quad(ids[0], ids[1], ids[2], ids[3]);
@@ -181,11 +184,11 @@ impl Effects {
     /// A bolt between the clouds and the ground, broken at every step, with its branches
     fn strike(&mut self, eye: Vec3, ahead: Vec3) {
         let rng = &mut self.rng;
-        let turn = Quat::from_rotation_y(rng.centered() * 1.1);
+        let turn = Quat::from_rotation_y((0.10 + rng.f() * 0.22) * rng.sign());
         let flat = (turn * ahead.with_y(0.0)).normalize_or(Vec3::Z);
-        let foot = eye.with_y(-20.0) + flat * rng.range(420.0, 900.0);
+        let foot = eye.with_y(-20.0) + flat * rng.range(520.0, 900.0);
         let mut pieces = vec![];
-        let mut todo = vec![(foot + Vec3::new(rng.centered() * 120.0, 560.0, rng.centered() * 120.0), foot, 3.4f32, 0)];
+        let mut todo = vec![(foot + Vec3::new(rng.centered() * 260.0, 840.0, rng.centered() * 260.0), foot, 3.2f32, 0)];
         while let Some((from, to, thick, depth)) = todo.pop() {
             let steps = if depth == 0 { 34 } else { 11 };
             let mut at = from;
@@ -194,9 +197,9 @@ impl Effects {
                 let jitter = Vec3::new(rng.centered(), rng.centered() * 0.4, rng.centered()) * from.distance(to) / steps as f32 * 1.7;
                 let next = if k == steps { to } else { from.lerp(to, f) + jitter * (1.0 - f * 0.4) };
                 pieces.push((at, next, thick * (1.0 - f * if depth == 0 { 0.35 } else { 0.85 })));
-                if depth < 2 && rng.chance(if depth == 0 { 0.26 } else { 0.12 }) {
+                if depth < 2 && rng.chance(if depth == 0 { 0.34 } else { 0.12 }) {
                     let away = Vec3::new(rng.centered(), -rng.range(0.35, 0.9), rng.centered()).normalize_or(Vec3::NEG_Y);
-                    todo.push((next, next + away * rng.range(60.0, 170.0), thick * 0.42, depth + 1));
+                    todo.push((next, next + away * rng.range(80.0, 260.0), thick * 0.42, depth + 1));
                 }
                 at = next;
             }
@@ -219,12 +222,14 @@ impl Effects {
     }
     fn spark(&mut self, pos: Vec3, vel: Vec3, color: Vec3, size: f32, life: f32, stretch: f32) {
         let k = self.rng.range(0.6, 1.3);
-        self.emit(Puff { pos, vel, color: color.extend(1.0), size, grow: 0.0, age: 0.0, life: life * k, gravity: if stretch > 0.0 { 9.0 } else { 0.0 }, drag: 0.6, seed: 0.0, glow: true, stretch });
+        self.emit(Puff { pos, vel, color: color.extend(1.0), size, grow: 0.0, age: 0.0, life: life * k, gravity: if stretch > 0.0 { 9.0 } else { 0.0 }, drag: 0.6, seed: if stretch > 0.0 { -1.0 } else { 0.0 }, glow: true, stretch });
     }
     fn burst(&mut self, pos: Vec3, vel: Vec3, count: usize, speed: f32, color: Vec3, size: f32) {
         for _ in 0..count {
-            let d = self.dir();
-            self.spark(pos, vel + (d + Vec3::Y * 0.5) * speed, color, size, 0.5, 0.03);
+            // No two alike: most are faint and quick, a few fly far
+            let d = self.dir() * self.rng.range(0.35, 1.5);
+            let far = self.rng.f().powi(2);
+            self.spark(pos, vel + (d + Vec3::Y * 0.5) * speed, color * (0.35 + 1.5 * far), size * (0.55 + 0.5 * far), 0.22 + 0.4 * far, 0.03);
         }
     }
 
@@ -281,7 +286,7 @@ impl Effects {
     }
 
     /// Smoke, dust, spray and marks that the wheels produce continuously
-    fn wheels(&mut self, race: &Race, dt: f32) {
+    fn wheels(&mut self, race: &Race, eye: Vec3, dt: f32) {
         let world = &race.world;
         let n = world.karts.len();
         self.last.resize(n * 2, None);
@@ -299,6 +304,13 @@ impl Effects {
             let rot = pose.rot * b.tilt * Quat::from_rotation_y(b.swing);
             let (left, back, up) = (rot * Vec3::X, rot * Vec3::NEG_Z, rot * Vec3::Y);
             let sheltered = world.track.in_tunnel(b.t);
+            // The drops of the others are only worth it close by
+            let drops = match pose.pos.distance(eye) {
+                d if d < 9.0 => 34,
+                d if d < 30.0 => 7,
+                d if d < 60.0 => 2,
+                _ => 0,
+            };
             let speed = b.vel.length();
             let pace = (speed / 26.0).min(1.4);
             let grounded = !b.airborne;
@@ -339,16 +351,34 @@ impl Effects {
                     // Powder thrown up by the wheels, and the grains that fall back
                     if grounded && snow > 0.3 && !sheltered && self.rng.chance(pace * (0.55 + b.slide * 0.6)) {
                         let thrown = b.vel * 0.45 + up * (0.9 + pace * 1.5) + left * s * (0.7 + b.slide * 1.4);
-                        self.smoke(contact + up * 0.10, thrown, Vec4::new(0.86, 0.90, 0.96, 0.05 + 0.09 * pace + b.slide * 0.09), 0.16 + 0.08 * pace, 0.5);
-                        for _ in 0..3 {
+                        self.smoke(contact + up * 0.10, thrown, Vec4::new(0.86, 0.90, 0.96, 0.10 + 0.17 * pace + b.slide * 0.09), 0.18 + 0.10 * pace, 0.7);
+                        for _ in 0..6 {
                             let d = self.dir();
                             let (seed, k, carried) = (self.rng.f(), self.rng.range(0.6, 1.4), self.rng.range(0.45, 0.8));
                             self.emit(Puff { pos: contact + up * 0.06 + d * 0.10, vel: b.vel * carried + up * (1.4 + 1.8 * k) * pace.max(0.3) + left * s * (0.8 * k) + d * 0.9, color: Vec4::new(0.90, 0.93, 0.98, 0.95), size: 0.011 + 0.014 * k * seed, grow: 0.0, age: 0.0, life: 0.55 * k, gravity: 9.0, drag: 0.4, seed, glow: false, stretch: 0.016 });
                         }
                     }
-                    if grounded && (wet > 0.25 || b.puddle > 0.2) && self.rng.chance(pace * (0.35 + wet * 0.4 + b.puddle)) {
+                    if grounded && (wet > 0.25 || b.puddle > 0.2) && drops > 0 && self.rng.chance(pace * (0.35 + wet * 0.4 + b.puddle)) {
                         let throw = up * (1.4 + b.puddle * 2.2) * pace + left * s * b.puddle * 2.4;
-                        self.smoke(contact + up * 0.18, b.vel * 0.42 + throw, Vec4::new(0.72, 0.77, 0.82, 0.10 + wet * 0.09 + b.puddle * 0.3), 0.34 + wet * 0.14, 0.75 + wet * 0.45);
+                        self.smoke(contact + up * 0.18, b.vel * 0.42 + throw, Vec4::new(0.72, 0.77, 0.82, 0.08 + wet * 0.09 + b.puddle * 0.3), 0.26 + wet * 0.10, 0.75 + wet * 0.45);
+                    }
+                    // The fan of water torn from the road by the tyre: sheets first, then the drops they break into
+                    if grounded && wet > 0.3 && !sheltered && pace > 0.25 {
+                        let strength = (wet * 0.8 + b.puddle).min(1.4) * pace;
+                        for part in 0..drops {
+                            let d = self.dir();
+                            let (seed, k) = (self.rng.f(), self.rng.range(0.35, 1.2));
+                            // A leaning curtain: what leaves furthest to the side also rises the most
+                            let out = left * s * (0.4 + 3.6 * k) + up * (0.5 + 1.7 * k + 1.1 * seed);
+                            let vel = b.vel * (0.74 - 0.22 * k) + out * strength.min(1.1) + d * 0.22;
+                            let pos = contact + up * 0.04 + left * s * 0.12 + d * 0.05;
+                            let (color, size, stretch, life) = if part * 4 < drops {
+                                (Vec4::new(0.80, 0.85, 0.90, 0.20 * strength.min(1.0)), 0.035 + 0.05 * k, 0.050, 0.36)
+                            } else {
+                                (Vec4::new(0.92, 0.96, 1.0, 0.70), 0.005 + 0.009 * k * seed * seed, 0.030, 0.5)
+                            };
+                            self.emit(Puff { pos, vel, color, size, grow: if part * 4 < drops { 0.6 } else { 0.0 }, age: 0.0, life: life * (0.6 + 0.6 * seed), gravity: 9.0, drag: 0.5, seed, glow: false, stretch });
+                        }
                     }
                     // Drift sparks: their colour tells the level of the coming turbo
                     if b.drift != 0.0 && grounded && b.drift_level > 0 {
@@ -373,8 +403,8 @@ impl Effects {
                     for _ in 0..(rounds as usize).min(2) {
                         let d = self.dir();
                         let pos = pose.pos + rot * Vec3::new(s, 0.66, -1.72);
-                        self.spark(pos + d * 0.03, b.vel + back * 7.0 + d * 0.5, Vec3::new(1.0, 0.38, 0.07) * 30_000.0, 0.15, 0.1, 0.0);
-                        self.spark(pos, b.vel + back * 5.0, Vec3::new(0.25, 0.45, 1.0) * 45_000.0, 0.085, 0.06, 0.0);
+                        self.spark(pos + d * 0.03, b.vel + back * 7.0 + d * 0.5, Vec3::new(1.0, 0.34, 0.05) * 15_000.0, 0.10, 0.085, 0.0);
+                        self.spark(pos, b.vel + back * 5.0, Vec3::new(0.18, 0.40, 1.0) * 24_000.0, 0.060, 0.05, 0.0);
                     }
                 }
             }
@@ -434,7 +464,7 @@ pub fn update(
         *fx = Effects { changed: true, ..default() };
     }
     fx.react(&race, &happened.0);
-    fx.wheels(&race, dt);
+    fx.wheels(&race, camera.translation, dt);
     let gust = 0.7 + race.world.weather.sky.storm * 2.5;
     for (t, mut chimney) in &mut chimneys {
         let away = t.translation.distance(camera.translation);
@@ -471,6 +501,8 @@ pub fn update(
         i += 1;
     }
     let eye = camera.translation;
+    let eye_vel = fx.seen.map_or(Vec3::ZERO, |old| ((eye - old) / dt.max(0.001)).clamp_length_max(60.0));
+    fx.seen = Some(eye);
     if world.weather.strikes != fx.bolt.0 {
         fx.bolt.0 = world.weather.strikes;
         fx.strike(eye, camera.forward().as_vec3());
@@ -482,10 +514,14 @@ pub fn update(
         let mut s = Sheets::default();
         for p in fx.puffs.iter().filter(|p| p.glow == glowing) {
             let f = p.age / p.life;
-            let fade = if glowing { 1.0 - f * f } else { (f * 7.0).min(1.0) * (1.0 - f) };
-            let color = [p.color.x, p.color.y, p.color.z, p.color.w * fade];
+            // Water is whole as soon as it leaves the tyre; smoke takes time to show
+            let fade = if glowing { 1.0 - f * f } else { (f * if p.stretch > 0.0 { 60.0 } else { 7.0 }).min(1.0) * (1.0 - f) };
+            // By night the lens is wide open: the same flame would burn a white hole in the picture
+            let dim = if glowing { lerp(1.0, 0.16, daylight.night) } else { 1.0 };
+            let color = [p.color.x * dim, p.color.y * dim, p.color.z * dim, p.color.w * fade];
             let (a, b) = if p.stretch > 0.0 {
-                let along = p.vel * p.stretch;
+                // Water streaks as the camera sees it go by
+                let along = if glowing { p.vel - eye_vel * 0.55 } else { p.vel - eye_vel * 0.8 } * p.stretch;
                 let across = along.cross(eye - p.pos).normalize_or(right) * p.size;
                 (across, along * 0.5 + along.normalize_or(up) * p.size)
             } else {
@@ -493,15 +529,15 @@ pub fn update(
             };
             s.quad([p.pos - a - b, p.pos + a - b, p.pos + a + b, p.pos - a + b], [color; 4], [p.seed, f]);
         }
-        if glowing && fx.bolt.1 < 0.34 {
+        if glowing && fx.bolt.1 < 0.5 {
             // It flickers two or three times before it goes out
-            let life = (1.0 - fx.bolt.1 / 0.34) * (0.55 + 0.45 * (fx.bolt.1 * 95.0).cos());
-            let light = Vec3::new(0.72, 0.82, 1.0) * if daylight.night > 0.5 { 900.0 } else { 260_000.0 } * life;
+            let life = (1.0 - fx.bolt.1 / 0.5) * (0.55 + 0.45 * (fx.bolt.1 * 95.0).cos());
+            let light = Vec3::new(0.72, 0.82, 1.0) * if daylight.night > 0.5 { 1_600.0 } else { 900_000.0 } * life;
             for (a, b, thick) in &fx.bolt.2 {
                 let along = (*b - *a) * 0.85;
                 let across = along.cross(eye - *a).normalize_or(right);
                 let middle = (*a + *b) / 2.0;
-                for (wide, share) in [(1.0, 1.0), (7.0, 0.05)] {
+                for (wide, share) in [(1.0, 1.0), (4.0, 0.10), (14.0, 0.022)] {
                     let w = across * *thick * wide;
                     s.quad([middle - along - w, middle - along + w, middle + along + w, middle + along - w], [(light * share).extend(1.0).to_array(); 4], [0.0, 0.0]);
                 }
@@ -532,7 +568,8 @@ pub fn update(
     // Rain or snow around the camera, but not under a tunnel
     let sky = &world.weather.sky;
     let (t, d) = world.track.closest(eye.x, eye.z);
-    let sheltered = world.track.in_tunnel(t) && d < world.track.width();
+    // From the porch on: the drops ahead would fall under the vault
+    let sheltered = (world.track.in_tunnel(t) || world.track.in_tunnel(aikart_sim::track::wrap(t + 7.0 / world.track.length))) && d < world.track.width();
     let fall = if sheltered { 0.0 } else { sky.rain.max(sky.snow) };
     let speed = before.map_or(Vec3::ZERO, |b| (eye - b) / time.delta_secs().max(0.001));
     *before = Some(eye);
@@ -543,7 +580,7 @@ pub fn update(
             let bright = if daylight.night > 0.5 { if sky.snow > sky.rain { 1.9 } else { 0.4 } } else { 5200.0 + 13_000.0 * (1.0 - super::sky::overcast(sky)) };
             let gale = 1.0 + 1.6 * sky.snow * sky.storm;
             m.into_inner().settings = RainSettings {
-                fall: Vec4::new(fall, (sky.snow > sky.rain * 0.5) as u32 as f32, 26.0, bright),
+                fall: Vec4::new(fall * if sky.snow > sky.rain { lerp(0.65, 1.0, (sky.storm * 3.0).min(1.0)) } else { 0.65 }, (sky.snow > sky.rain * 0.5) as u32 as f32, 26.0, bright),
                 wind: Vec4::new(2.6, 0.0, 1.9, 0.0) * (0.6 + sky.storm * 2.0) * gale,
                 speed: if speed.length() < 80.0 { speed.extend(0.0) } else { Vec4::ZERO },
             };

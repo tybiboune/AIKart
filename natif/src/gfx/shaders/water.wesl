@@ -22,7 +22,7 @@ import bevy_pbr::render::{
 
 struct WaterSettings {
     climate: Climate,
-    /// x: side of the land, y: level of the water
+    /// x: side of the land, y: level of the water, z: 1 for the clear water of the sea
     land: vec4<f32>,
 }
 @if(PREPASS_PIPELINE)
@@ -67,6 +67,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     slope += waves(p.xz, 11.0, vec2(along.y, -along.x) * time * 0.021 - along * time * 0.02) * 0.75;
     slope += waves(p.xz, 4.3, -along * time * 0.07) * 0.5 * (1.0 - smoothstep(20.0, 90.0, distance));
     let calm = smoothstep(0.0, 1.2, depth) * 0.8 + 0.2;
+    // Out at sea the long swell is still seen from afar
+    slope += waves(p.xz, 71.0, -along * time * 0.011) * 1.1 * settings.land.z * smoothstep(20.0, 160.0, distance);
     slope *= (0.55 + force * 0.5) * calm;
     if climate.ground.w > 0.01 && distance < 60.0 {
         slope += ripples(p.xz * 1.6, time) * climate.ground.w * 0.3;
@@ -76,14 +78,43 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // What the eye sees through the surface: light is absorbed along its slanted path
     let V = normalize(view.world_position - p);
     let path = depth * (1.0 + 1.0 / max(V.y, 0.25));
-    let through = exp(-path * vec3(0.95, 0.36, 0.30));
-    let sand = vec3(0.17, 0.145, 0.09);
-    let deep = vec3(0.010, 0.040, 0.043);
+    let sea = settings.land.z;
+    let through = exp(-path * mix(vec3(1.9, 0.72, 0.60), vec3(0.52, 0.105, 0.075), sea));
+    var sand = mix(vec3(0.17, 0.145, 0.09), vec3(0.46, 0.42, 0.30), sea);
+    if sea > 0.0 && depth < 14.0 {
+        // Meadows of weed and stones on the pale floor, seen bent through the waves, and the net of light on them
+        let q = p.xz + slope * min(depth, 3.0) * 1.6;
+        let weed = textureSample(noise_map, noise_sampler, q / 47.0).x * 0.65 + textureSample(noise_map, noise_sampler, q / 9.0).x * 0.35;
+        sand = mix(sand, vec3(0.055, 0.075, 0.045), smoothstep(0.50, 0.64, weed) * 0.85);
+        let a = textureSample(noise_map, noise_sampler, q / 6.0 + time * 0.012).x;
+        let b = textureSample(noise_map, noise_sampler, q / 5.0 - time * 0.015).x;
+        let net = pow(1.0 - min(abs(a - b) * 5.0, 1.0), 4.0) * exp(-depth * 0.35);
+        sand *= 0.88 + net * 0.75 * (1.0 - climate.wind.z) * (1.0 - smoothstep(25.0, 90.0, distance));
+    }
+    let deep = mix(vec3(0.006, 0.046, 0.078), vec3(0.004, 0.052, 0.125), sea);
     var color = mix(deep, sand, through);
 
     let pattern = textureSample(noise_map, noise_sampler, p.xz / 5.0 + slope * 0.2).x;
     let lap = sin(depth * 9.0 - time * 1.1 + pattern * 5.0) * 0.5 + 0.5;
-    let foam = smoothstep(0.42, 0.0, depth) * smoothstep(0.42, 0.72, pattern * 0.75 + lap * 0.35);
+    var foam = smoothstep(0.42, 0.0, depth) * smoothstep(0.42, 0.72, pattern * 0.75 + lap * 0.35);
+    // Along a lake it only gathers here and there
+    foam *= mix(0.55 * smoothstep(0.50, 0.66, textureSample(noise_map, noise_sampler, p.xz / 19.0).y), 1.0, sea);
+    if sea > 0.0 {
+        // The swell breaks on the rocks and at the foot of the cliffs, and leaves its lace behind
+        var close = depth;
+        for (var k = 0; k < 4; k++) {
+            let a = f32(k) * 1.5708 + 0.6;
+            close = min(close, max(settings.land.y - bed(p.xz + vec2(cos(a), sin(a)) * 2.6), 0.0));
+        }
+        let lace = textureSample(noise_map, noise_sampler, p.xz / 7.3 + slope * 0.3 - along * time * 0.01).x;
+        let surge = 0.55 + 0.45 * sin(time * 0.7 + (p.x + p.z) * 0.09);
+        foam = max(foam, smoothstep(1.3, 0.1, close) * smoothstep(0.62 - surge * 0.2, 0.80 - surge * 0.16, lace * 0.6 + pattern * 0.5));
+        // Crests that turn white offshore when the wind rises
+        foam = max(foam, smoothstep(0.80, 0.90, lace * 0.55 + pattern * 0.5) * smoothstep(3.0, 9.0, depth) * smoothstep(0.7, 2.2, force) * 0.6);
+        // Dark and light water in long bands
+        let band = textureSample(noise_map, noise_sampler, vec2(dot(p.xz, along) / 95.0, dot(p.xz, vec2(-along.y, along.x)) / 310.0) + time * 0.002).x;
+        color *= 0.62 + 0.76 * band;
+    }
     color = mix(color, vec3(0.72, 0.76, 0.77), foam * 0.75);
 
     // Frozen over when the snow holds
@@ -101,7 +132,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.base_color = vec4(color, 1.0);
     // Waves too small to be drawn blur the reflections instead
     pbr_input.material.perceptual_roughness = mix(mix(0.07, 0.24, smoothstep(20.0, 400.0, distance)), 0.6, max(foam, ice * 0.5));
-    pbr_input.material.reflectance = vec3(0.36);
+    // Afar the slopes of the waves face the eye: the sea keeps its own blue
+    pbr_input.material.reflectance = vec3(mix(0.36, mix(0.36, 0.17, smoothstep(15.0, 260.0, distance)), sea));
     pbr_input.material.flags = pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE | pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
     pbr_input.diffuse_occlusion = vec3(0.4);
 @if(PREPASS_PIPELINE)

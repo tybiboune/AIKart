@@ -13,6 +13,8 @@ pub struct Climate {
     pub wind: Vec4,
     /// xyz: towards the sun, w: how much of it comes through the clouds
     pub sun: Vec4,
+    /// x: autumn, y: dry country of the south
+    pub season: Vec4,
 }
 
 #[derive(ShaderType, Clone, Copy, Debug)]
@@ -21,6 +23,8 @@ pub struct GroundSettings {
     pub layers: UVec4,
     pub scale: Vec4,
     pub options: Vec4,
+    /// Tint of the bare rock
+    pub rock: Vec4,
 }
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
 pub struct Ground {

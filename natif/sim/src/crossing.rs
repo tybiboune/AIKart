@@ -44,7 +44,14 @@ pub struct Crossing {
     massif: Vec2,
     spur: f32,
     coast: f32,
+    /// Where the road runs at the edge of the sea: its own x, every `STEP` metres from `CORNICHE.0` northwards to southwards
+    corniche: Vec<f32>,
 }
+/// From north to south, in the frame of the land: the harbour village, then the road cut into the rock above the water
+const CORNICHE: (f32, f32) = (-34.0, 352.0);
+const STEP: f32 = 4.0;
+/// From the middle of the road to the water
+const QUAY: f32 = 15.5;
 
 fn distance_to(line: &[Vec2], p: Vec2) -> f32 {
     line.windows(2)
@@ -79,6 +86,8 @@ impl Crossing {
                 Place { at: v(-40.0, 530.0), radius: 190.0, town: true, level: 3.0 },
                 Place { at: v(-152.0, -585.0), radius: 85.0, town: false, level: 4.0 },
                 Place { at: v(306.0, 400.0), radius: 80.0, town: false, level: 4.0 },
+                // The harbour, in the bend of the coast road
+                Place { at: v(-560.0, 108.0), radius: 50.0, town: false, level: 2.4 },
             ],
             rivers: vec![
                 River { line: vec![v(67.0, -53.0), v(-100.0, -153.0 + j(&mut rng, 20.0)), v(-280.0, -107.0 + j(&mut rng, 20.0)), v(-453.0, -150.0), v(-603.0, -137.0), v(-1400.0, -137.0)], bed: 3.0, bank: 0.45, width: 11.0, gorge: true },
@@ -89,6 +98,7 @@ impl Crossing {
             massif: v(395.0, -100.0),
             spur: 0.2 + j(&mut rng, 0.12),
             coast: rng.f() * TAU,
+            corniche: vec![],
         };
         for k in 1..3 {
             let p = land.places[k].at;
@@ -108,6 +118,12 @@ impl Crossing {
         // The fast road to the sea, then north along it
         for (x, z, a) in [(-370.0, 503.0, 3.0), (-440.0, 455.0, 4.0), (-510.0, 375.0, 4.0), (-565.0, 285.0, 4.0), (-608.0, 180.0, 10.0), (-582.0, 95.0, 12.0), (-612.0, 15.0, 9.0)] {
             follow(&mut route, x, z, a);
+            // Close above the water along the harbour
+            if (50.0..300.0).contains(&z) {
+                let last = route.len() - 1;
+                route[last].follows = false;
+                route[last].y = if z > 250.0 { 3.4 } else { 2.3 };
+            }
         }
         // The gorge, the tops of the cliffs, the forest
         route.push(fixed(-603.0, 19.6, -80.0));
@@ -234,10 +250,85 @@ impl Crossing {
     fn contour(y: f32) -> f32 {
         if y >= FOOT.1 { FOOT.0 - (y - FOOT.1) / SLOPE } else { PLAIN - y / FOOT.1 * (PLAIN - FOOT.0) }
     }
+    /// Brings the sea to the edge of the coast road, once the road is known
+    pub fn carve_corniche(&mut self, road: &[Vec3]) {
+        let mut line: Vec<Vec2> = road.iter().map(|p| self.to_local(Vec2::new(p.x, p.z))).filter(|p| p.x < -480.0 && (CORNICHE.0 - 8.0..CORNICHE.1 + 8.0).contains(&p.y)).collect();
+        line.sort_by(|a, b| a.y.total_cmp(&b.y));
+        if line.len() < 8 {
+            return;
+        }
+        let count = ((CORNICHE.1 - CORNICHE.0) / STEP) as usize + 1;
+        self.corniche = (0..count)
+            .map(|k| {
+                let z = CORNICHE.0 + k as f32 * STEP;
+                let i = line.partition_point(|p| p.y < z).clamp(1, line.len() - 1);
+                let (a, b) = (line[i - 1], line[i]);
+                lerp(a.x, b.x, ((z - a.y) / (b.y - a.y).max(0.01)).clamp(0.0, 1.0))
+            })
+            .collect();
+    }
+    /// How much the road is a corniche at this latitude, 0..1, and where it runs
+    fn ledge(&self, z: f32) -> (f32, f32) {
+        if self.corniche.is_empty() || z <= CORNICHE.0 || z >= CORNICHE.1 {
+            return (0.0, 0.0);
+        }
+        let k = (z - CORNICHE.0) / STEP;
+        let i = (k as usize).min(self.corniche.len() - 2);
+        let much = smoothstep(CORNICHE.0, CORNICHE.0 + 38.0, z) * smoothstep(CORNICHE.1, CORNICHE.1 - 45.0, z);
+        (much, lerp(self.corniche[i], self.corniche[i + 1], (k - i as f32).min(1.0)))
+    }
+    /// The same for a place of the world, only near the road: 1 where the bank drops straight into the water
+    pub fn corniche_at(&self, x: f32, z: f32) -> f32 {
+        let p = self.to_local(Vec2::new(x, z));
+        let (much, road) = self.ledge(p.y);
+        much * smoothstep(60.0, 40.0, (p.x - road).abs())
+    }
+    /// The warm coast behind it, further inland
+    pub fn riviera(&self, x: f32, z: f32) -> f32 {
+        if self.corniche.is_empty() {
+            return 0.0;
+        }
+        let p = self.to_local(Vec2::new(x, z));
+        let much = smoothstep(CORNICHE.0 - 70.0, CORNICHE.0, p.y) * smoothstep(CORNICHE.1 + 90.0, CORNICHE.1 + 20.0, p.y);
+        let k = ((p.y - CORNICHE.0) / STEP).clamp(0.0, self.corniche.len() as f32 - 1.0);
+        much * smoothstep(230.0, 140.0, (p.x - self.corniche[k as usize]).abs())
+    }
+    /// Height above the sea bed of the headlands seen far away across the water
+    pub fn islands(&self, x: f32, z: f32) -> f32 {
+        let p = self.to_local(Vec2::new(x, z));
+        if p.x > -1500.0 {
+            return 0.0;
+        }
+        let mut h: f32 = 0.0;
+        for (at, size, top) in [(Vec2::new(-3300.0, -3500.0), Vec2::new(1900.0, 700.0), 420.0), (Vec2::new(-4700.0, -1500.0), Vec2::new(900.0, 1300.0), 300.0), (Vec2::new(-3000.0, 2900.0), Vec2::new(1300.0, 800.0), 340.0), (Vec2::new(-2350.0, -1950.0), Vec2::new(420.0, 300.0), 90.0)] {
+            let d = ((p - at) / size).length() + fbm(x / 700.0, z / 700.0, self.seed + 81, 4) * 0.55;
+            let crest = 1.0 - fbm(x / 520.0, z / 520.0, self.seed + 82, 5).abs() * 1.5;
+            h = h.max(smoothstep(1.0, 0.1, d) * top * (0.45 + 0.55 * crest));
+        }
+        h
+    }
+    /// The harbour: where its jetty leaves the shore, which way the open sea lies, and which way the road comes from
+    pub fn harbour(&self) -> Option<(Vec2, Vec2, Vec2)> {
+        let z = 84.0;
+        let (much, road) = self.ledge(z);
+        (much > 0.0).then(|| {
+            let world = |p: Vec2| self.to_world(p);
+            (world(Vec2::new(road - QUAY + 1.0, z)), world(Vec2::NEG_X), world(Vec2::Y))
+        })
+    }
     /// Positive in the sea, negative on land: distance to the shore, roughly
     fn offshore(&self, p: Vec2) -> f32 {
+        let (much, road) = self.ledge(p.y);
+        if much > 0.0 {
+            // Little capes and coves
+            let wave = 2.2 * (p.y / 13.0 + self.coast).sin() + 1.4 * (p.y / 5.3).sin();
+            return lerp(self.natural_shore(p), road - QUAY - 1.5 + wave * 0.6, much) - p.x;
+        }
+        self.natural_shore(p) - p.x
+    }
+    fn natural_shore(&self, p: Vec2) -> f32 {
         let shore = -662.0 + (p.y - 300.0).max(0.0) * 1.12 + 12.0 * (p.y / 113.0 + self.coast).sin() + 6.0 * (p.y / 41.0 + self.coast * 2.0).sin();
-        shore - p.x
+        shore
     }
 
     /// Height of the land far from the road. `dry`: without rivers and lakes, as the road sees it.
@@ -282,14 +373,29 @@ impl Crossing {
         }
         // Cliffs along the middle of the coast, beaches elsewhere
         let sea = self.offshore(p);
-        let cliff = smoothstep(75.0, 25.0, z) * smoothstep(-480.0, -410.0, z);
+        let ledge = self.ledge(z).0;
+        let cliff = smoothstep(75.0, 25.0, z) * smoothstep(-480.0, -410.0, z) * (1.0 - ledge);
         if sea > -175.0 {
             h = h.max(19.0 * cliff * smoothstep(-175.0, -80.0, sea));
             let beach = WATER_LEVEL + 0.4 + (-sea).max(0.0) * 0.075;
-            h = lerp(h, h.min(beach), (1.0 - cliff) * smoothstep(-135.0, -40.0, sea));
+            // Behind the coast road the hills keep their height
+            let near = lerp(smoothstep(-135.0, -40.0, sea), smoothstep(-52.0, -26.0, sea), ledge);
+            h = lerp(h, h.min(beach), (1.0 - cliff) * near);
+            // Before the harbour the road is cut into the side of a limestone hill
+            let hill = ledge * smoothstep(160.0, 192.0, z);
+            if hill > 0.0 && sea < -20.0 {
+                let top = 11.0 + 7.0 * smoothstep(-34.0, -90.0, sea) + fbm(x / 34.0, z / 34.0, seed + 73, 3) * 5.0;
+                h = lerp(h, h.max(top), hill * smoothstep(-22.0, -32.0, sea) * smoothstep(-200.0, -120.0, sea));
+            }
         }
         if sea > 0.0 {
             h = lerp(h.min(if cliff > 0.5 { h } else { WATER_LEVEL + 0.4 }), -16.0, smoothstep(0.0, lerp(100.0, 17.0, cliff), sea));
+            // Clear shallows, with rocks that come close to the surface
+            if ledge > 0.0 && cliff < 0.9 {
+                let rocks = smoothstep(0.12, 0.42, fbm(x / 15.0, z / 15.0, seed + 71, 3)) * smoothstep(75.0, 20.0, sea) * smoothstep(4.0, 17.0, sea) * 2.1;
+                let shelf = WATER_LEVEL - 0.5 - 2.6 * smoothstep(0.0, 26.0, sea) - 11.0 * smoothstep(34.0, 130.0, sea) + rocks;
+                h = lerp(h, shelf, ledge * (1.0 - cliff));
+            }
         }
         if !dry {
             for r in &self.rivers {
@@ -336,6 +442,12 @@ impl Crossing {
     pub fn outer(&self, x: f32, z: f32) -> f32 {
         let sea = self.offshore(self.to_local(Vec2::new(x, z)));
         lerp(OUTER_Y, -16.0, smoothstep(-20.0, 90.0, sea))
+    }
+    /// On the side of the sea, seen from the coast road
+    pub fn at_sea(&self, x: f32, z: f32) -> bool {
+        let p = self.to_local(Vec2::new(x, z));
+        let (much, road) = self.ledge(p.y);
+        much > 0.0 && p.x < road
     }
     /// 0 at sea, 1 well inland
     pub fn inland(&self, x: f32, z: f32) -> f32 {

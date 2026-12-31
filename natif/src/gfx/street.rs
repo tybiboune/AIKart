@@ -46,7 +46,7 @@ pub fn plan(track: &Track, terrain: &Terrain, site: &mut Site) {
     let front = line(track);
     let metre = 1.0 / track.length;
     for (number, street) in track.streets.iter().enumerate() {
-        let mut rng = Rng::new(track.spec.seed.wrapping_mul(6151) + number as u32 * 31 + 5);
+        let mut rng = Rng::new(track.spec.look().wrapping_mul(6151) + number as u32 * 31 + 5);
         let metres = street.len * track.length;
         let level = |s: f32| track.on_street(wrap(street.start + s * metre));
         let Some(from) = (0..metres as usize).map(|s| s as f32).find(|s| level(*s)) else { continue };
@@ -58,6 +58,10 @@ pub fn plan(track: &Track, terrain: &Terrain, site: &mut Site) {
         let church_side = if turn > 0.0 { -1.0 } else { 1.0 };
         let mountain = track.style == Style::Mountain;
         for side in [1.0f32, -1.0] {
+            // In a harbour the sea takes one side
+            if super::coast::seaside(track, wrap(street.start + (from + to) * 0.5 * metre)) == Some(side) {
+                continue;
+            }
             let church = side == church_side && to - from > 80.0;
             let mut s = from + rng.range(0.5, 4.0);
             let mut open = from;
@@ -152,7 +156,7 @@ pub fn plan(track: &Track, terrain: &Terrain, site: &mut Site) {
         }
     }
     // Shrubs and small trees in the gardens
-    let mut rng = Rng::new(track.spec.seed ^ 0x5747);
+    let mut rng = Rng::new(track.spec.look() ^ 0x5747);
     for e in site.edges.clone() {
         let metres = e.len * track.length;
         let mut s = 1.0;
@@ -222,9 +226,9 @@ fn cushion(s: &mut Shape, rng: &mut Rng, t: Transform, radii: Vec3, leaves: &[u3
     let area = 2.0 * PI * ((radii.x * radii.y + radii.x * radii.z + radii.y * radii.z) / 3.0);
     let (share, grown) = if near { (1.0, 1.25) } else { (0.1, 3.4) };
     // A dark heart, so that one never sees through it
-    let mut heart = Shape::sphere(1.0, if near { 8 } else { 5 }).tinted(tone(0x24381a, 0.6, LEAF));
+    let mut heart = Shape::sphere(1.0, if near { 8 } else { 5 }).tinted(tone(0x34541f, 0.8, LEAF));
     heart.vertices.iter_mut().for_each(|v| v.uv = Vec2::ZERO);
-    s.add(&heart, t * Transform::from_scale(radii * 0.8));
+    s.add(&heart, t * Transform::from_scale(radii * 0.72));
     let count = (area / (leaf * leaf * 1.75) * share) as usize;
     let place = |rng: &mut Rng, low: f32| {
         let mut d = anywhere(rng);
@@ -335,12 +339,14 @@ pub fn tufts(spots: &[(Vec3, f32)]) -> Vec<(Vec3, Shape)> {
 }
 
 /// Climbing plant on a wall that looks along +z: stems that wander upwards, leaves all along them
-fn ivy(s: &mut Shape, rng: &mut Rng, t: Transform, foot: f32, spread: f32, top: f32, holes: &[Opening], near: bool) {
-    let greens = [0x86b02e, 0x6b9a2a, 0x4f7f26, 0x9cc040, 0x3f6a22];
+pub(super) fn ivy(s: &mut Shape, rng: &mut Rng, t: Transform, foot: f32, spread: f32, top: f32, holes: &[Opening], near: bool) {
+    let greens = [0x62802e, 0x50702a, 0x3d5d22, 0x76923c, 0x31501e];
     let stems = (spread * 9.0) as usize + 4;
     for k in 0..stems {
         let mut p = Vec2::new(foot + (k as f32 / stems as f32 - 0.5) * spread * 0.8, 0.0);
-        let height = top * rng.range(0.55, 1.0);
+        // Tongues of unequal height, lower and lower towards the sides: a creeper is never a rectangle
+        let side = ((k as f32 + 0.5) / stems as f32 * 2.0 - 1.0).abs();
+        let height = top * rng.range(0.55, 1.0) * if spread > 1.6 { 1.0 - 0.72 * side.powf(1.4) } else { 1.0 };
         let lean = (k as f32 / stems as f32 - 0.5) * 0.6;
         let mut wander = 0.0;
         while p.y < height {
@@ -396,7 +402,7 @@ fn balustrade(s: &mut Shape, t: Transform, w: f32, h: f32, near: bool) {
 }
 
 /// Lantern on a scrolled bracket; its light is at the returned point of the wall's frame
-fn lantern(s: &mut Shape, t: Transform, near: bool) -> Vec3 {
+pub fn lantern(s: &mut Shape, t: Transform, near: bool) -> Vec3 {
     let iron = hex(IRON, LACQUER);
     if near {
         s.beam(Vec3::new(0.05, 0.55, 0.03), t * at(0.0, 0.0, 0.015), iron);
@@ -420,11 +426,11 @@ fn lantern(s: &mut Shape, t: Transform, near: bool) -> Vec3 {
 }
 
 /// Round-headed door of planks in a surround of cut stones
-fn portal(s: &mut Shape, rng: &mut Rng, t: Transform, x: f32, w: f32, h: f32, near: bool) {
+#[allow(clippy::too_many_arguments)]
+fn portal(s: &mut Shape, rng: &mut Rng, t: Transform, x: f32, w: f32, h: f32, near: bool, wood: Vec4) {
     let stone = |rng: &mut Rng| hex(0xffffff, STONE) * Vec4::new(1.55, 1.4, 1.14, 1.0) * Vec4::splat(0.9 + rng.f() * 0.2).with_w(1.0);
     let r = w / 2.0;
     let spring = h - r;
-    let wood = hex(0x8c5228, WOOD);
     // The leaf, set back against the jambs that stand proud of the wall
     let mut rim = vec![Vec2::new(r, 0.0)];
     rim.extend((0..=12).map(|k| Vec2::from_angle(k as f32 / 12.0 * PI) * r + Vec2::Y * spring));
@@ -492,18 +498,44 @@ pub struct Built {
     pub panes: Vec<Vec3>,
 }
 
+/// Width of the picture of a shop front, in metres
+pub const SHOP_CELL: f32 = 3.72;
+fn bays(size: Vec3) -> usize {
+    ((size.x - 0.6) / 2.55).floor().max(2.0) as usize
+}
+fn door_bay(seed: u32, size: Vec3) -> usize {
+    Rng::new(seed ^ 0x77d1).below(bays(size))
+}
+/// Where the door is, from the middle of the front
+pub fn door_place(seed: u32, size: Vec3) -> f32 {
+    (door_bay(seed, size) as f32 + 0.5) * size.x / bays(size) as f32 - size.x / 2.0
+}
+/// Which shop takes the ground floor, if any: its picture in the plate
+pub fn shop(seed: u32, size: Vec3) -> Option<usize> {
+    let mut rng = Rng::new(seed ^ 0x5e0b);
+    (rng.chance(0.42) && size.x / bays(size) as f32 > 2.68).then(|| 8 + rng.below(8))
+}
+
 /// A house on the street, its front towards +z, its door at the level of the pavement
-pub fn townhouse(seed: u32, size: Vec3, near: bool) -> Built {
+/// `coast`: in the pinks and creams of the harbour
+pub fn townhouse(seed: u32, size: Vec3, near: bool, coast: bool) -> Built {
     let mut rng = Rng::new(seed);
     let mut s = Shape::default();
     let (w, d, floors) = (size.x, size.z, size.y as usize);
     // One family of colours for the whole village
-    let walls = hex(*rng.pick(&[0xf4d398u32, 0xf0cb8c, 0xf6dfb4, 0xeec79a, 0xf3e2c4, 0xe9bd84]), PLASTER) * Vec4::new(1.18, 1.14, 1.08, 1.0);
-    let blind = hex(*rng.pick(&[0x5f8f7e, 0x568574, 0x6a9886, 0x5c8a80]), PAINT);
-    let roof = hex(*rng.pick(&[0xd8764a, 0xcf6c42, 0xdd8556]), TILES);
+    let walls = [0xf4d398u32, 0xf6dfb4, 0xeab087, 0xf3e2c4, 0xe39a72, 0xc9d3cf, 0xf1c7b2, 0xefe9da, 0xe9bd74, 0xb9c8c4, 0xd98f78];
+    let walls = if coast { [0xf0b8a8, 0xf5e0cc, 0xe89c86, 0xf2c8a2, 0xf6eadb, 0xf0c0b4, 0xf5e0cc, 0xe8a890, 0xf2d8a8, 0xc8d6d4, 0xf6eadb] } else { walls };
+    // One house in five shows its stones
+    let bare = !coast && rng.chance(0.2);
+    let walls = if bare { hex(0xffffff, STONE) * Vec4::new(1.42, 1.32, 1.14, 1.0) } else { hex(*rng.pick(&walls), PLASTER) * Vec4::new(1.12, 1.10, 1.06, 1.0) };
+    let joinery = [0x4f8a7cu32, 0x5f8f7e, 0x4a7f86, 0x3f6f92, 0x6f8f5c, 0x7d3a33, 0x6d7f8c, 0xd8d2c0, 0x5a6f4e, 0x8a5a34, 0x6f97a6];
+    let blind = hex(*rng.pick(&joinery), PAINT);
+    let entrance = hex(*rng.pick(&[0x8c5228, 0x8c5228, 0x3c6484, 0x7c2e2a, 0x5f7d4c, 0x7a4a28, 0x3f7a78, 0x4f6a5a]), WOOD);
+    let roof = hex(*rng.pick(&[0xd8764a, 0xcf6c42, 0xdd8556, 0xb8603e, 0xc4805c, 0x9c6a54]), TILES);
+    let shop = shop(seed, size).is_some();
     let timber = hex(0x7a4e2c, WOOD);
     let stone = hex(0xffffff, STONE) * Vec4::new(1.5, 1.34, 1.08, 1.0);
-    let dressed = hex(0xe8dabc, PLASTER);
+    let dressed = hex(0xe8dabc, DRESSED) * Vec4::new(1.15, 1.15, 1.15, 1.0);
     let frame = hex(0x8a5a34, WOOD);
     let storeys = [2.95f32, 2.75, 2.6];
     let base = 0.08;
@@ -513,8 +545,8 @@ pub fn townhouse(seed: u32, size: Vec3, near: bool) -> Built {
     let mut lanterns = vec![];
     let mut panes = vec![];
 
-    let bays = ((w - 0.6) / 2.55).floor().max(2.0) as usize;
-    let door_bay = rng.below(bays);
+    let bays = bays(size);
+    let door_bay = door_bay(seed, size);
     let climbs = rng.chance(0.72);
     let climb_side = if door_bay * 2 < bays { 1.0f32 } else { -1.0 };
     for side in 0..4 {
@@ -527,11 +559,11 @@ pub fn townhouse(seed: u32, size: Vec3, near: bool) -> Built {
             let y = base + storeys[..floor].iter().sum::<f32>();
             for k in 0..count {
                 let x = (k as f32 + 0.5) * len / count as f32;
-                if side == 0 && floor == 0 && k == door_bay || side != 0 && rng.chance(0.4) {
+                if side == 0 && floor == 0 && k == door_bay || side != 0 && rng.chance(if gable { 0.12 } else { 0.4 }) {
                     continue;
                 }
                 // Tall windows open on the balcony of the first floor
-                let tall = side == 0 && floor == 1 && (k == door_bay || k + 1 == door_bay || door_bay == 0 && k == 1);
+                let tall = side == 0 && floor == 1 && !shop && (k == door_bay || k + 1 == door_bay || door_bay == 0 && k == 1);
                 let (ow, oh, oy) = if tall { (0.98, 2.05, y + 0.06) } else if floor == 2 { (0.82, 1.05, y + 0.85) } else { (0.92, 1.3, y + 0.92) };
                 holes.push((Opening { x: x - ow / 2.0, y: oy, w: ow, h: oh }, floor, tall));
             }
@@ -586,11 +618,32 @@ pub fn townhouse(seed: u32, size: Vec3, near: bool) -> Built {
         }
         // --- What makes the front: door, balcony, lantern, pots ---
         let door = (door_bay as f32 + 0.5) * len / count as f32;
-        portal(&mut s, &mut rng, t, door, 1.24, 2.42, near);
+        if shop {
+            // The joinery of the shop stands out of the wall; a striped awning shades it
+            s.block(Vec3::new(3.16, 2.86, 0.16), t * at(door, 1.45, 0.08), hex(0x5a4632, WOOD));
+            if rng.chance(0.62) {
+                let cloth = hex(*rng.pick(&[0xb8392e, 0x2f6a8a, 0x3f7a4c, 0xd09a2c, 0x7a3550]), MATT);
+                let cream = hex(0xf0e6d0, MATT);
+                let (top, low, out, long, strips) = (2.98f32, 2.42f32, 1.18f32, 3.3f32, 12);
+                for k in 0..strips {
+                    let c = if k % 2 == 0 { cloth } else { cream };
+                    let (a, b) = (door + long * (k as f32 / strips as f32 - 0.5), door + long * ((k + 1) as f32 / strips as f32 - 0.5));
+                    let p = |x: f32, y: f32, z: f32| t.transform_point(Vec3::new(x, y, z));
+                    s.board([p(a, low, out), p(b, low, out), p(b, top, 0.2), p(a, top, 0.2)], c);
+                    s.board([p(b, low - 0.012, out), p(a, low - 0.012, out), p(a, top - 0.012, 0.2), p(b, top - 0.012, 0.2)], c * Vec4::new(0.7, 0.7, 0.7, 1.0));
+                    s.board([p(a, low - 0.2, out), p(b, low - 0.2, out), p(b, low, out), p(a, low, out)], c);
+                }
+                for x in [-1.0f32, 1.0] {
+                    s.beam(Vec3::new(0.025, 0.025, out - 0.1), t * at(door + x * long * 0.48, low + 0.01, out / 2.0 + 0.05), hex(IRON, LACQUER));
+                }
+            }
+        } else {
+            portal(&mut s, &mut rng, t, door, 1.24, 2.42, near, entrance);
+        }
         let doors: Vec<Opening> = holes.iter().filter(|h| h.2).map(|h| h.0).chain([Opening { x: door - 0.5, y: 0.0, w: 1.0, h: 1.0 }]).collect();
         let left = doors.iter().map(|o| o.x).fold(f32::MAX, f32::min) - 0.62;
         let right = doors.iter().map(|o| o.x + o.w).fold(f32::MIN, f32::max) + 0.62;
-        if floors > 1 {
+        if floors > 1 && !shop {
             let (c, bw, y, out) = ((left + right) / 2.0, right - left, base + storeys[0] - 0.02, 0.86);
             s.block(Vec3::new(bw, 0.14, out), t * at(c, y, out / 2.0), dressed);
             s.block(Vec3::new(bw + 0.08, 0.05, out + 0.05), t * at(c, y + 0.085, out / 2.0), dressed);
@@ -615,12 +668,12 @@ pub fn townhouse(seed: u32, size: Vec3, near: bool) -> Built {
             }
         }
         let beside = if door > len / 2.0 { -1.0f32 } else { 1.0 };
-        let hook = t * at((door - beside * 1.12).clamp(0.35, len - 0.35), 2.35, 0.0);
+        let hook = t * at((door - beside * if shop { 1.95 } else { 1.12 }).clamp(0.35, len - 0.35), if shop { 2.75 } else { 2.35 }, 0.0);
         let shine = lantern(&mut s, hook, near);
         lanterns.push(hook.transform_point(shine));
         for (k, m) in [1.0f32, -1.0].iter().enumerate() {
             let x = door + m * 1.3;
-            if (k == 0 || rng.chance(0.5)) && x > 0.4 && x < len - 0.4 {
+            if !shop && (k == 0 || rng.chance(0.5)) && x > 0.4 && x < len - 0.4 {
                 let grown = rng.range(0.85, 1.1);
                 pot(&mut s, &mut rng, t * at(x, 0.0, 0.34) * Transform::from_scale(Vec3::splat(grown)), near);
             }
@@ -628,7 +681,9 @@ pub fn townhouse(seed: u32, size: Vec3, near: bool) -> Built {
         if climbs {
             let foot = if climb_side > 0.0 { len - 0.55 } else { 0.55 };
             let mut keep = cut.clone();
-            keep.push(Opening { x: door - 0.95, y: 0.0, w: 1.9, h: 2.9 });
+            keep.push(if shop { Opening { x: door - 1.75, y: 0.0, w: 3.5, h: 3.1 } } else { Opening { x: door - 0.95, y: 0.0, w: 1.9, h: 2.9 } });
+            // It does not grow past the corners, into the air
+            keep.extend([Opening { x: -20.0, y: -1.0, w: 20.0, h: 40.0 }, Opening { x: len + 0.1, y: -1.0, w: 20.0, h: 40.0 }]);
             ivy(&mut s, &mut rng, t, foot, rng_range(seed, 1.0, 1.9), height - 0.1, &keep, near);
         }
     }
@@ -636,7 +691,7 @@ pub fn townhouse(seed: u32, size: Vec3, near: bool) -> Built {
         // It turns the corner
         let side = if climb_side > 0.0 { 1 } else { 3 };
         let t = yaw(side as f32 * FRAC_PI_2) * at(-d / 2.0, 0.0, w / 2.0);
-        ivy(&mut s, &mut rng, t, if side == 1 { 0.6 } else { d - 0.6 }, 1.5, height * 0.9, &[], near);
+        ivy(&mut s, &mut rng, t, if side == 1 { 0.6 } else { d - 0.6 }, 1.5, height * 0.9, &[Opening { x: -20.0, y: -1.0, w: 20.0, h: 40.0 }, Opening { x: d + 0.1, y: -1.0, w: 20.0, h: 40.0 }], near);
     }
 
     s.gable_roof(at(0.0, height, 0.0), w, d, rise, over, roof, timber);
@@ -678,8 +733,8 @@ fn rng_range(seed: u32, a: f32, b: f32) -> f32 {
 /// Pavement of flat stones on both sides, down to the ground behind it
 pub fn pavement(track: &Track) -> Vec<Shape> {
     let half = track.width() / 2.0;
-    let slab = hex(0xffffff, STONE) * Vec4::new(1.25, 1.14, 0.98, 1.0);
-    let kerb = hex(0xd8d0c0, PLASTER);
+    let slab = hex(0xffffff, PAVING) * Vec4::new(1.25, 1.14, 0.98, 1.0);
+    let kerb = hex(0xd8d0c0, DRESSED) * Vec4::new(1.15, 1.15, 1.15, 1.0);
     let mut out = vec![];
     for street in &track.streets {
         let metres = street.len * track.length;

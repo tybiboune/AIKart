@@ -101,9 +101,9 @@ pub fn limb(out: &mut Shape, path: &[Vec3], r0: f32, r1: f32, sides: usize, free
 
 /// Roots that run over the ground before they dive into it
 pub fn root(out: &mut Shape, a: f32, r: f32, rng: &mut Rng) {
-    let long = r * rng.range(4.5, 8.0);
+    let long = r * rng.range(3.6, 5.6);
     let bend = rng.centered() * 0.9;
-    let path: Vec<Vec3> = [(1.0f32, 0.95f32, 0.0f32), (2.0, 0.42, 0.25), (3.1, 0.12, 0.6), (long / r, -0.75, 1.0)]
+    let path: Vec<Vec3> = [(0.8f32, 0.95f32, 0.0f32), (1.6, 0.36, 0.25), (2.5, 0.0, 0.6), (long / r, -1.1, 1.0)]
         .iter()
         .map(|&(d, y, f)| {
             let b = a + bend * f * 0.5;

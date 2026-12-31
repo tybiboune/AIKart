@@ -140,7 +140,7 @@ fn house(seed: u32, chalet: bool, near: bool) -> (Shape, Vec<Vec3>) {
     let roof = hex(if chalet { *rng.pick(&[0x6d6a6a, 0x7a6455, 0x5c5450]) } else { *rng.pick(&[0xc9694a, 0xb9583c, 0xd07c55, 0xa85540]) }, TILES);
     let timber = hex(if chalet { *rng.pick(&[0x9a6a42, 0x7c4e2e, 0xb27c4c]) } else { 0x7a5a40 }, WOOD);
     let stone = hex(0xffffff, STONE);
-    let dressed = hex(0xcfc6b4, PLASTER);
+    let dressed = hex(0xcfc6b4, DRESSED) * Vec4::new(1.15, 1.15, 1.15, 1.0);
     let frame = hex(if chalet { 0xe8ddc8 } else { 0xf2eee6 }, PAINT);
     let floors = if chalet { 2 } else if rng.chance(0.55) { 2 } else { 1 };
     let plan = Plan { w: rng.range(7.6, 11.0), d: rng.range(6.4, 8.0), floors, storey: 2.75, base: 0.45 };
@@ -354,7 +354,7 @@ fn church(seed: u32) -> Shape {
     let mut rng = Rng::new(seed);
     let mut s = Shape::default();
     let stone = hex(0xffffff, STONE) * Vec4::new(1.55, 1.4, 1.14, 1.0);
-    let dressed = hex(0xe8dcc2, PLASTER);
+    let dressed = hex(0xe8dcc2, DRESSED) * Vec4::new(1.15, 1.15, 1.15, 1.0);
     let slate = hex(0xd0704a, TILES);
     let oak = hex(0x6a4a30, WOOD);
     let glass = |rng: &mut Rng| Vec4::new(rng.f(), 1.0, 1.0, GLASS);
@@ -498,7 +498,7 @@ fn lamp_post() -> Shape {
     s
 }
 
-fn garden_wall(line: &[Vec3]) -> Shape {
+pub fn garden_wall(line: &[Vec3]) -> Shape {
     let mut s = Shape::default();
     let stone = hex(0xeee6d6, STONE);
     let mut along = 0.0;
@@ -582,9 +582,10 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, meshes: &mut Ass
                 }
             }
             Kind::Townhouse => {
-                let built = street::townhouse(plot.seed, plot.size, true);
+                let coast = super::coast::riviera(&race.world.track, plot.at.translation.x, plot.at.translation.z) > 0.4;
+                let built = street::townhouse(plot.seed, plot.size, true, coast);
                 put(built.shape, Some(VisibilityRange { start_margin: 0.0..0.0, end_margin: 70.0..78.0, use_aabb: false }));
-                put(street::townhouse(plot.seed, plot.size, false).shape, Some(VisibilityRange { start_margin: 70.0..78.0, end_margin: 4000.0..4001.0, use_aabb: false }));
+                put(street::townhouse(plot.seed, plot.size, false, coast).shape, Some(VisibilityRange { start_margin: 70.0..78.0, end_margin: 4000.0..4001.0, use_aabb: false }));
                 commands.spawn((Level, Chimney { owed: plot.seed as f32 % 7.0 * 0.1, rate: 2.0, size: 0.8 }, Transform::from_translation(plot.at.transform_point(built.smoke))));
                 if race.daylight.night > 0.5 {
                     for p in built.panes {
@@ -625,7 +626,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, meshes: &mut Ass
     for s in super::rock::barriers(&race.world.track) {
         commands.spawn((Level, Mesh3d(meshes.add(s.textured())), MeshMaterial3d(material.clone())));
     }
-    for (origin, s) in street::tufts(&super::rock::ledges(&race.world.track, &race.world.terrain, race.world.track.spec.seed)) {
+    for (origin, s) in street::tufts(&super::rock::ledges(&race.world.track, &race.world.terrain, race.world.track.spec.look())) {
         commands.spawn((Level, Transform::from_translation(origin), Mesh3d(meshes.add(s.textured())), MeshMaterial3d(material.clone()), VisibilityRange::abrupt(0.0, 95.0)));
     }
     for s in street::pavement(&race.world.track) {

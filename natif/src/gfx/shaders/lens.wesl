@@ -12,10 +12,20 @@ struct Lens {
     drops: array<vec4<f32>, 72>,
     /// x: where the trail starts, y: seed, z: 0 fresh flake .. 1 water, w: slant of the path
     tails: array<vec4<f32>, 72>,
+    /// x: contrast of the print, y: how far the deepest shadows stay open
+    grade: vec4<f32>,
 }
 @group(0) @binding(0) var screen: texture_2d<f32>;
 @group(0) @binding(1) var screen_sampler: sampler;
 @group(0) @binding(2) var<uniform> lens: Lens;
+
+/// The print: more contrast about the middle grey. Being a power, it deepens the shadows without ever closing
+/// them, and leaves the bright end to the tone curve
+fn develop(c: vec3<f32>) -> vec3<f32> {
+    let l = max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.0);
+    let gain = pow((l + lens.grade.y) / (0.18 + lens.grade.y), lens.grade.x - 1.0);
+    return c * min(gain, mix(1.0, 1.32, smoothstep(0.18, 0.9, l)));
+}
 
 fn scene(uv: vec2<f32>) -> vec3<f32> {
     return textureSampleLevel(screen, screen_sampler, clamp(uv, vec2(0.002), vec2(0.998)), 0.0).rgb;
@@ -55,7 +65,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let aspect = size.x / size.y;
     let beads = lens.state.z;
     if beads < 0.004 && lens.drops[0].z <= 0.0 {
-        return vec4(textureSampleLevel(screen, screen_sampler, uv, 0.0).rgb, 1.0);
+        return vec4(develop(textureSampleLevel(screen, screen_sampler, uv, 0.0).rgb), 1.0);
     }
     let time = lens.state.w;
     let p = vec2(uv.x * aspect, uv.y);
@@ -76,7 +86,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let cycle = time * (0.10 + own.x * 0.09) + own.y * 13.0;
         let turn = hash22(cell + floor(cycle) * 3.1 + 11.0);
         let f = fract(cycle);
-        if hash21(cell * 1.7 + floor(cycle)) > beads * (0.22 + middle * 0.4) { continue; }
+        if hash21(cell * 1.7 + floor(cycle)) > beads * middle * middle * middle * 0.022 { continue; }
         let radius = (0.10 + 0.24 * turn.x * turn.x) * smoothstep(0.0, 0.03, f) * (1.0 - f * f);
         let q = (fract(g) - 0.5 - (turn - 0.5) * 0.5) / max(radius, 0.001);
         let l = length(q * vec2(1.0, 0.9 + own.x * 0.2));
@@ -113,7 +123,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
                 let radius = r * (0.16 + 0.26 * h.y) * smoothstep(0.0, 0.3, along) * d.w;
                 let q = (p - vec2(d.x + t.w * at + wander(at, t.y) + (h.x - 0.31) * r * 0.5, at)) / max(radius, 0.0001);
                 let l = length(q);
-                if l < 1.0 { cap = vec4(q, smoothstep(1.0, 0.75, l), radius); }
+                if l < 1.0 { cap = vec4(q, smoothstep(1.0, 0.55, l), radius); }
             }
         }
         // Head: never quite round, drawn out upwards when it runs
@@ -128,7 +138,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             let fluff = smoothstep(1.0, 0.15, length((p - head) / r) + (hash21(floor((p - head) / r * 9.0)) - 0.5) * 0.35);
             ice = max(ice, max(star * 0.95, fluff * 0.42) * (1.0 - t.z * t.z));
         }
-        if l < 1.0 && water > 0.0 { cap = vec4(q, smoothstep(1.0, 0.86, l) * water, r); }
+        if l < 1.0 && water > 0.0 { cap = vec4(q, smoothstep(1.0, 0.68, l) * water, r); }
     }
 
     // Between the drops the wet glass is slightly blurred; a trail wipes it clean
@@ -159,7 +169,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             let y = p.y * (1.1 + f * 0.7) - time * (3.6 - f * 0.7) + h.x * 9.0;
             let live = step(hash21(vec2(column, floor(y) + f * 5.0)), 0.55 * lens.state.x);
             let fall = smoothstep(0.0, 0.8, fract(y)) * smoothstep(1.0, 0.93, fract(y));
-            veil += live * fall * (1.0 - abs(fract(x) - 0.5) * 2.0) * (0.040 - f * 0.009) * (0.4 + h.y * 1.1);
+            veil += live * fall * (1.0 - abs(fract(x) - 0.5) * 2.0) * (0.026 - f * 0.006) * (0.4 + h.y * 1.1);
         }
         color = mix(color, above * 1.15 + 0.02, veil * lens.state.x);
     }
@@ -172,10 +182,10 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let bend = -q * (cap.w + 0.05 + 0.16 * l * l);
         var inside = scene(uv + vec2(bend.x / aspect, bend.y));
         inside = mix(inside, scene(uv + vec2(bend.x / aspect, bend.y) * 1.25), 0.4);
-        inside *= 1.0 - 0.5 * smoothstep(0.55, 1.0, l);
+        inside *= 1.0 - 0.16 * smoothstep(0.45, 0.95, l);
         let glint = smoothstep(0.24, 0.06, length(q - vec2(-0.34, -0.42))) + 0.35 * smoothstep(0.55, 0.95, l) * smoothstep(0.1, 0.9, q.y);
         inside += above * glint * 0.55;
-        color = mix(color, inside, cap.z);
+        color = mix(color, inside, cap.z * 0.86);
     }
     // Ice scatters the light of everything around: it is always the whitest thing in the picture
     let white = max(max(above.r, above.g), max(above.b, dot(color, vec3(0.33)))) * 1.25 + 0.03;
@@ -202,5 +212,5 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         }
     }
     color = mix(color, white * vec3(0.80, 0.91, 1.07), ice);
-    return vec4(color, 1.0);
+    return vec4(develop(color), 1.0);
 }

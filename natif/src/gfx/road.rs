@@ -11,9 +11,8 @@ use aikart_sim::track::{wrap, Track, KERB_FRACTION, TUNNEL_CENTRE, TUNNEL_RADIUS
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::light::{EnvironmentMapLight, LightProbe};
-use bevy::material::OpaqueRendererMethod;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension};
 use std::f32::consts::PI;
 
 pub fn spawn(
@@ -25,6 +24,7 @@ pub fn spawn(
     roads: &mut Assets<RoadMaterial>,
     grounds: &mut Assets<GroundMaterial>,
     standard: &mut Assets<StandardMaterial>,
+    masonry: &Handle<BuildingMaterial>,
 ) {
     let track = &race.world.track;
     let material = roads.add(RoadMaterial {
@@ -52,11 +52,6 @@ pub fn spawn(
     let earth = grounds.add(ground_material(library, [Layer::Grass, Layer::Meadow, Layer::Dirt, Layer::Rock], [0.34, 0.27, 0.3, 0.13], 1.0, 1.0));
     // The lamps are dimmed at night, as in real tunnels
     let dim = 1.0 - race.daylight.night * 0.994;
-    let lamp = standard.add(StandardMaterial {
-        base_color: Color::BLACK,
-        emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(9000.0 * dim, 6900.0 * dim, 4300.0 * dim),
-        ..default()
-    });
     let rail = standard.add(StandardMaterial {
         base_color: Color::srgb(0.62, 0.64, 0.66),
         metallic: 1.0,
@@ -64,38 +59,37 @@ pub fn spawn(
         ..default()
     });
 
-    for tunnel in &track.tunnels {
-        let (lining, mound, lamps) = tunnel_meshes(track, tunnel.start, tunnel.len);
-        commands.spawn((Level, Mesh3d(meshes.add(lining)), MeshMaterial3d(concrete.clone())));
-        commands.spawn((Level, Mesh3d(meshes.add(mound)), MeshMaterial3d(earth.clone())));
-        commands.spawn((Level, Mesh3d(meshes.add(lamps)), MeshMaterial3d(lamp.clone())));
-        let count = (tunnel.len * track.length / 14.0).ceil() as usize;
-        for k in 0..count {
-            let t = wrap(tunnel.start + tunnel.len * (k as f32 + 0.5) / count as f32);
+    for (k, tunnel) in track.tunnels.iter().enumerate() {
+        let metres = tunnel.len * track.length;
+        let built = super::tunnel::build(track, tunnel.start, metres, 900 + k as u32);
+        commands.spawn((Level, Mesh3d(meshes.add(built.stone.textured())), MeshMaterial3d(masonry.clone())));
+        commands.spawn((Level, Mesh3d(meshes.add(mound(track, tunnel.start, tunnel.len))), MeshMaterial3d(earth.clone())));
+        for at in built.lanterns {
             commands.spawn((
                 Level,
-                PointLight { color: Color::srgb(1.0, 0.82, 0.58), intensity: 3_600_000.0 * dim, range: 26.0, radius: 0.3, ..default() },
-                Transform::from_translation(track.frame(t).pos + Vec3::Y * (TUNNEL_CENTRE + TUNNEL_RADIUS - 1.2)),
+                PointLight { color: Color::srgb(1.0, 0.80, 0.57), intensity: 2_900_000.0 * dim, range: 9.0, radius: 0.14, ..default() },
+                super::glints::Glint { light: Vec3::new(1.0, 0.46, 0.12) * lerp(520_000.0, 900.0, race.daylight.night), radius: 0.2, kart: None },
+                Transform::from_translation(at),
             ));
         }
         // No sky in here: the light that bounces between the walls takes its place
-        let inside = EnvironmentMapLight::hemispherical_gradient(
+        let mut inside = EnvironmentMapLight::hemispherical_gradient(
             images,
-            LinearRgba::rgb(1250.0 * dim, 1040.0 * dim, 780.0 * dim),
-            LinearRgba::rgb(900.0 * dim, 760.0 * dim, 590.0 * dim),
-            LinearRgba::rgb(340.0 * dim, 300.0 * dim, 250.0 * dim),
+            LinearRgba::rgb(46.0 * dim, 34.0 * dim, 26.0 * dim),
+            LinearRgba::rgb(64.0 * dim, 46.0 * dim, 32.0 * dim),
+            LinearRgba::rgb(34.0 * dim, 28.0 * dim, 24.0 * dim),
         );
-        let metres = tunnel.len * track.length;
+        inside.specular_map = images.add(lantern_light(dim));
         let rooms = (metres / 18.0).ceil();
         for k in 0..rooms as usize {
             let f = track.frame(wrap(tunnel.start + tunnel.len * (k as f32 + 0.5) / rooms));
             commands.spawn((
                 Level,
-                LightProbe { falloff: Vec3::new(0.02, 0.02, if k == 0 || k as f32 == rooms - 1.0 { 0.25 } else { 0.0 }) },
+                LightProbe { falloff: Vec3::new(0.02, 0.02, if k == 0 || k as f32 == rooms - 1.0 { 0.12 } else { 0.0 }) },
                 inside.clone(),
-                Transform::from_translation(f.pos + Vec3::Y * 2.4)
+                Transform::from_translation(f.pos + Vec3::Y * 2.6)
                     .looking_to(f.heading, Vec3::Y)
-                    .with_scale(Vec3::new(9.4, 5.4, metres / rooms * 1.45)),
+                    .with_scale(Vec3::new(13.2, 14.2, metres / rooms * 1.45)),
             ));
         }
     }
@@ -109,9 +103,64 @@ pub fn spawn(
     }
 }
 
+/// What polished metal mirrors in a tunnel: a dark vault, a darker road, and a row of lanterns on both sides
+fn lantern_light(dim: f32) -> Image {
+    const N: usize = 32;
+    let look = |d: Vec3| -> Vec3 {
+        let wall = Vec3::new(1.0, 0.68, 0.40) * lerp(26.0, 150.0, smoothstep(-0.25, 0.35, d.y)) * lerp(1.0, 0.35, smoothstep(0.55, 1.0, d.y));
+        let turn = d.z.atan2(d.x) / (PI / 4.0);
+        let off = Vec2::new((turn - turn.round()) * PI / 4.0 * d.with_y(0.0).length(), d.y - 0.36);
+        wall + Vec3::new(1.0, 0.74, 0.42) * 5200.0 * (-off.length_squared() * 130.0).exp()
+    };
+    let mut data: Vec<u8> = vec![];
+    for face in 0..6 {
+        let mut level: Vec<Vec3> = (0..N * N)
+            .map(|i| {
+                let (u, v) = (((i % N) as f32 + 0.5) / N as f32 * 2.0 - 1.0, ((i / N) as f32 + 0.5) / N as f32 * 2.0 - 1.0);
+                let d = match face {
+                    0 => Vec3::new(1.0, -v, -u),
+                    1 => Vec3::new(-1.0, -v, u),
+                    2 => Vec3::new(u, 1.0, v),
+                    3 => Vec3::new(u, -1.0, -v),
+                    4 => Vec3::new(u, -v, 1.0),
+                    _ => Vec3::new(-u, -v, -1.0),
+                };
+                look(d.normalize()) * dim
+            })
+            .collect();
+        let mut n = N;
+        loop {
+            for c in &level {
+                for x in [c.x, c.y, c.z, 1.0] {
+                    data.extend(half(x).to_le_bytes());
+                }
+            }
+            if n == 1 {
+                break;
+            }
+            n /= 2;
+            level = (0..n * n).map(|i| { let (x, y) = (i % n * 2, i / n * 2); (level[y * n * 2 + x] + level[y * n * 2 + x + 1] + level[(y + 1) * n * 2 + x] + level[(y + 1) * n * 2 + x + 1]) / 4.0 }).collect();
+        }
+    }
+    let mut image = Image::new_uninit(Extent3d { width: N as u32, height: N as u32, depth_or_array_layers: 6 }, TextureDimension::D2, TextureFormat::Rgba16Float, RenderAssetUsages::RENDER_WORLD);
+    image.data = Some(data);
+    image.texture_descriptor.mip_level_count = N.ilog2() + 1;
+    image.texture_view_descriptor = Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::Cube), ..default() });
+    image
+}
+
+/// A positive number as a 16-bit float
+fn half(x: f32) -> u16 {
+    if x < 6.2e-5 {
+        return 0;
+    }
+    let bits = x.min(65000.0).to_bits();
+    ((((bits >> 23) as i32 - 112) << 10) as u32 | ((bits >> 13) & 0x3ff)) as u16
+}
+
 /// Light that the walls of the tunnels send back to each other (cd/m2)
 fn bounce(race: &Race) -> Vec3 {
-    Vec3::new(1.0, 0.9, 0.77) * 1000.0 * (1.0 - race.daylight.night * 0.994)
+    Vec3::new(1.0, 0.76, 0.50) * 42.0 * (1.0 - race.daylight.night * 0.994)
 }
 
 /// How hidden from the sky a point of the road is: 0 outside and at the portals, 1 deep in a tunnel
@@ -252,8 +301,8 @@ fn sweep(track: &Track, start: f32, len: f32, step: f32, profile: impl Fn(f32) -
 
 const CONCRETE: Vec4 = Vec4::X;
 
-/// Lining (with its two portals), the grassed mound over it, and the strips of light
-fn tunnel_meshes(track: &Track, start: f32, len: f32) -> (Mesh, Mesh, Mesh) {
+/// The grassed mound over a tunnel
+fn mound(track: &Track, start: f32, len: f32) -> Mesh {
     let arc = |radius: f32| -> Vec<(f32, f32)> {
         // From the foot on the left, over the top, to the foot on the right
         let foot = (TUNNEL_CENTRE / TUNNEL_RADIUS).asin();
@@ -264,84 +313,7 @@ fn tunnel_meshes(track: &Track, start: f32, len: f32) -> (Mesh, Mesh, Mesh) {
             })
             .collect()
     };
-    let inner = arc(TUNNEL_RADIUS);
-    let outer = arc(TUNNEL_RADIUS + 0.9);
-    let mut lining = sweep(track, start, len, 2.0, |f| {
-        let deep = enclosed(track, wrap(start + len * f.clamp(0.001, 0.999)));
-        let wall = Vec4::new(1.0 - deep, deep, 0.0, 0.0);
-        // A low kerb closes the gap between the road and the foot of the walls
-        let edge = track.width() / 2.0 - 0.02;
-        let mut points = vec![(edge, -0.05, wall), (edge, 0.09, wall), (inner[0].0.max(edge + 0.02), 0.09, wall)];
-        points.extend(inner.iter().filter(|p| p.1 > 0.12).map(|(x, y)| (*x, *y, wall)));
-        points.extend([(-inner[0].0.max(edge + 0.02), 0.09, wall), (-edge, 0.09, wall), (-edge, -0.05, wall)]);
-        points
-    })
-    .smooth(0.8);
-    // Arches of dressed stone that carry the vault, every few metres, and a plinth along the walls
-    let metres = len * track.length;
-    let ribs = (metres / 9.0).round().max(1.0) as usize;
-    for k in 0..=ribs {
-        let middle = (metres * k as f32 / ribs as f32).clamp(0.6, metres - 0.6);
-        let half = 0.42;
-        let section = [(-half, 0.0f32), (-half + 0.06, 0.2), (half - 0.06, 0.2), (half, 0.0)];
-        let deep = enclosed(track, wrap(start + middle / track.length));
-        let stone = Vec4::new((1.0 - deep) * 0.2, deep, 5.0, 0.0);
-        let points: Vec<&(f32, f32)> = inner.iter().filter(|p| p.1 > 0.12).collect();
-        let mut rib = Shape::default();
-        let rows: Vec<Vec<u32>> = section
-            .iter()
-            .map(|(along, proud)| {
-                let f = track.frame(wrap(start + (middle + along) / track.length));
-                points
-                    .iter()
-                    .map(|(x, y)| {
-                        let to = Vec2::new(-x, TUNNEL_CENTRE - y).normalize_or(Vec2::NEG_Y) * (proud - 0.02);
-                        rib.vertex(f.pos + f.left * (x + to.x) + Vec3::Y * (y + to.y), Vec3::Y, Vec2::ZERO, stone)
-                    })
-                    .collect()
-            })
-            .collect();
-        for r in 0..rows.len() - 1 {
-            for i in 0..points.len() - 1 {
-                rib.quad(rows[r][i], rows[r + 1][i], rows[r + 1][i + 1], rows[r][i + 1]);
-            }
-        }
-        lining.add(&rib.smooth(0.4), Transform::IDENTITY);
-    }
-    // Portals: a thick frame at each end, standing proud of the mound
-    for (t, dir) in [(start, -1.0f32), (start + len, 1.0)] {
-        let f = track.frame(wrap(t));
-        let ring = |points: &[(f32, f32)], out: f32, s: &mut Shape| -> Vec<u32> {
-            points
-                .iter()
-                .map(|(x, y)| {
-                    let p = f.pos + f.left * *x + Vec3::Y * y.max(-3.5) + f.heading * dir * out;
-                    s.vertex(p, Vec3::Y, Vec2::ZERO, CONCRETE)
-                })
-                .collect()
-        };
-        let mut s = Shape::default();
-        let big: Vec<(f32, f32)> = outer
-            .iter()
-            .map(|(x, y)| if *y > 1.5 { (x * 1.22 + x.signum() * 0.2, y * 1.03 + 0.6) } else { (25.5 * x.signum(), -14.5) })
-            .collect();
-        let small: Vec<(f32, f32)> = inner.iter().map(|(x, y)| (*x, if *y < 0.4 { -0.2 } else { *y })).collect();
-        let rows = [ring(&small, 0.0, &mut s), ring(&small, 1.6, &mut s), ring(&big, 1.6, &mut s), ring(&big, -1.8, &mut s)];
-        for r in 0..3 {
-            for i in 0..small.len() - 1 {
-                let (a, b, c, d) = (rows[r][i], rows[r][i + 1], rows[r + 1][i + 1], rows[r + 1][i]);
-                if dir > 0.0 { s.quad(a, b, c, d) } else { s.quad(a, d, c, b) }
-            }
-        }
-        // The wings stand on a wall that goes down into the slope
-        for side in [-1.0f32, 1.0] {
-            let corner = |x: f32, y: f32, s: &mut Shape| s.vertex(f.pos + f.left * x * side + Vec3::Y * y + f.heading * dir * 1.6, f.heading * dir, Vec2::ZERO, CONCRETE);
-            let (near, far) = (inner[0].0, 25.5);
-            let q = [corner(near, -0.2, &mut s), corner(far, -3.5, &mut s), corner(far, -16.0, &mut s), corner(near, -16.0, &mut s)];
-            if side * dir > 0.0 { s.quad(q[0], q[3], q[2], q[1]) } else { s.quad(q[0], q[1], q[2], q[3]) }
-        }
-        lining.add(&s.smooth(0.5), Transform::IDENTITY);
-    }
+    let outer = arc(TUNNEL_RADIUS + 1.35);
     // Past the portals its flanks widen, and run into the hill
     let mound = sweep(track, start - 1.2 / track.length, len + 2.4 / track.length, 3.0, |f| {
         let deep = smoothstep(4.0, 17.0, f.min(1.0 - f) * len * track.length);
@@ -356,21 +328,7 @@ fn tunnel_meshes(track: &Track, start: f32, len: f32) -> (Mesh, Mesh, Mesh) {
         points
     })
     .with_grid_normals();
-    // Two broken lines of lamps under the vault
-    let mut lamps = Shape::default();
-    let count = (len * track.length / 5.5) as usize;
-    for k in 0..count {
-        let t = wrap(start + len * (k as f32 + 0.5) / count as f32);
-        let f = track.frame(t);
-        for side in [-1.0, 1.0] {
-            let a = PI / 2.0 + side * 0.42;
-            let p = f.pos + f.left * (TUNNEL_RADIUS - 0.12) * a.cos() + Vec3::Y * (TUNNEL_CENTRE + (TUNNEL_RADIUS - 0.12) * a.sin());
-            let rotation = Transform::default().looking_to(f.heading, Vec3::Y).rotation * Quat::from_rotation_z(side * 0.42);
-            lamps.add(&Shape::rounded_box(Vec3::new(0.26, 0.09, 1.7), 0.03), Transform::from_translation(p).with_rotation(rotation));
-        }
-    }
-    let lining = with_outward(lining);
-    (lining.mesh(), mound.mesh(), lamps.mesh())
+    mound.mesh()
 }
 /// The lining is seen from inside and its portals from outside: both faces are drawn
 fn with_outward(s: Shape) -> Shape {

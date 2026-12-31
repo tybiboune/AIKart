@@ -48,7 +48,6 @@ struct Engine {
 enum Wave {
     Sine,
     Triangle,
-    Square,
     Saw,
     Low,
     Band,
@@ -263,7 +262,6 @@ impl Mixer {
                 let x = match note.wave {
                     Wave::Sine => (p.phase * TAU).sin(),
                     Wave::Triangle => 1.0 - 4.0 * (p.phase - 0.5).abs(),
-                    Wave::Square => if p.phase < 0.5 { 0.8 } else { -0.8 },
                     Wave::Saw => p.phase * 2.0 - 1.0,
                     Wave::Low => p.filter.run(n).0,
                     Wave::Band => p.filter.run(n).1 * 1.4,
