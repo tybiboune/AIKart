@@ -121,13 +121,13 @@ fn mountains(p: vec3<f32>, n: vec3<f32>, distance: f32, broad: vec4<f32>) -> Dis
     let line = height + (patches.y - 0.5) * 210.0 - out.normal.z * 110.0;
     // It melts on the spurs and stays in the gullies
     let hollow = (0.5 - h / 80.0) * force * 0.16 * (1.0 - winter);
-    let hold = smoothstep(mix(0.31, 0.52, winter), mix(0.20, 0.41, winter), slope - hollow - smoothstep(660.0, 1250.0, line) * 0.13 + (grain.y - 0.5) * 0.16 + (beds.x - 0.5) * 0.12 + (crag - 0.5) * 0.42);
+    let hold = smoothstep(mix(0.26, 0.52, winter), mix(0.15, 0.41, winter), slope - hollow - smoothstep(660.0, 1250.0, line) * 0.13 + (grain.y - 0.5) * 0.16 + (beds.x - 0.5) * 0.12 + (crag - 0.5) * 0.60);
     var snow = smoothstep(mix(700.0, 640.0, winter), mix(980.0, 860.0, winter), line) * hold;
     // In winter it lies everywhere but on the walls, and powders the woods
     snow = max(snow, winter * smoothstep(0.50, 0.34, slope + (grain.y - 0.5) * 0.18 + (beds.x - 0.5) * 0.12) * mix(1.0, 0.34 + 0.3 * grain.z, wooded));
     color = mix(color, mix(vec3(0.66, 0.70, 0.77), vec3(0.80, 0.84, 0.90), winter), snow);
     // Kilometres of air turn everything towards the blue
-    out.color = mix(color, vec3(0.42, 0.52, 0.66), (1.0 - exp(-distance / 8500.0)) * mix(0.85, 0.4, snow));
+    out.color = mix(color, vec3(0.42, 0.52, 0.66), (1.0 - exp(-distance / 5200.0)) * mix(0.85, 0.62, snow));
     return out;
 }
 
@@ -140,10 +140,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let mip = exp2(view.mip_bias);
 
     // Projection: from above, or from the side that faces the surface on steep parts
-    // The three projections melt into each other: which one a pixel takes is drawn at random, by its slope
+    // Where two projections meet, the border wanders along a noise like a crack of the stone, with a thin
+    // dither on it: drawn at random over a wide band, the dark hollows of one show as dots in the other
     let an = abs(n);
-    let share = pow(an, vec3(4.0)) * vec3(1.0, 0.75, 1.0);
-    let draw = fract(52.9829189 * fract(dot(in.position.xy, vec2(0.06711056, 0.00583715))) + f32(globals.frame_count % 32u) * 0.61803399) * (share.x + share.y + share.z);
+    let share = pow(an, vec3(6.0)) * vec3(1.0, 0.65, 1.0);
+    let border = textureSample(noise_map, noise_sampler, p.xz / 5.3 + p.y * vec2(0.151, 0.107));
+    let scatter = fract(52.9829189 * fract(dot(in.position.xy, vec2(0.06711056, 0.00583715))) + f32(globals.frame_count % 32u) * 0.61803399);
+    let draw = saturate(smoothstep(0.28, 0.72, border.x * 0.6 + border.y * 0.4) + (scatter - 0.5) * 0.09) * 0.999 * (share.x + share.y + share.z);
     var uv = p.xz;
     var side = 0u;
     if draw > share.y {
@@ -175,16 +178,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         for (var k = 1u; k < 4u; k++) { if weights[k] > weights[most] { most = k; } }
         let kind = settings.layers[most];
         thick = 0.05;
-        if kind == 3u { thick = 0.30; }
-        if kind == 17u || kind == 19u { thick = 0.24; }
+        if kind == 3u { thick = 0.17; }
+        if kind == 17u || kind == 19u { thick = 0.13; }
         if kind == 9u { thick = 0.09; }
         if kind == 0u || kind == 1u { thick = 0.04; }
         thick *= smoothstep(38.0, 20.0, distance) * (1.0 - settings.climate.ground.y * 0.6);
         let eye = normalize(view.world_position - p);
+        // Along the surface the relief would be drawn out into streaks and full of holes
+        thick *= smoothstep(0.06, 0.42, dot(eye, n));
         let sun = settings.climate.sun;
         let s = settings.scale[most];
         // How far the point seen slides along the surface, from the top of the relief to its bottom
-        let slide = (eye / max(dot(eye, n), 0.20) - n) * thick;
+        let slide = (eye / max(dot(eye, n), 0.34) - n) * thick;
         let light = (sun.xyz / max(dot(sun.xyz, n), 0.22) - n) * thick;
         var run = slide.xz;
         var slant_ = light.xz;
@@ -277,7 +282,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         var tint = mix(vec3(0.94, 0.97, 1.03), vec3(1.26, 1.10, 0.86), smoothstep(0.35, 0.7, beds.x));
         tint *= mix(0.86, 1.16, beds.y);
         tint *= 1.0 - 0.24 * smoothstep(0.56, 0.78, runs.z) * smoothstep(0.85, 0.5, n.y);
+        // Cracks are deep and dark, and a pale stone never burns white in the sun
+        tint *= mix(0.50, 1.10, smoothstep(0.18, 0.56, color.a));
+        // Close by, the grain of the stone itself
+        let close_ = smoothstep(24.0, 8.0, distance);
+        if close_ > 0.0 {
+            let s = settings.scale.w * 4.3;
+            let grit = textureSampleGrad(albedo_maps, albedo_sampler, uv * s + 0.37, 12u, gx * s, gy * s).a;
+            tint *= mix(1.0, mix(0.66, 1.20, smoothstep(0.25, 0.70, grit)), close_ * 0.85);
+        }
         albedo *= mix(vec3(1.0), tint * settings.rock.rgb, raw.w);
+        let pale = dot(albedo, vec3(0.3, 0.6, 0.1));
+        albedo /= 1.0 + max(pale - 0.30, 0.0) * 1.5 * raw.w;
     }
     // The bank of a lake: dark soaked mud at the edge of the water, then a ragged beach of silt where the grass gives up
     let above = p.y - WATER + (fine.x - 0.5) * 0.55 + (color.a - 0.5) * 0.30;

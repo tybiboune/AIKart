@@ -114,6 +114,15 @@ pub fn hour(race: &Race, passages: &[(f32, f32)]) -> Daylight {
             daylight = Daylight { azimuth: daylight.azimuth, ..hour };
         }
     }
+    // The moon hangs low at the end of the village street, just beside the road
+    if daylight.night > 0.5 {
+        let track = &race.world.track;
+        if let Some(street) = track.streets.first() {
+            let heading = track.frame(aikart_sim::track::wrap(street.start + street.len * 0.45)).heading;
+            daylight.azimuth = heading.x.atan2(heading.z) - 0.30;
+            daylight.elevation = 21.0f32.to_radians();
+        }
+    }
     daylight
 }
 
@@ -230,12 +239,13 @@ pub fn follow_weather(
     // Mist hides the sky as a cloud would, but lets the disc of the sun through
     let mist = s.fog * (1.0 - s.rain) * (1.0 - s.storm) * (1.0 - s.snow);
     let through = (1.0 - 0.42 * mist * mist) * lerp(1.0, lerp(lerp(0.045, 0.012, s.snow), 0.085, thunder * (1.0 - daylight.night)), overcast);
-    // By night the same light plays the moon
+    // By night the same light plays the moon, that shines through the breaks even when it rains
+    let through = lerp(through, lerp(0.36, 0.17, overcast), daylight.night);
     let strength = lerp(1.0, 2.8e-4, daylight.night);
     sun.0.illuminance = lux::RAW_SUNLIGHT * through * strength;
     sun.0.color = if daylight.night > 0.5 { Color::srgb(0.72, 0.82, 1.0) } else {
         // The gold of a long afternoon, that the snow keeps white
-        let gold = Vec3::new(1.12, 0.97, 0.78).lerp(Vec3::new(1.04, 1.0, 0.95), w.snow_cover.max(overcast));
+        let gold = Vec3::new(1.10, 0.98, 0.84).lerp(Vec3::new(1.04, 1.0, 0.95), w.snow_cover.max(overcast));
         Color::linear_rgb(gold.x, gold.y, gold.z)
     };
     // Under a covered sky the light comes from everywhere; by night the stars leave a faint glow
@@ -276,7 +286,8 @@ pub fn follow_weather(
     let gilded = mist * (1.0 - overcast) * (1.0 - daylight.night);
     let grey = grey * lerp(1.0, 9.0, gilded) * Vec3::ONE.lerp(Vec3::new(1.05, 0.99, 0.90), gilded);
     let spread = Vec3::new(1.0, 0.68, 0.36) * 17_000.0 * gilded * height.powf(0.35);
-    let veiled = overcast.max(smoothstep(0.0, 0.85, mist) * 0.97);
+    // A night sky is never closed: the moon and the stars show between the clouds
+    let veiled = overcast.max(smoothstep(0.0, 0.85, mist) * 0.97) * lerp(1.0, 0.46, daylight.night);
     // Heavy snow clouds: slate decks with cold gaps, as in a storm
     let gale = s.snow * smoothstep(0.02, 0.30, s.storm) * (1.0 - daylight.night);
     let sky = clear.lerp(grey, veiled) * Vec3::ONE.lerp(Vec3::new(1.02, 1.12, 1.24), gale);
@@ -287,10 +298,10 @@ pub fn follow_weather(
     let veil = grey * Vec3::ONE.lerp(Vec3::new(0.30, 0.38, 0.52), thunder) * Vec3::ONE.lerp(cold, s.snow);
     for (_, material) in clouds.iter_mut() {
         material.settings = CloudSettings {
-            layer: Vec4::new(lerp(0.4, 0.86, s.cloud.max(mist * 0.9)) + veiled * 0.12, (0.0075 + s.storm * 0.006) * (1.0 - 0.96 * smoothstep(0.2, 0.9, mist)), 1500.0 - s.rain * 500.0, lerp(2500.0, 1900.0, overcast) + s.storm * 1800.0),
+            layer: Vec4::new((lerp(0.4, 0.86, s.cloud.max(mist * 0.9)) + veiled * 0.12) * lerp(1.0, 0.66, daylight.night), (0.0075 + s.storm * 0.006) * (1.0 - 0.96 * smoothstep(0.2, 0.9, mist)), 1500.0 - s.rain * 500.0, lerp(2500.0, 1900.0, overcast) + s.storm * 1800.0),
             drift: Vec4::new(drift.x, drift.y, s.rain.max(s.storm), w.flash * lerp(1_000.0, 3.5, daylight.night)),
             ambient: sky.extend(0.4 * (1.0 - veiled)),
-            sun: (radiance.lerp(Vec3::splat(radiance.element_sum() / 3.0) * 0.05, veiled) * lerp(1.0, 0.45, daylight.night)).extend(lerp(lerp(50.0, 28.0, overcast.max(daylight.night)), 10.0, gilded).round()),
+            sun: (radiance.lerp(Vec3::splat(radiance.element_sum() / 3.0) * 0.05, veiled) * lerp(1.0, 0.22, daylight.night)).extend(lerp(lerp(50.0, 28.0, overcast.max(daylight.night)), 10.0, gilded).round()),
             night: Vec4::new(daylight.night, veiled, look.filter * (1.0 - veiled) * (1.0 - daylight.night), (thunder * overcast * (1.0 - daylight.night)).max(gale)),
             mist: spread.extend(gilded),
             haze: veil.extend(overcast * s.rain.max(s.snow) * (1.0 - thunder) * (1.0 - daylight.night)),

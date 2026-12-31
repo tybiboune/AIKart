@@ -878,7 +878,7 @@ pub fn spawn(
     if !passages.is_empty() {
         let metres: f32 = passages.iter().map(|p| p.1).sum();
         let draw = beside(track, &passages, SHOULDER_WIDTH + 0.5, 22.0);
-        for _ in 0..(metres * if winter { 1.5 } else { 26.0 }) as usize {
+        for _ in 0..(metres * if winter { 0.0 } else { 26.0 }) as usize {
             let p = draw(&mut rng);
             // In drifts, that leave the dead leaves bare between them
             let drift = smoothstep(-0.12, 0.16, fbm(p.x / 5.5, p.y / 5.5, seed + 61, 3));
@@ -892,7 +892,8 @@ pub fn spawn(
         if track.closest(c.x, c.z).1 > half + 36.0 || feet.len() > 7000 {
             continue;
         }
-        for _ in 0..if winter { 1 } else { 5 } {
+        // Under the snow nothing is left of the ferns
+        for _ in 0..if winter { 0 } else { 5 } {
             let (a, r) = (rng.f() * TAU, rng.range(0.9, 4.6));
             let (x, z) = (c.x + a.cos() * r, c.z + a.sin() * r);
             if track.closest(x, z).1 < half + SHOULDER_WIDTH + 1.0 || !rng.chance(0.25 + 0.75 * canopy.at(x, z)) {

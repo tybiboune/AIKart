@@ -105,7 +105,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // Older cracks were sealed with tar: black, smooth, wandering ribbons
     let seal = smoothstep(0.0050, 0.0034, crack_line) * smoothstep(0.50, 0.40, broad.z) * (1.0 - in.color.r);
     color = mix(color, vec3(0.016, 0.016, 0.018), seal * 0.85);
-    rough = mix(rough, 0.30, seal * 0.8);
+    rough = mix(rough, 0.62, seal * 0.8);
     // Years of sun and wheels: the bitumen greys in broad stains
     color *= mix(0.80, 1.26, smoothstep(0.30, 0.70, broad.x * 0.65 + fine.y * 0.35));
 
@@ -335,12 +335,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let above = mix(rainy, storm_sky(up, broad_, textureSampleLevel(noise_map, noise_sampler, at * 3.0, 1.0), climate.sun.xyz), thunder);
             // Low above the horizon stand the slopes and the trees: they hide the sky from the road ahead
             let around = textureSampleLevel(noise_map, noise_sampler, vec2(atan2(up.x, up.z) * 0.6366198, 0.37), 2.0).x;
-            let open = smoothstep(0.12, 0.30, up.y + (around - 0.5) * 0.34 + (grain.y - 0.5) * 0.05);
-            let seen = mix(vec3(0.13, 0.155, 0.13), above, open);
+            let open = smoothstep(0.05, 0.22, up.y + (around - 0.5) * 0.34 + (grain.y - 0.5) * 0.05);
+            let seen = mix(vec3(0.25, 0.29, 0.27), above, open);
             let facing = 1.0 - saturate(dot(wavy, eye));
             // The film keeps some of the sky right up to the wheels
             let mirror = 0.055 + 0.945 * facing * facing * facing * facing;
-            let flood = mix(0.16 + patches * 0.42, 1.05, film) * (1.0 - on_kerb * 0.7) * (1.0 - paint * wear * 0.5);
+            let flood = mix(0.30 + patches * 0.50, 1.05, film) * (1.0 - on_kerb * 0.7) * (1.0 - paint * wear * 0.5);
             let grey = 2100.0 * pow(max(climate.sun.y, 0.02), 0.7);
             pbr_input.material.emissive += vec4(seen * grey * mirror * flood * shine * gloom * (1.0 - deep) * view.exposure, 0.0);
         }

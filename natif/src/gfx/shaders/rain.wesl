@@ -42,13 +42,13 @@ fn vertex(in: Drop) -> Out {
     let relative = velocity - settings.speed.xyz * 0.24;
     let to = centre - eye;
     let distance = max(length(to), 0.01);
-    // In a gale the flakes draw lines too
+    // Flakes draw short lines at speed, long ones in a gale: never round dots
     let gale = snow * smoothstep(4.0, 9.0, length(settings.wind.xyz));
-    let streak = relative * mix(0.024, 0.007 + 0.011 * gale, snow);
+    let streak = relative * mix(0.024, 0.013 + 0.010 * gale, snow);
     let along = normalize(relative);
     let across = normalize(cross(along, to / distance));
     // Flakes of every size, a few big ones made of many
-    let grown = 0.012 + 0.008 * gale + 0.034 * pow(fract(in.random.y * 13.7 + in.random.z * 5.3), 3.0);
+    let grown = 0.012 + 0.008 * gale + 0.022 * pow(fract(in.random.y * 13.7 + in.random.z * 5.3), 3.0);
     let thin = max(mix(0.0030, grown, snow), distance * mix(0.00062, 0.0011, snow));
     let half = max(length(streak) * 0.5, thin);
     let world = centre + along * in.position.y * half + across * in.position.x * thin;

@@ -108,7 +108,7 @@ pub fn spawn(mut commands: Commands, script: Res<crate::capture::Script>, canvas
         ),
         (
             TemporalAntiAliasing::default(),
-            MotionBlur { shutter_angle: 0.032, samples: 7 },
+            MotionBlur { shutter_angle: 0.022, samples: 7 },
             Bloom { intensity: 0.12, ..Bloom::NATURAL },
             Tonemapping::AgX,
             DebandDither::Enabled,
@@ -240,6 +240,19 @@ pub fn chase(
     let mut eye = chase.position - chase.heading * distance + Vec3::Y * (height + chase.bob.x) - across * chase.look * 0.35 + across * tremor.x + Vec3::Y * tremor.y;
     let floor = world.terrain.ground(&world.track, eye.x, eye.z) + 0.7;
     eye.y = eye.y.max(floor);
+    // Under a vault, and just outside its gates, the eye stays between the walls whatever way the kart is thrown
+    let track = &world.track;
+    let (t, d) = track.closest(eye.x, eye.z);
+    let margin = 3.5 / track.length;
+    let middle = track.road_point(t, 0.0);
+    if [-margin, 0.0, margin].iter().any(|m| track.in_tunnel((t + m).rem_euclid(1.0))) && (eye.y - middle.y).abs() < 7.0 {
+        let room = track.width() / 2.0 + 0.7;
+        if d > room {
+            let side = (eye - middle).with_y(0.0).normalize_or(across);
+            eye = (middle + side * room).with_y(eye.y);
+        }
+        eye.y = eye.y.min(middle.y + 3.6);
+    }
     let target = chase.position + chase.heading * (3.2 + pace * 1.5) + Vec3::Y * (1.0 + chase.bob.x * 0.6) + across * chase.look * 0.75 + across * tremor.y * 0.6;
     **at = Transform::from_translation(eye).looking_at(target, Vec3::Y);
     at.rotate_local_z(chase.roll);

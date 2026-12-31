@@ -16,7 +16,7 @@ const TILE: usize = 60;
 
 /// Colour of the rock: pale and warm on the island
 pub fn rock_tint(track: &Track) -> Vec4 {
-    if track.land.is_some() || track.spec.number == 5 { Vec4::new(1.06, 1.0, 0.92, 1.0) } else { Vec4::ONE }
+    if track.land.is_some() || track.spec.number == 5 { Vec4::new(0.97, 0.99, 1.02, 1.0) } else { Vec4::ONE }
 }
 /// The rock of the country: limestone on the island, granite elsewhere
 pub fn rock_layer(track: &Track) -> Layer {

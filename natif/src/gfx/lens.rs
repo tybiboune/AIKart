@@ -220,7 +220,7 @@ pub fn update(
     let Some(race) = race else { return };
     let (at, projection, lens) = &mut *camera;
     // By night the eye needs what little light there is in the shadows
-    let grade = Vec4::new(lerp(look.contrast, 1.0 + (look.contrast - 1.0) * 1.05, race.daylight.night), lerp(0.012, 0.006, race.daylight.night), 0.0, 0.0);
+    let grade = Vec4::new(lerp(look.contrast, 1.0 + (look.contrast - 1.0) * 1.05, race.daylight.night), lerp(0.032, 0.009, race.daylight.night), 0.0, 0.0);
     let world = &race.world;
     let eye = at.translation;
     let (t, d) = world.track.closest(eye.x, eye.z);

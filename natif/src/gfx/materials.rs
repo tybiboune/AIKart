@@ -211,7 +211,7 @@ impl Weathered for FoliageMaterial {
 #[derive(ShaderType, Clone, Copy, Debug)]
 pub struct CarSettings {
     pub climate: Climate,
-    /// x: 0 lacquer, 1 chrome, 2 gold; y: 1 under a vault; z: light the gold gives by itself (cd/m2)
+    /// x: 0 lacquer, 1 chrome, 2 gold, 3 glass, 4 rubber and matt parts; y: 1 under a vault; z: light the gold gives by itself (cd/m2)
     pub options: Vec4,
 }
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
@@ -242,15 +242,18 @@ pub struct Shine {
     pub lacquer: Handle<CarMaterial>,
     pub chrome: Handle<CarMaterial>,
     pub gold: Handle<CarMaterial>,
+    pub glass: Handle<CarMaterial>,
+    pub rubber: Handle<CarMaterial>,
 }
 impl FromWorld for Shine {
     fn from_world(world: &mut World) -> Self {
         let noise = world.resource::<super::Library>().noise.clone();
         let mut materials = world.resource_mut::<Assets<CarMaterial>>();
         let mut kind = |x: f32| {
-            materials.add(CarMaterial { base: StandardMaterial::default(), extension: Car { noise: noise.clone(), settings: CarSettings { climate: Climate::default(), options: Vec4::new(x, 0.0, 0.0, 0.0) } } })
+            let base = if x == 3.0 { StandardMaterial { alpha_mode: AlphaMode::Blend, ..default() } } else { StandardMaterial::default() };
+            materials.add(CarMaterial { base, extension: Car { noise: noise.clone(), settings: CarSettings { climate: Climate::default(), options: Vec4::new(x, 0.0, 0.0, 0.0) } } })
         };
-        Self { lacquer: kind(0.0), chrome: kind(1.0), gold: kind(2.0) }
+        Self { lacquer: kind(0.0), chrome: kind(1.0), gold: kind(2.0), glass: kind(3.0), rubber: kind(4.0) }
     }
 }
 

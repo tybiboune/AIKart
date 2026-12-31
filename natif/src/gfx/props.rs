@@ -101,7 +101,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, shine: &super::materials::Shi
                 1 => Vec3::new(a, c, b),
                 _ => Vec3::new(a, b, c),
             };
-            frame.add(&Shape::tube(&[edge(-0.44), edge(0.44)], |_| 0.019, 8), Transform::IDENTITY);
+            frame.add(&Shape::tube(&[edge(-0.44), edge(0.44)], |_| 0.026, 8), Transform::IDENTITY);
         }
     }
     let (frame, question) = (meshes.add(frame.mesh()), meshes.add(question().mesh()));
@@ -114,7 +114,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, shine: &super::materials::Shi
     }
 
     // Boost pads: a dark plate set in the road, with chevrons that light up one after the other
-    let plate = materials.add(StandardMaterial { base_color: Color::srgb(0.05, 0.055, 0.065), metallic: 0.7, perceptual_roughness: 0.32, ..default() });
+    let plate = materials.add(StandardMaterial { perceptual_roughness: 0.46, reflectance: 0.45, ..default() });
     let (w, l) = (PAD.0, PAD.1);
     let on_road = |t: f32, lateral: f32, lift: f32| {
         let f = track.frame(t);
@@ -124,13 +124,36 @@ pub fn spawn(commands: &mut Commands, race: &Race, shine: &super::materials::Shi
     };
     for pad in &features.pads {
         let middle = on_road(pad.t + l * 0.5 / track.length, pad.lateral, -0.022);
-        commands.spawn((Level, Mesh3d(meshes.add(Shape::rounded_box(Vec3::new(w, 0.07, l), 0.03).mesh())), MeshMaterial3d(plate.clone()), middle));
+        // A steel plate worn by the wheels: a bright frame with its bolts, ridges for the grip, grooves for the lamps
+        let mut sheet = Shape::rounded_box(Vec3::new(w, 0.07, l), 0.03).tinted(grey(0.050));
+        for s in [1.0f32, -1.0] {
+            sheet.add(&Shape::rounded_box(Vec3::new(0.09, 0.020, l), 0.008).tinted(grey(0.30)), Transform::from_xyz(s * (w / 2.0 - 0.06), 0.036, 0.0));
+            sheet.add(&Shape::rounded_box(Vec3::new(w, 0.020, 0.09), 0.008).tinted(grey(0.30)), Transform::from_xyz(0.0, 0.036, s * (l / 2.0 - 0.06)));
+            for k in 0..9 {
+                let z = (k as f32 / 8.0 - 0.5) * (l - 0.2);
+                sheet.add(&Shape::sphere(0.022, 8).tinted(grey(0.42)), Transform::from_xyz(s * (w / 2.0 - 0.06), 0.044, z).with_scale(Vec3::new(1.0, 0.5, 1.0)));
+            }
+        }
+        let rows = (l / 0.13) as i32;
+        for i in 0..rows {
+            let columns = 22;
+            for j in 0..columns {
+                let (x, z) = (((j as f32 + 0.5) / columns as f32 - 0.5) * (w - 0.34), ((i as f32 + 0.5) / rows as f32 - 0.5) * (l - 0.34));
+                let turn = if (i + j) % 2 == 0 { 0.785 } else { -0.785 };
+                let worn = 0.085 + 0.10 * aikart_sim::noise::fbm(x * 1.7, z * 0.9, 41, 2).max(0.0);
+                sheet.add(&Shape::rounded_box(Vec3::new(0.018, 0.012, 0.085), 0.004).tinted(grey(worn)), Transform::from_xyz(x, 0.036, z).with_rotation(Quat::from_rotation_y(turn)));
+            }
+        }
+        commands.spawn((Level, Mesh3d(meshes.add(sheet.mesh())), MeshMaterial3d(plate.clone()), middle));
         for k in 0..3 {
             let mut arrow = Shape::default();
             for s in [1.0f32, -1.0] {
-                arrow.add(&Shape::rounded_box(Vec3::new(w * 0.44, 0.03, l * 0.13), 0.012), Transform::from_xyz(s * w * 0.19, 0.0, 0.0).with_rotation(Quat::from_rotation_y(s * 0.55)));
+                // Three tubes of light side by side, the first one the widest
+                for (row, thick) in [(0.0f32, 0.17f32), (-0.20, 0.085), (-0.33, 0.045)] {
+                    arrow.add(&Shape::rounded_box(Vec3::new(w * 0.41, 0.022, thick), 0.010), Transform::from_xyz(s * w * 0.172, 0.0, row).with_rotation(Quat::from_rotation_y(s * 0.55)));
+                }
             }
-            let own = materials.add(StandardMaterial { emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, base_color: Color::srgb(1.0, 0.55, 0.1), ..default() });
+            let own = materials.add(StandardMaterial { emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, base_color: Color::srgb(0.55, 0.20, 0.03), perceptual_roughness: 0.3, ..default() });
             let at = middle * Transform::from_xyz(0.0, 0.045, l * (k as f32 * 0.29 - 0.27));
             commands.spawn((Level, Chevron(k as f32), Mesh3d(meshes.add(arrow.mesh())), MeshMaterial3d(own), at, NotShadowCaster));
         }
@@ -174,13 +197,24 @@ impl FromWorld for Arsenal {
     fn from_world(world: &mut World) -> Self {
         // Puddle of oil: a flat drop with an irregular edge
         let mut slick = Shape::default();
-        let centre = slick.vertex(Vec3::Y * 0.03, Vec3::Y, Vec2::ZERO, Vec4::ONE);
+        // Dark in the middle, a film with the colours of oil around, then nothing: the edge melts into the road
+        let film = |k: usize, r: usize| {
+            let a = k as f32 / 40.0 * TAU;
+            let hue = (a * 2.0 + r as f32 * 1.9).sin() * 0.5 + 0.5;
+            let c = Vec3::new(0.050, 0.018, 0.062).lerp(Vec3::new(0.012, 0.050, 0.046), hue);
+            match r {
+                0 => Vec4::new(0.008, 0.007, 0.010, 0.97),
+                1 => (c * 0.8).extend(0.93),
+                _ => c.extend(0.0),
+            }
+        };
+        let centre = slick.vertex(Vec3::ZERO, Vec3::Y, Vec2::ZERO, Vec4::new(0.006, 0.005, 0.008, 0.98));
         let edge = |k: usize, f: f32| {
             let a = k as f32 / 40.0 * TAU;
             let r = 1.05 + (a * 3.0).sin() * 0.13 + (a * 5.0 + 1.0).sin() * 0.09;
-            Vec3::new(a.sin() * r * f, 0.03 * (1.0 - f.powi(6)), a.cos() * r * f)
+            Vec3::new(a.sin() * r * f, 0.0, a.cos() * r * f)
         };
-        let rings: Vec<Vec<u32>> = [0.6, 0.88, 1.0].iter().map(|f| (0..40).map(|k| slick.vertex(edge(k, *f), Vec3::Y, Vec2::ZERO, Vec4::ONE)).collect()).collect();
+        let rings: Vec<Vec<u32>> = [0.62, 0.90, 1.04].iter().enumerate().map(|(r, f)| (0..40).map(|k| slick.vertex(edge(k, *f), Vec3::Y, Vec2::ZERO, film(k, r))).collect()).collect();
         for k in 0..40 {
             let n = (k + 1) % 40;
             slick.triangle(centre, rings[0][k], rings[0][n]);
@@ -202,7 +236,7 @@ impl FromWorld for Arsenal {
         Self {
             slick,
             missile,
-            oil: materials.add(StandardMaterial { base_color: Color::srgb(0.035, 0.03, 0.045), perceptual_roughness: 0.07, reflectance: 0.8, clearcoat: 1.0, clearcoat_perceptual_roughness: 0.02, ..default() }),
+            oil: materials.add(StandardMaterial { perceptual_roughness: 0.09, reflectance: 0.42, alpha_mode: AlphaMode::Blend, depth_bias: 80.0, ..default() }),
             shell: materials.add(StandardMaterial { perceptual_roughness: 0.3, clearcoat: 1.0, clearcoat_perceptual_roughness: 0.08, ..default() }),
         }
     }
@@ -243,9 +277,9 @@ pub fn animate(
     }
     for (chevron, material) in &chevrons {
         if let Some(m) = materials.get_mut(&material.0) {
-            let glow = (1.0 - (now * 1.7 - chevron.0 * 0.22).rem_euclid(1.0)).powi(3) * 15_000.0 + 900.0;
+            let glow = (1.0 - (now * 1.7 - chevron.0 * 0.22).rem_euclid(1.0)).powi(3) * 34_000.0 + 9_000.0;
             let glow = glow * (1.0 - race.daylight.night * 0.9975);
-            m.into_inner().emissive = LinearRgba::rgb(glow, glow * 0.34, glow * 0.03);
+            m.into_inner().emissive = LinearRgba::rgb(glow, glow * 0.30, glow * 0.025);
         }
     }
     let mut seen = vec![];

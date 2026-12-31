@@ -252,7 +252,22 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // As with a filter on the lens, the open sky gets deeper with height while the clouds stay bright
     alpha += settings.night.z * smoothstep(0.0, 0.45, dir.y) * (1.0 - alpha);
     // A night is not black: deep blue, a little lighter towards the horizon
-    light += vec3(0.055, 0.115, 0.36) * settings.night.x * (0.55 + 0.9 * pow(1.0 - saturate(dir.y), 4.0)) * mix(1.0, 0.45, settings.night.y);
-    light += stars(dir) * settings.night.x * (1.0 - alpha) * smoothstep(0.02, 0.25, dir.y);
+    if settings.night.x > 0.0 {
+        let night = settings.night.x;
+        light += vec3(0.050, 0.110, 0.40) * night * (0.50 + 1.1 * pow(1.0 - saturate(dir.y), 4.0)) * mix(1.0, 0.75, settings.night.y);
+        light += stars(dir) * night * (1.0 - alpha) * smoothstep(0.02, 0.20, dir.y) * 1.5;
+        // The moon: a disc larger than life with its seas, a halo in the damp air, and silver on the clouds around it
+        let near = max(c, 0.0);
+        let across = normalize(cross(sun, vec3(0.0, 1.0, 0.0)));
+        let on = vec2(dot(dir, across), dot(dir, cross(across, sun))) / 0.0165;
+        let r = length(on);
+        let seas = textureSampleLevel(noise_map, shape_sampler, on * 0.055 + vec2(0.31, 0.62), 0.0);
+        let disc = smoothstep(1.0, 0.90, r) * step(0.0, c);
+        let face = mix(0.42, 1.0, smoothstep(0.36, 0.60, seas.x * 0.7 + seas.y * 0.3)) * (1.0 - 0.25 * r * r);
+        let mask = 1.0 - alpha * 0.82;
+        light += vec3(0.96, 0.98, 1.0) * 9.0 * disc * face * mask * night;
+        light += vec3(0.42, 0.62, 1.10) * (0.85 * pow(near, 260.0) + 0.42 * pow(near, 26.0) + 0.10 * pow(near, 5.0)) * (0.45 + 0.9 * alpha) * night;
+        alpha = max(alpha, disc * night);
+    }
     return vec4(light * view.exposure, alpha);
 }

@@ -45,6 +45,15 @@ fn value2(p: vec2<f32>) -> f32 {
     return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x), mix(hash21(i + vec2(0.0, 1.0)), hash21(i + 1.0), u.x), u.y);
 }
 
+/// One level of detail gives way to the next. The grid of the engine is always the same and shows on the leaves:
+/// here the draw changes with every picture, and the smoothing over time turns it into a true transparency
+fn melt(at: vec2<f32>, dither: i32) {
+    if dither == 0 { return; }
+    if dither <= -16 || dither >= 16 { discard; }
+    let draw = i32(16.0 * fract(52.9829189 * fract(dot(floor(at), vec2(0.06711056, 0.00583715))) + f32(globals.frame_count % 32u) * 0.61803399));
+    if (dither >= 0 && dither + draw >= 16) || (dither < 0 && 1 + dither + draw <= 0) { discard; }
+}
+
 fn sway(world: vec3<f32>, origin: vec3<f32>, data: vec4<f32>, time: f32) -> vec3<f32> {
     // Distant trees melted together stand still
     if abs(data.a) > 1.5 { return world; }
@@ -105,7 +114,7 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
 @if(VISIBILITY_RANGE_DITHER)
-    pbr_functions::visibility_range_dither(in.position, in.visibility_range_dither);
+    melt(in.position.xy, in.visibility_range_dither);
     let texel = textureSampleBias(color_map, color_sampler, in.uv, view.mip_bias - 0.4);
 @if(!PREPASS_PIPELINE || DEFERRED_PREPASS) {
     // A spray seen on its edge is a smear of stretched leaves: it melts away, and lets the sky through the crown
@@ -196,7 +205,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let white = select(0.0, smoothstep(0.35, 0.75, min(texel.r, texel.b)), settings.tint.w < -0.5);
     if settings.tint.w < 0.5 {
         color *= mix(mix(vec3(1.0), vec3(1.18, 1.03, 0.72), warm * warm * 0.7), vec3(1.0), white);
-        color *= mix(0.82, 1.12, in.color.g);
+        color *= mix(0.94, 1.12, in.color.g);
+        // Under a closed sky the light comes from everywhere and goes through the crown: it is never a black mass
+        color *= 1.0 + 0.75 * (1.0 - climate.sun.w) * (1.0 - climate.wind.w) * (1.0 - climate.ground.y);
     }
     // The greens of a real wood lean towards olive
     if settings.tint.w < 0.35 && settings.tint.w > -0.5 {
@@ -235,7 +246,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // No mirror on the face that the light crosses: seen edge-on it would turn grey
     pbr_input.material.reflectance = vec3(select(0.22, mix(0.12, 0.0, behind), settings.tint.w < 0.5));
     pbr_input.material.flags = pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE | pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
-    pbr_input.diffuse_occlusion = vec3(mix(surface.a, 1.0, 0.25) * mix(0.80, 1.0, in.color.g));
+    pbr_input.diffuse_occlusion = vec3(mix(surface.a, 1.0, 0.25) * mix(0.92, 1.0, in.color.g));
     pbr_input.specular_occlusion = surface.a * mix(0.05, 0.32, in.color.g) * (1.0 - behind * 0.9);
 @if(PREPASS_PIPELINE)
     return deferred_output(in, pbr_input);

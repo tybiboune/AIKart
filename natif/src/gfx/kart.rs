@@ -141,7 +141,32 @@ impl Model {
             self.wheels.push(Wheel { at: v(side * x, radius, z), radius, width, camber: camber * side, front: z > 0.0 });
             let (tyre, rim, metal, dark) = wheel_shapes(radius, width, knobbly);
             let face = Transform::from_scale(v(side, 1.0, 1.0));
-            self.put(Finish::Rubber, bone, tyre.moved(face), BLACK);
+            self.put(Finish::Rubber, bone, tyre.moved(face), Vec4::new(0.056, 0.054, 0.053, 1.0));
+            // The painted band on the sidewall, broken like a worn stencil
+            if !knobbly {
+                let rim = radius * 0.64;
+                let at = |f: f32| rim + (radius - rim) * f;
+                let h = width / 2.0;
+                let mut band = Shape::default();
+                for k in 0..3 {
+                    let arc: Vec<Vec<Vec3>> = [(1.004, 0.53), (1.008, 0.62), (0.994, 0.71)]
+                        .iter()
+                        .map(|&(x, f)| {
+                            (0..=14)
+                                .map(|i| {
+                                    let a = (k as f32 + i as f32 / 14.0 * 0.80) / 3.0 * TAU;
+                                    v(h * x, at(f) * a.cos(), at(f) * a.sin())
+                                })
+                                .collect()
+                        })
+                        .collect();
+                    let one = Shape::grid(&arc, false).smooth(1.0);
+                    band.add(&one.clone().flipped(), Transform::IDENTITY);
+                    band.add(&one, Transform::IDENTITY);
+                }
+                band.vertices.iter_mut().for_each(|p| p.normal = Vec3::X);
+                self.put(Finish::Matt, bone, band.moved(face), Vec4::new(0.80, 0.56, 0.08, 1.0));
+            }
             self.put(Finish::Metal, bone, rim.moved(face), grey(0.72));
             self.put(Finish::Metal, bone, metal.moved(face), Vec4::new(0.55, 0.40, 0.12, 1.0));
             self.put(Finish::Matt, bone, dark.moved(face), CARBON);
@@ -566,6 +591,21 @@ fn truck(color: Vec4) -> Model {
     m.body(Paint, block((1.86, 0.2, 2.0), 0.03).at(0.0, 1.12, -0.64), color);
     m.body(Paint, block((1.86, 0.07, 2.0), 0.03).at(0.0, 2.33, -0.64), color);
     m.pair(Metal, Shape::tube(&[v(0.16, 1.1, -1.64), v(0.16, 2.28, -1.64)], |_| 0.018, 8), grey(0.6));
+    // Two rear doors: their joint, hinges, handle, a reflective band, and the colours of the race on three sides
+    m.body(Matt, block((0.014, 1.1, 0.012), 0.004).at(0.0, 1.70, -1.617), grey(0.02));
+    for y in [1.32, 1.70, 2.10] {
+        m.pair(Metal, block((0.16, 0.045, 0.03), 0.01).at(0.80, y, -1.622), grey(0.6));
+    }
+    m.pair(Metal, block((0.05, 0.16, 0.05), 0.015).at(0.16, 1.46, -1.65), grey(0.7));
+    for k in 0..8 {
+        let c = if k % 2 == 0 { Vec4::new(0.75, 0.03, 0.02, 1.0) } else { WHITE };
+        m.body(Paint, block((0.215, 0.07, 0.012), 0.004).at((k as f32 - 3.5) * 0.22, 1.27, -1.622), c);
+    }
+    let rear = Quat::from_rotation_x(-FRAC_PI_2);
+    m.decals.push((Transform::from_xyz(0.0, 1.90, -1.668).with_rotation(rear), Vec2::new(1.42, 0.32)));
+    for s in [1.0f32, -1.0] {
+        m.decals.push((Transform::from_xyz(s * 0.925, 1.74, -0.64).with_rotation(Quat::from_rotation_y(-s * FRAC_PI_2) * rear), Vec2::new(1.62, 0.366)));
+    }
     m.pair(Matt, block((0.36, 0.42, 0.02), 0.008).at(0.8, 0.42, -1.68), grey(0.015));
     m.exhaust(&[v(0.62, 0.66, 0.25), v(0.8, 0.8, 0.36), v(0.8, 1.5, 0.36), v(0.8, 2.5, 0.36), v(0.8, 2.62, 0.3)], 0.06);
     m.lamp(Headlamp, (0.3, 0.16, 0.05), v(0.66, 0.92, 1.68));
@@ -633,6 +673,13 @@ fn coupe(color: Vec4) -> Model {
     // Greenhouse: glass all round, painted roof
     let cabin = Shape::loft(&[(-1.12, 0.46, 0.7, 0.8, 3.0), (-0.85, 0.54, 0.68, 1.0, 3.2), (-0.45, 0.57, 0.66, 1.14, 3.4), (0.0, 0.57, 0.66, 1.15, 3.4), (0.35, 0.55, 0.66, 1.0, 3.2), (0.72, 0.5, 0.64, 0.74, 3.0)], 44);
     m.body(Glass, cabin, Vec4::ONE);
+    // Under the glass a dark cabin: the bodywork must not go on inside it
+    m.body(Matt, Shape::loft(&[(-1.08, 0.44, 0.6, 0.812, 4.6), (-0.6, 0.53, 0.6, 0.768, 5.0), (0.0, 0.545, 0.6, 0.728, 5.0), (0.62, 0.49, 0.6, 0.722, 4.8)], 36), grey(0.016));
+    // Pillars carry the roof, a black seal runs along the foot of the glass
+    m.pair(Paint, pipe(&[v(0.50, 0.70, 0.71), v(0.525, 0.91, 0.43), v(0.47, 1.10, 0.13)], 0.030), color);
+    m.pair(Matt, pipe(&[v(0.565, 0.72, -0.34), v(0.572, 0.90, -0.34), v(0.52, 1.09, -0.34)], 0.030), CARBON);
+    m.pair(Paint, pipe(&[v(0.46, 1.08, -0.66), v(0.505, 0.94, -0.92), v(0.46, 0.79, -1.13)], 0.052), color);
+    m.pair(Matt, pipe(&[v(0.47, 0.80, -1.12), v(0.555, 0.765, -0.6), v(0.565, 0.73, 0.0), v(0.51, 0.70, 0.70)], 0.016), CARBON);
     m.body(Paint, Shape::loft(&[(-0.72, 0.46, 1.05, 1.1, 3.0), (-0.45, 0.52, 1.08, 1.17, 3.0), (0.0, 0.52, 1.09, 1.18, 3.0), (0.16, 0.48, 1.07, 1.13, 3.0)], 36), color);
     // Splitter, skirts, diffuser with fins
     m.body(Matt, block((1.72, 0.03, 0.5), 0.012).at(0.0, 0.2, 1.62), CARBON);
@@ -659,6 +706,16 @@ fn coupe(color: Vec4) -> Model {
     m
 }
 
+/// Mouths of the exhausts and the way they point, for the flames of a boost
+pub fn pipes(kind: VehicleKind) -> Vec<(Vec3, Vec3)> {
+    match kind {
+        VehicleKind::Kart => vec![(v(0.36, 0.66, -1.70), v(0.0, 0.27, -0.96)), (v(-0.36, 0.66, -1.70), v(0.0, 0.27, -0.96))],
+        VehicleKind::Buggy => vec![(v(0.24, 1.76, -1.50), v(0.0, 0.92, -0.39))],
+        VehicleKind::Truck => vec![(v(0.80, 2.62, 0.30), v(0.0, 0.89, -0.44))],
+        VehicleKind::Drift => vec![(v(0.13, 0.37, -1.78), v(0.0, 0.10, -0.99)), (v(-0.13, 0.37, -1.78), v(0.0, 0.10, -0.99))],
+    }
+}
+
 /// Finishes shared by all the vehicles
 #[derive(Resource, Clone)]
 pub struct Finishes(pub HashMap<Finish, Handle<StandardMaterial>>);
@@ -673,7 +730,7 @@ impl FromWorld for Finishes {
         );
         map.insert(Finish::Matt, materials.add(StandardMaterial { perceptual_roughness: 0.74, reflectance: 0.24, ..base.clone() }));
         map.insert(Finish::Metal, materials.add(StandardMaterial { perceptual_roughness: 0.11, metallic: 1.0, reflectance: 0.8, ..base.clone() }));
-        map.insert(Finish::Rubber, materials.add(StandardMaterial { perceptual_roughness: 0.62, reflectance: 0.45, ..base.clone() }));
+        map.insert(Finish::Rubber, materials.add(StandardMaterial { perceptual_roughness: 0.74, reflectance: 0.26, ..base.clone() }));
         map.insert(
             Finish::Glass,
             materials.add(StandardMaterial {
@@ -737,8 +794,17 @@ pub fn spawn(commands: &mut Commands, race: &Race, library: &Library, finishes: 
         ));
         let brake = materials.add(StandardMaterial { base_color: Color::srgb(0.35, 0.01, 0.01), perceptual_roughness: 0.2, ..default() });
         let mut by_bone: HashMap<Bone, Vec<(Finish, Handle<Mesh>)>> = HashMap::new();
-        for ((finish, bone), shape) in model.parts {
-            by_bone.entry(bone).or_default().push((finish, meshes.add(shape.mesh())));
+        for ((finish, bone), mut shape) in model.parts {
+            let mesh = if finish == Finish::Paint {
+                // The shader draws the gaps between the panels from the place on the bodywork
+                for p in &mut shape.vertices {
+                    p.uv = if bone == Bone::Body { Vec2::new(p.pos.z, p.pos.y) } else { Vec2::new(p.pos.z, -9.0) };
+                }
+                shape.textured()
+            } else {
+                shape.mesh()
+            };
+            by_bone.entry(bone).or_default().push((finish, meshes.add(mesh)));
         }
         let material = |f: Finish| finishes.0.get(&f).unwrap_or(&brake).clone();
         let attach = |parent: &mut ChildSpawnerCommands, bone: Bone| {
@@ -746,6 +812,8 @@ pub fn spawn(commands: &mut Commands, race: &Race, library: &Library, finishes: 
                 let polished = match finish {
                     Finish::Paint => Some(&shine.lacquer),
                     Finish::Metal => Some(&shine.chrome),
+                    Finish::Glass => Some(&shine.glass),
+                    Finish::Rubber | Finish::Matt => Some(&shine.rubber),
                     _ => None,
                 };
                 if let Some(polished) = polished {
@@ -872,12 +940,12 @@ pub fn dull(race: Option<Res<Race>>, finishes: Res<Finishes>, shine: Res<super::
         return;
     }
     *last = step;
-    for handle in [&shine.lacquer, &shine.chrome, &shine.gold] {
+    for handle in [&shine.lacquer, &shine.chrome, &shine.gold, &shine.glass, &shine.rubber] {
         if let Some(m) = polished.get_mut(handle) {
             let options = &mut m.into_inner().extension.settings.options;
             options.y = inside as u32 as f32;
             // The coins must be seen from afar, whatever they mirror
-            options.z = if night { 4.0 } else if inside { 260.0 } else { 1500.0 };
+            options.z = if night { 1.7 } else if inside { 720.0 } else { 1500.0 };
         }
     }
     let k = 1.0 - 0.52 * (step % 100 - 1) as f32 / 8.0;

@@ -43,6 +43,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let lines = 0.72 + 0.28 * sin(in.world_position.y * 70.0 - time * 9.0);
         light = (0.10 + rim * 0.95) * lines;
         cover = cover * (0.35 + rim * 0.65);
+    } else {
+        // A wave of light: bright along its heart, melting on both sides, and running round
+        let heart = facing * facing * facing;
+        let run = 0.45 + 0.55 * sin(atan2(in.world_position.x, in.world_position.y + in.world_position.z) * 3.0 + time * 9.0);
+        light = heart * mix(0.25, 1.0, run * run);
+        cover = cover * heart * 0.35;
     }
     // The bubble of a rival right against the camera must not cover the picture
     let near = smoothstep(2.2, 4.5, length(view.world_position - in.world_position.xyz));

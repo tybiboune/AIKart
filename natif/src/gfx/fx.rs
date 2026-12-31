@@ -342,7 +342,7 @@ impl Effects {
                     let wheel = contact;
                     let contact = contact - b.vel * dt * (round as f32 + self.rng.f()) / rounds;
                     if grounded && b.slide > 0.35 && !b.off_road && wet < 0.4 && self.rng.chance(0.4 + b.slide * 0.6) {
-                        self.smoke(contact + up * 0.16, b.vel * 0.3 + up * 0.5 + left * s * 0.5, Vec4::new(0.74, 0.74, 0.76, 0.05 + b.slide * 0.11), 0.36, 1.05);
+                        self.smoke(contact + up * 0.16, b.vel * 0.3 + up * 0.5 + left * s * 0.5, Vec4::new(0.74, 0.74, 0.76, 0.03 + b.slide * 0.09), 0.30, 0.85);
                     }
                     if grounded && b.off_road && self.rng.chance(pace * 0.8) {
                         let dust = if snow > 0.3 { Vec4::new(0.85, 0.88, 0.94, 0.4) } else { Vec4::new(0.36, 0.29, 0.19, 0.34 * (1.0 - wet * 0.8)) };
@@ -351,7 +351,7 @@ impl Effects {
                     // Powder thrown up by the wheels, and the grains that fall back
                     if grounded && snow > 0.3 && !sheltered && self.rng.chance(pace * (0.55 + b.slide * 0.6)) {
                         let thrown = b.vel * 0.45 + up * (0.9 + pace * 1.5) + left * s * (0.7 + b.slide * 1.4);
-                        self.smoke(contact + up * 0.10, thrown, Vec4::new(0.86, 0.90, 0.96, 0.10 + 0.17 * pace + b.slide * 0.09), 0.18 + 0.10 * pace, 0.7);
+                        self.smoke(contact + up * 0.10, thrown, Vec4::new(0.86, 0.90, 0.96, 0.13 + 0.22 * pace + b.slide * 0.10), 0.22 + 0.16 * pace, 0.95);
                         for _ in 0..6 {
                             let d = self.dir();
                             let (seed, k, carried) = (self.rng.f(), self.rng.range(0.6, 1.4), self.rng.range(0.45, 0.8));
@@ -360,7 +360,7 @@ impl Effects {
                     }
                     if grounded && (wet > 0.25 || b.puddle > 0.2) && drops > 0 && self.rng.chance(pace * (0.35 + wet * 0.4 + b.puddle)) {
                         let throw = up * (1.4 + b.puddle * 2.2) * pace + left * s * b.puddle * 2.4;
-                        self.smoke(contact + up * 0.34 + back * 0.55, b.vel * 0.42 + throw, Vec4::new(0.72, 0.77, 0.82, 0.08 + wet * 0.09 + b.puddle * 0.3), 0.26 + wet * 0.10, 0.75 + wet * 0.45);
+                        self.smoke(contact + up * 0.34 + back * 0.55, b.vel * 0.42 + throw, Vec4::new(0.72, 0.77, 0.82, 0.05 + wet * 0.07 + b.puddle * 0.3), 0.26 + wet * 0.10, 0.75 + wet * 0.45);
                     }
                     // The fan of water torn from the road by the tyre: sheets first, then the drops they break into
                     if grounded && wet > 0.3 && !sheltered && pace > 0.25 {
@@ -399,12 +399,11 @@ impl Effects {
                 }
             }
             if k.boosting() {
-                for s in [0.36, -0.36] {
-                    for _ in 0..(rounds as usize).min(2) {
+                // A few embers fly off; the flame itself is drawn on the mouth of the pipe
+                for (mouth, way) in super::kart::pipes(b.vehicle) {
+                    if self.rng.chance(0.35) {
                         let d = self.dir();
-                        let pos = pose.pos + rot * Vec3::new(s, 0.66, -1.72);
-                        self.spark(pos + d * 0.03, b.vel + back * 7.0 + d * 0.5, Vec3::new(1.0, 0.34, 0.05) * 15_000.0, 0.10, 0.085, 0.0);
-                        self.spark(pos, b.vel + back * 5.0, Vec3::new(0.18, 0.40, 1.0) * 24_000.0, 0.060, 0.05, 0.0);
+                        self.spark(pose.pos + rot * (mouth + way * 0.5), b.vel * 0.8 + rot * way * 7.0 + d * 1.6, Vec3::new(1.0, 0.42, 0.08) * 30_000.0, 0.012, 0.25, 0.04);
                     }
                 }
             }
@@ -529,6 +528,25 @@ pub fn update(
                 (right * p.size, up * p.size)
             };
             s.quad([p.pos - a - b, p.pos + a - b, p.pos + a + b, p.pos - a + b], [color; 4], [p.seed, f]);
+        }
+        if glowing {
+            // Flames of the boosts: a tongue of fire on each pipe, and the light it throws around its root
+            let dim = lerp(1.0, 0.09, daylight.night);
+            for (i, k) in world.karts.iter().enumerate().filter(|(_, k)| k.boosting()) {
+                let pose = race.pose(i);
+                for (mouth, way) in super::kart::pipes(k.body.vehicle) {
+                    let long = fx.rng.range(0.85, 1.2);
+                    let root = pose.pos + pose.rot * (mouth - way * 0.03);
+                    let along = pose.rot * way * long * 0.5;
+                    let middle = root + along;
+                    let across = along.cross(eye - middle).normalize_or(right) * 0.25;
+                    let light = [52_000.0 * dim, 52_000.0 * dim, 52_000.0 * dim, 1.0];
+                    s.quad([middle - along - across, middle - along + across, middle + along + across, middle + along - across], [light; 4], [-2.0 - fx.rng.f(), (time.elapsed_secs() * 1.7).fract()]);
+                    let halo = [14_000.0 * dim, 4_400.0 * dim, 800.0 * dim, 1.0];
+                    let (r, u, at) = (right * 0.20, up * 0.20, root + along * 0.35);
+                    s.quad([at - r - u, at + r - u, at + r + u, at - r + u], [halo; 4], [0.0, 0.0]);
+                }
+            }
         }
         if glowing && fx.bolt.1 < 0.5 {
             // It flickers two or three times before it goes out

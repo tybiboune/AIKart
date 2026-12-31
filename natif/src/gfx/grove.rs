@@ -139,7 +139,8 @@ pub fn fork(crown: &mut Crown, from: Vec3, dir: Vec3, length: f32, r: f32, level
         d = (d + Vec3::new(rng.centered(), rng.centered() * 0.8 + 0.08, rng.centered()) * twist).normalize_or(d);
         bends.push(d);
     }
-    let thin = r * if level == 0 { 0.3 } else { 0.5 };
+    // To a point: seen without its leaves, a bough never ends like a sawn log
+    let thin = r * [0.07, 0.20, 0.30][level.min(2)];
     let at = |f: f32| {
         let k = (f * STEPS as f32).min(STEPS as f32 - 0.001);
         (path[k as usize].lerp(path[k as usize + 1], k.fract()), bends[k as usize])

@@ -1,6 +1,6 @@
 // Smoke, dust and spray: soft sheets eaten away by noise, lit by the sun and the sky, that fade where they
 // meet the scenery. Sparks and flames use the same sheets with a colour far above white.
-// uv: place in the sheet, uv_b: x seed, y age 0..1
+// uv: place in the sheet, uv_b: x seed (-1 for a spark, -2 and below for a flame), y age 0..1
 
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
 import bevy_pbr::render::{pbr_types, pbr_functions};
@@ -25,6 +25,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let r = length(q);
     let ember = settings.options.x > 0.5 && in.uv_b.x < -0.5;
     if r > 1.0 && !ember { discard; }
+    let flame = ember && in.uv_b.x < -1.5;
     let age = in.uv_b.y;
     let glow = settings.options.x;
     // Each puff is turned its own way, and unfolds as it ages
@@ -36,7 +37,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let body = (1.0 - r * r) * 1.3 - (1.0 - puff) * (0.95 + age * 0.6);
     var alpha = smoothstep(0.0, 0.62, body);
     var heat = in.color.rgb;
-    if ember {
+    if flame {
+        // A tongue of fire: blue where it leaves the pipe, white hot inside, torn into orange shreds at its tip
+        let f = saturate((1.0 - q.y) * 0.5);
+        let seed = in.uv_b.x;
+        let lick = textureSample(noise_map, noise_sampler, vec2(q.x * 0.10 + seed * 3.1, f * 0.30 - age)).xy;
+        let shred = textureSample(noise_map, noise_sampler, vec2(q.x * 0.32 - seed, f * 0.62 - age * 2.0)).y;
+        let x = q.x + (lick.x - 0.5) * 1.5 * f;
+        let wide = 0.10 + 0.62 * sqrt(f) * pow(1.0 - f, 0.75) * (0.7 + lick.y * 0.7);
+        let d = abs(x) / wide;
+        let core = exp(-d * d * 4.5) * (1.0 - f * 0.8);
+        alpha = smoothstep(1.0, 0.25, d) * smoothstep(0.0, 0.03, f) * pow(1.0 - f, 0.6) * mix(1.0, smoothstep(0.30, 0.62, shred), smoothstep(0.25, 0.85, f));
+        heat *= mix(vec3(0.62, 0.13, 0.010), vec3(1.25, 0.78, 0.30), core);
+        heat += in.color.rgb * vec3(0.06, 0.22, 0.75) * smoothstep(0.26, 0.02, f);
+    } else if ember {
         // A grain of hot metal: a white thread, a halo that dies at once, a tail that cools
         let taper = saturate(1.0 - q.y * q.y);
         let thread = exp(-q.x * q.x * 18.0);
