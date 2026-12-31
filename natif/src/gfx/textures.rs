@@ -35,8 +35,11 @@ pub enum Layer {
     Boulder = 12,
     /// Snow rolled by the wheels
     Packed = 13,
+    /// Dead leaves, moss and twigs under the trees
+    Litter = 14,
+    Moss = 15,
 }
-const LAYERS: [Layer; 14] = [
+const LAYERS: [Layer; 16] = [
     Layer::Grass,
     Layer::Meadow,
     Layer::Dirt,
@@ -51,6 +54,8 @@ const LAYERS: [Layer; 14] = [
     Layer::Planks,
     Layer::Boulder,
     Layer::Packed,
+    Layer::Litter,
+    Layer::Moss,
 ];
 
 /// One texel of a surface. Colours are sRGB values in 0..1.
@@ -534,6 +539,8 @@ fn relief(layer: Layer) -> f32 {
         Layer::Planks => 16.0,
         Layer::Boulder => 26.0,
         Layer::Packed => 14.0,
+        Layer::Litter => 26.0,
+        Layer::Moss => 22.0,
     }
 }
 
@@ -650,13 +657,19 @@ pub struct TextureSet {
     pub frosted_surface: Image,
     pub bark: Image,
     pub bark_surface: Image,
+    /// The same bark under moss
+    pub mossy: Image,
+    pub birch: Image,
+    pub birch_surface: Image,
 }
 
 pub fn build_all() -> TextureSet {
     let (albedo, surface) = ground_arrays();
     let (foliage, foliage_surface) = foliage_atlas(false);
     let (frosted, frosted_surface) = foliage_atlas(true);
-    let (bark, bark_surface) = bark_maps();
+    let (bark, bark_surface) = bark_maps(include_bytes!("../../art/textures/ecorce-chene.jpg"), 0.9);
+    let (mossy, _) = bark_maps(include_bytes!("../../art/textures/ecorce-moussue.jpg"), 0.8);
+    let (birch, birch_surface) = bark_maps(include_bytes!("../../art/textures/ecorce-bouleau.jpg"), 0.9);
     TextureSet {
         albedo,
         surface,
@@ -669,6 +682,9 @@ pub fn build_all() -> TextureSet {
         frosted_surface,
         bark,
         bark_surface,
+        mossy,
+        birch,
+        birch_surface,
     }
 }
 
@@ -703,6 +719,8 @@ fn ground_arrays() -> (Image, Image) {
             Layer::Concrete => concrete(LAYER_SIZE),
             Layer::Snow => painted(include_bytes!("../../art/textures/neige-fraiche.jpg"), 1.05),
             Layer::Packed => painted(include_bytes!("../../art/textures/neige-tassee.jpg"), 1.0),
+            Layer::Litter => painted(include_bytes!("../../art/textures/sous-bois.jpg"), 0.92),
+            Layer::Moss => painted(include_bytes!("../../art/textures/mousse.jpg"), 0.72),
             Layer::Plaster => plaster(LAYER_SIZE),
             Layer::Masonry => masonry(LAYER_SIZE),
             Layer::Tiles => tiles(LAYER_SIZE),
@@ -832,8 +850,13 @@ fn cloud_detail() -> Image {
     volume(32, |p| billow(p * 3.0, 3, 21) * 0.6 + billow(p * 6.0, 6, 22) * 0.3 + billow(p * 12.0, 12, 23) * 0.1)
 }
 
-/// Cells of the foliage atlas (2 x 2): broad leaves, birch leaves, fir branch, bush
-pub const FOLIAGE_CELLS: usize = 2;
+/// Cells of the foliage atlas (3 x 3): oak, birch, fern / fir branch, bush
+pub const FOLIAGE_CELLS: usize = 3;
+/// Where a cell lies in the atlas
+pub fn foliage_cell(cell: Vec2) -> Rect {
+    let n = FOLIAGE_CELLS as f32;
+    Rect::from_corners((cell + Vec2::splat(0.007)) / n, (cell + Vec2::splat(0.993)) / n)
+}
 
 struct Leaves {
     size: usize,
@@ -863,26 +886,11 @@ impl Leaves {
                     continue;
                 }
                 let k = (cell.1 * half + y) * self.size + cell.0 * half + x;
-                self.color[k] = (c * light).clamp(Vec3::ZERO, Vec3::ONE).extend(a);
+                // The rim still holds the colour of the paper: it will take that of the leaf beside it
+                self.color[k] = if a > 0.9 { (c * light).clamp(Vec3::splat(0.004), Vec3::ONE).extend(a) } else { Vec3::ZERO.extend(a) };
                 self.height[k] = 0.3;
                 self.normal[k] = Vec3::new((grey(x - 2, y) - grey(x + 2, y)) * 0.9, (grey(x, y - 2) - grey(x, y + 2)) * 0.9, 1.0).normalize();
             }
-        }
-    }
-    /// Bare twigs under the frost, forking from the bottom of the cell
-    fn bare(&mut self, cell: (usize, usize), rng: &mut Rng, from: Vec2, angle: f32, len: f32, width: f32, left: usize) {
-        let to = from + Vec2::from_angle(angle) * len;
-        self.twig(cell, from, to, width, hex(0x66605f));
-        // Rime grows on the side of the sky
-        self.twig_at(cell, from - Vec2::new(0.0, width * 0.75), to - Vec2::new(0.0, width * 0.75), width * 0.7, hex(0xd3dbe6) * rng.range(0.8, 1.0), 0.03);
-        if left == 0 {
-            return;
-        }
-        for k in 0..if left > 2 { 4 } else { 3 } {
-            let f = 0.38 + 0.62 * (k as f32 + rng.f()) / 4.0;
-            let side = if k % 2 == 0 { 1.0 } else { -1.0 };
-            let (turn, shorter) = (side * rng.range(0.3, 0.8), rng.range(0.48, 0.72));
-            self.bare(cell, rng, from.lerp(to, f.min(1.0)), angle + turn, len * shorter, width * 0.66, left - 1);
         }
     }
     /// A leaf with its midrib and veins, cupped so that it catches light
@@ -954,7 +962,7 @@ impl Leaves {
 
 /// `frosted`: the same cells in winter: bare twigs under the rime, a fir branch and a bush loaded with snow
 fn foliage_atlas(frosted: bool) -> (Image, Image) {
-    const N: usize = 1024;
+    const N: usize = 1536;
     let half = (N / FOLIAGE_CELLS) as f32;
     let mut l = Leaves { size: N, color: vec![Vec4::ZERO; N * N], normal: vec![Vec3::Z; N * N], height: vec![0.0; N * N] };
     let mut rng = Rng::new(7);
@@ -962,11 +970,11 @@ fn foliage_atlas(frosted: bool) -> (Image, Image) {
     let bark = hex(0x4a3826);
     // Leafy sprays: twigs fanning out from the bottom centre, leaves along them
     for (cell, count, len, width, colors) in [
-        ((0, 0), 46, (44.0, 66.0), 0.56, [0x3a5a1e, 0x5c7f2e]),
         ((1, 0), 74, (27.0, 40.0), 0.72, [0x5d7f2c, 0x8ba347]),
         ((1, 1), 88, (24.0, 38.0), 0.6, [0x35521f, 0x5a7a30]),
     ] {
-        if frosted && cell != (1, 1) {
+        // In summer every branch comes from a picture
+        if !frosted || cell != (1, 1) {
             continue;
         }
         let root = Vec2::new(half * 0.5, half - 6.0);
@@ -994,18 +1002,23 @@ fn foliage_atlas(frosted: bool) -> (Image, Image) {
             }
         }
     }
+    // Branches drawn by hand, one to a cell
+    macro_rules! art { ($name:literal) => { include_bytes!(concat!("../../art/textures/", $name, ".png")) }; }
     if frosted {
-        let root = Vec2::new(half * 0.5, half - 4.0);
-        for (cell, stems, width) in [((0, 0), 4, 4.0), ((1, 0), 5, 3.0)] {
-            for k in 0..stems {
-                let a = up + (k as f32 / (stems - 1) as f32 - 0.5) * 1.9;
-                let len = half * rng.range(0.4, 0.5);
-                l.bare(cell, &mut rng, root, a, len, width, 4);
-            }
+        for cell in [(0, 0), (1, 0), (2, 1)] {
+            l.branch(cell, art!("branche-givree"), 0.95);
         }
-        l.branch((0, 1), include_bytes!("../../art/textures/branche-sapin-neige.png"), 1.0);
+        l.branch((0, 1), art!("branche-sapin-neige"), 1.0);
+        l.branch((2, 0), art!("fougere-neige"), 0.95);
+        l.branch((0, 2), art!("lierre-neige"), 1.0);
     } else {
-        l.branch((0, 1), include_bytes!("../../art/textures/branche-sapin.png"), 0.86);
+        l.branch((0, 0), art!("branche-chene"), 0.92);
+        l.branch((1, 0), art!("branche-bouleau"), 0.9);
+        l.branch((2, 1), art!("branche-hetre"), 0.88);
+        l.branch((1, 1), art!("branche-noisetier"), 0.85);
+        l.branch((0, 1), art!("branche-sapin"), 0.86);
+        l.branch((2, 0), art!("fougere"), 0.9);
+        l.branch((0, 2), art!("lierre"), 0.9);
     }
     // Colour bleeds under the transparent texels so that the edges do not darken
     for _ in 0..12 {
@@ -1018,7 +1031,7 @@ fn foliage_atlas(frosted: bool) -> (Image, Image) {
                     let known: Vec<Vec3> =
                         around.iter().map(|&j| before[j].truncate()).filter(|c| *c != Vec3::ZERO).collect();
                     if !known.is_empty() {
-                        l.color[k] = (known.iter().sum::<Vec3>() / known.len() as f32).extend(0.0);
+                        l.color[k] = (known.iter().sum::<Vec3>() / known.len() as f32).extend(before[k].w);
                     }
                 }
             }
@@ -1030,7 +1043,7 @@ fn foliage_atlas(frosted: bool) -> (Image, Image) {
     };
     for c in &mut l.color {
         if c.truncate() == Vec3::ZERO {
-            *c = average.extend(0.0);
+            *c = average.extend(c.w);
         }
     }
     let level: Vec<Shaded> = (0..N * N)
@@ -1088,25 +1101,11 @@ fn encode_cutout(mut level: Vec<Shaded>, size: usize) -> (Image, Image) {
     (a, b)
 }
 
-fn bark_maps() -> (Image, Image) {
-    const N: usize = 512;
-    let canvas = Canvas::new(N, |u, v| {
-        let warp = fbm_tiled(u * 5.0, v * 5.0, 5, 131, 4) * 0.05;
-        // Tall plates separated by deep furrows
-        let (d1, d2, id) = cells_tiled((u + warp) * 8.0, (v + warp * 0.5) * 4.0, 4, 132);
-        let furrow = 1.0 - smoothstep(0.02, 0.24, d2 - d1);
-        let fibre = fbm_tiled(u * 64.0, v * 8.0, 8, 133, 3);
-        let grain = fbm_tiled(u * 90.0, v * 90.0, 90, 134, 3);
-        let tone = 0.45 + id * 0.35 + fibre * 0.25 + grain * 0.12;
-        Texel {
-            color: mix(hex(0x4f4031), hex(0x8b7862), tone) * (1.0 - furrow * 0.55),
-            height: (0.6 + id * 0.15 + fibre * 0.1 + grain * 0.05 - furrow * 0.45).clamp(0.0, 1.0),
-            rough: 0.9,
-            ao: 1.0 - furrow * 0.6,
-        }
-    });
-    let (color, surface, mips) = encode(shade(&canvas, 16.0), N);
-    let size = Extent3d { width: N as u32, height: N as u32, depth_or_array_layers: 1 };
+fn bark_maps(bytes: &[u8], light: f32) -> (Image, Image) {
+    let canvas = painted(bytes, light);
+    let n = canvas.size;
+    let (color, surface, mips) = encode(shade(&canvas, 30.0), n);
+    let size = Extent3d { width: n as u32, height: n as u32, depth_or_array_layers: 1 };
     let mut a = image(size, TextureDimension::D2, TextureFormat::Rgba8UnormSrgb, mips, color);
     let mut b = image(size, TextureDimension::D2, TextureFormat::Rgba8Unorm, mips, surface);
     a.sampler = repeat_sampler(8);

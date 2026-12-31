@@ -564,10 +564,12 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, meshes: &mut Ass
     for plot in &site.plots {
         let mut put = |shape: Shape, range: Option<VisibilityRange>| {
             let shape = snowed(shape, range.as_ref().is_none_or(|r| r.start_margin.end <= 0.0), plot.seed);
-            let mut e = commands.spawn((Level, plot.at, Mesh3d(meshes.add(shape.textured())), MeshMaterial3d(material.clone())));
-            if let Some(range) = range {
-                e.insert(range);
-            }
+            let mut e = commands.spawn((Level, plot.at, Visibility::default(), MeshMaterial3d(material.clone())));
+            match range {
+                Some(range) if range.start_margin.end <= 0.0 => e.insert((Upclose(shape.textured()), range)),
+                Some(range) => e.insert((Mesh3d(meshes.add(shape.textured())), range)),
+                None => e.insert(Mesh3d(meshes.add(shape.textured()))),
+            };
         };
         match plot.kind {
             Kind::House | Kind::Chalet => {
@@ -638,13 +640,13 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, meshes: &mut Ass
             let s = snowed(s, near, points as u32);
             points += s.vertices.len();
             let fade = |a: f32| if a <= 0.0 { 0.0..0.0 } else { a..a + 6.0 };
-            commands.spawn((
-                Level,
-                Transform::from_translation(origin),
-                Mesh3d(meshes.add(s.textured())),
-                MeshMaterial3d(material.clone()),
-                VisibilityRange { start_margin: fade(range.start), end_margin: fade(range.end), use_aabb: false },
-            ));
+            let seen = VisibilityRange { start_margin: fade(range.start), end_margin: fade(range.end), use_aabb: false };
+            let mut e = commands.spawn((Level, Transform::from_translation(origin), Visibility::default(), MeshMaterial3d(material.clone()), seen));
+            if near {
+                e.insert(Upclose(s.textured()));
+            } else {
+                e.insert(Mesh3d(meshes.add(s.textured())));
+            }
         }
     }
     info!("streets: {} borders, {points} points", site.edges.len());
@@ -652,6 +654,36 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, meshes: &mut Ass
         for w in &site.walls {
             commands.spawn((Level, Mesh3d(meshes.add(snowed(garden_wall(w), true, 77).textured())), MeshMaterial3d(material.clone())));
         }
+    }
+}
+
+/// A mesh too rich to be kept on the graphics card for every house of an island: it is sent there when
+/// the camera comes near, well before it shows, and leaves once the street is far behind
+#[derive(Component)]
+pub struct Upclose(Mesh);
+
+pub fn furnish(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    camera: Single<&Transform, With<Camera3d>>,
+    rich: Query<(Entity, &Transform, &Upclose, Has<Mesh3d>), Without<Camera3d>>,
+) {
+    let mut ahead: Option<(f32, Entity, &Upclose)> = None;
+    for (entity, at, mesh, sent) in &rich {
+        let d = at.translation.distance(camera.translation);
+        if sent {
+            if d > 240.0 {
+                commands.entity(entity).remove::<Mesh3d>();
+            }
+        } else if d < 115.0 {
+            commands.entity(entity).insert(Mesh3d(meshes.add(mesh.0.clone())));
+        } else if d < 200.0 && ahead.as_ref().is_none_or(|a| d < a.0) {
+            ahead = Some((d, entity, mesh));
+        }
+    }
+    // One a picture, so that arriving in a town never shows
+    if let Some((_, entity, mesh)) = ahead {
+        commands.entity(entity).insert(Mesh3d(meshes.add(mesh.0.clone())));
     }
 }
 

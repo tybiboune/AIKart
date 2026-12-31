@@ -213,6 +213,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if settle > 0.001 && kind != LAMP && kind != GLASS && kind != TAIL && (kind < PATCH_BLACK || kind == MATT) {
         var snow = smoothstep(0.0, 0.3, settle * 1.3 - (1.0 - smoothstep(0.30, 0.70, n.y)) * 1.35 - fine.x * 0.25);
         // The green of the garden is dull in the cold
+        if kind == MATT {
+            // On a hedge or a creeper the snow lies in heaps, not leaf by leaf
+            let heap = textureSample(noise_map, noise_sampler, vec2((p.x + p.z) * 0.8, p.y * 1.25 + (p.x - p.z) * 0.3) / 5.5);
+            snow = settle * smoothstep(0.44, 0.74, n.y * 0.72 + (heap.x - 0.5) * 1.5 + (heap.z - 0.5) * 0.5 + 0.10);
+        }
         if kind == MATT { color *= mix(vec3(1.0), vec3(0.62, 0.55, 0.66), settle * smoothstep(0.0, 0.06, tint.g - tint.r)); }
         let s = textureSampleGrad(albedo_maps, albedo_sampler, p.xz * 0.36, 7u, q1.xz * 0.36, q2.xz * 0.36);
         color = mix(color, s.rgb, snow);

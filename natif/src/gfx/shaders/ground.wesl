@@ -194,6 +194,23 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     surface /= max(total, 0.0001);
     vegetation = vegetation / max(total, 0.0001) * settings.options.x;
 
+    // Under the trees: dead leaves, moss, twigs. Its share is what the colours have beyond one.
+    let shade = saturate(in.color.r + in.color.g + in.color.b + in.color.a - 1.0) * settings.options.x * (1.0 - settings.options.z);
+    if shade > 0.02 {
+        let s = sample_layer(14u, uv * 0.5, gx * 0.5, gy * 0.5, pick);
+        let far = sample_layer(14u, uv * 0.13, gx * 0.13, gy * 0.13, pick);
+        let k = smoothstep(20.0, 90.0, distance) * 0.6;
+        let litter = smoothstep(0.30, 0.62, shade * 1.05 + (fine.x - 0.5) * 0.7 + (s.color.a - color.a) * 0.35);
+        // Moss gathers in cushions
+        let moss = smoothstep(0.52, 0.72, fine.y + (s.color.a - 0.5) * 0.3) * 0.65;
+        let mixed = mix(s.color.rgb, far.color.rgb, k);
+        let leaves = mixed * vec3(0.92, 0.94, 0.80);
+        let damp = mix(leaves, dot(leaves, vec3(0.3, 0.6, 0.1)) * vec3(0.62, 1.02, 0.20), moss);
+        color = mix(color, vec4(damp, s.color.a), litter);
+        surface = mix(surface, mix(s.surface, far.surface, k), litter);
+        vegetation *= 1.0 - litter;
+    }
+
     var albedo = color.rgb * mix(vec3(0.86 + broad.z * 0.28), meadow_tint(fine, broad), vegetation);
     var rough = surface.b;
     var ao = surface.a;

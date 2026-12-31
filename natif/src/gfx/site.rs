@@ -148,17 +148,17 @@ impl Site {
                 let count = (first..first + n).take_while(|i| inside(*i)).count();
                 let metres = count as f32 / n as f32 * track.length;
                 let gap = if place.town { 15.5 } else { 18.0 };
-                let mut found = settle(first as f32 / n as f32, metres, gap, track.spec.seed * 977 + k as u32).1.plots;
+                let mut found = settle(first as f32 / n as f32, metres, gap, track.spec.seed.wrapping_mul(977).wrapping_add(k as u32)).1.plots;
                 site.plots.append(&mut found);
             }
         }
         let mut best: (f32, Site) = (0.0, Site::default());
         if let Some(street) = track.streets.first().filter(|_| track.land.is_none()) {
-            best.1 = settle(street.start, street.len * track.length, 16.0, track.spec.seed * 977).1;
+            best.1 = settle(street.start, street.len * track.length, 16.0, track.spec.seed.wrapping_mul(977)).1;
         }
         for first in 0..if track.land.is_some() || !track.streets.is_empty() { 0 } else { 48 } {
             let from = first as f32 / 48.0;
-            let (mut score, trial) = settle(from, 150.0, 19.0, track.spec.seed * 977 + first);
+            let (mut score, trial) = settle(from, 150.0, 19.0, track.spec.seed.wrapping_mul(977).wrapping_add(first));
             // Seen from the start as little as from anywhere else, but never on the line itself
             score *= smoothstep(0.0, 0.06, (from + 75.0 / track.length - 1.0).abs().min(from + 0.03));
             if score > best.0 {

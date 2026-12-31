@@ -4,8 +4,10 @@
 struct Climate {
     /// x: wetness, y: snow cover, z: puddle level, w: rain falling now
     ground: vec4<f32>,
-    /// xy: wind direction * strength, z: gust phase, w: night 0..1
+    /// xy: wind direction * strength, z: unused, w: night 0..1
     wind: vec4<f32>,
+    /// xyz: towards the sun, w: how much of it comes through the clouds
+    sun: vec4<f32>,
 }
 
 fn hash21(p: vec2<f32>) -> f32 {

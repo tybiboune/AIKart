@@ -1,5 +1,6 @@
 //! The land: terrain in tiles, embankments, distant hills.
 
+use super::grove::Canopy;
 use super::materials::*;
 use super::shape::Shape;
 use super::textures::Layer;
@@ -30,7 +31,7 @@ pub fn ground_material(library: &Library, layers: [Layer; 4], scale: [f32; 4], v
     }
 }
 
-pub fn spawn(commands: &mut Commands, race: &Race, library: &Library, meshes: &mut Assets<Mesh>, materials: &mut Assets<GroundMaterial>) {
+pub fn spawn(commands: &mut Commands, race: &Race, canopy: &Canopy, library: &Library, meshes: &mut Assets<Mesh>, materials: &mut Assets<GroundMaterial>) {
     let (track, terrain) = (&race.world.track, &race.world.terrain);
     let land = materials.add(ground_material(
         library,
@@ -42,7 +43,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, library: &Library, meshes: &m
     let count = terrain.segments / TILE;
     for tz in 0..count {
         for tx in 0..count {
-            commands.spawn((Level, Mesh3d(meshes.add(tile(terrain, tx * TILE, tz * TILE))), MeshMaterial3d(land.clone())));
+            commands.spawn((Level, Mesh3d(meshes.add(tile(terrain, canopy, tx * TILE, tz * TILE))), MeshMaterial3d(land.clone())));
         }
     }
     let rocks = super::rock::cliffs(track, terrain, race.world.weather.winter());
@@ -63,7 +64,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, library: &Library, meshes: &m
         1.0,
         1.0,
     ));
-    for mesh in embankments(track, terrain) {
+    for mesh in embankments(track, terrain, canopy) {
         commands.spawn((Level, Mesh3d(meshes.add(mesh)), MeshMaterial3d(bank.clone())));
     }
     let mut far = ground_material(
@@ -80,7 +81,8 @@ pub fn spawn(commands: &mut Commands, race: &Race, library: &Library, meshes: &m
     }
 }
 
-fn tile(terrain: &Terrain, x0: usize, z0: usize) -> Mesh {
+/// Colours that add up to more than one: the excess is the share of dead leaves
+fn tile(terrain: &Terrain, canopy: &Canopy, x0: usize, z0: usize) -> Mesh {
     let mut s = Shape::default();
     let row = TILE as u32 + 1;
     for iz in z0..=z0 + TILE {
@@ -91,7 +93,8 @@ fn tile(terrain: &Terrain, x0: usize, z0: usize) -> Mesh {
                 terrain.heights[i],
                 iz as f32 * GROUND_CELL - terrain.size / 2.0,
             );
-            s.vertex(p, terrain.normal_at_vertex(ix, iz), Vec2::ZERO, terrain.splat[i]);
+            let ground = terrain.splat[i];
+            s.vertex(p, terrain.normal_at_vertex(ix, iz), Vec2::ZERO, ground * (1.0 + canopy.at(p.x, p.z) * (1.0 - ground.w)));
         }
     }
     for z in 0..TILE as u32 {
@@ -106,7 +109,7 @@ fn tile(terrain: &Terrain, x0: usize, z0: usize) -> Mesh {
 }
 
 /// Shoulder of gravel then a grassy slope, on both sides, where the road is not walled
-fn embankments(track: &Track, terrain: &Terrain) -> Vec<Mesh> {
+fn embankments(track: &Track, terrain: &Terrain, canopy: &Canopy) -> Vec<Mesh> {
     let half = track.width() / 2.0;
     let steps = (track.length / 1.5).ceil() as usize;
     // (distance past the shoulder as a fraction of the bank, -1..0 on the shoulder)
@@ -140,7 +143,7 @@ fn embankments(track: &Track, terrain: &Terrain) -> Vec<Mesh> {
                 let bare = smoothstep(0.25, 0.6, fbm(p.x / 11.0, p.z / 11.0, terrain.seed + 91, 3)) * 0.7 * (1.0 - stones);
                 let meadow = smoothstep(-0.15, 0.3, fbm(p.x / 55.0, p.z / 55.0, terrain.seed + 31, 3));
                 let grass = 1.0 - stones - bare;
-                s.vertex(p, Vec3::Y, Vec2::ZERO, Vec4::new(grass * (1.0 - meadow), grass * meadow, stones, bare));
+                s.vertex(p, Vec3::Y, Vec2::ZERO, Vec4::new(grass * (1.0 - meadow), grass * meadow, stones, bare) * (1.0 + canopy.at(p.x, p.z) * (1.0 - stones * 0.7)));
             }
             if let Some(last) = previous {
                 for c in 0..columns.len() as u32 - 1 {

@@ -11,6 +11,8 @@ pub struct Climate {
     pub ground: Vec4,
     /// xy: wind, z: gust phase, w: night 0..1
     pub wind: Vec4,
+    /// xyz: towards the sun, w: how much of it comes through the clouds
+    pub sun: Vec4,
 }
 
 #[derive(ShaderType, Clone, Copy, Debug)]
@@ -99,8 +101,10 @@ impl Weathered for RoadMaterial {
 
 /// Copies the weather into every material of a kind, only when it has visibly changed
 pub fn weather_materials<M: Asset + Weathered>(climate: Res<super::WorldClimate>, mut materials: ResMut<Assets<M>>, mut last: Local<Climate>) {
+    // Each material written to makes the engine sort, measure and send again everything that wears it:
+    // nothing that changes with every picture may go through here (shaders have their own clock)
     let now = climate.0;
-    let moved = (now.ground - last.ground).abs().max_element() > 0.002 || (now.wind - last.wind).abs().max_element() > 0.01;
+    let moved = (now.sun - last.sun).abs().max_element() > 0.004 || (now.ground - last.ground).abs().max_element() > 0.002 || (now.wind - last.wind).abs().max_element() > 0.01;
     if !moved && !materials.is_added() {
         return;
     }
@@ -168,6 +172,9 @@ pub struct Foliage {
     pub surface: Handle<Image>,
     #[uniform(103, visibility(vertex, fragment))]
     pub settings: FoliageSettings,
+    /// Bark under moss. Leaves do not use it.
+    #[texture(104)]
+    pub mossy: Handle<Image>,
 }
 const FOLIAGE: &str = "embedded://aikart/gfx/shaders/foliage.wesl";
 impl MaterialExtension for Foliage {

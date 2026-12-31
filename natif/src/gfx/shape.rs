@@ -129,6 +129,12 @@ impl Shape {
     pub fn textured(self) -> Mesh {
         self.build(true, true)
     }
+    /// For the large meshes seen from afar: little more than half the memory of the others
+    pub fn packed(self) -> Mesh {
+        let mesh = self.build(true, true);
+        let tight = MeshCompressionArgs { quantize_attributes: vec![].into(), ..MeshCompressionArgs::regular() };
+        mesh.compressed_mesh(&tight).unwrap_or_else(|failed| failed.0)
+    }
     fn build(self, uv: bool, color: bool) -> Mesh {
         let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD);
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.vertices.iter().map(|v| v.pos.to_array()).collect::<Vec<_>>());
@@ -278,10 +284,33 @@ impl Shape {
                 if end { s.triangle(c, b, a) } else { s.triangle(c, a, b) }
             }
         }
-        s.outward(path).smooth(0.9)
+        s.outward(path).wrapped().smooth(0.9)
+    }
+    /// Lets a texture run past the seam of a closed grid, where it would be squeezed backwards into one face
+    pub fn wrapped(mut self) -> Self {
+        let mut twin: std::collections::HashMap<u32, u32> = Default::default();
+        for t in 0..self.indices.len() / 3 {
+            let u = [0, 1, 2].map(|k| self.vertices[self.indices[t * 3 + k] as usize].uv.x);
+            if u.iter().cloned().fold(0.0, f32::max) - u.iter().cloned().fold(1.0, f32::min) <= 0.5 {
+                continue;
+            }
+            for k in 0..3 {
+                if u[k] < 0.25 {
+                    let i = self.indices[t * 3 + k];
+                    let vertices = &mut self.vertices;
+                    self.indices[t * 3 + k] = *twin.entry(i).or_insert_with(|| {
+                        let mut v = vertices[i as usize];
+                        v.uv.x += 1.0;
+                        vertices.push(v);
+                        vertices.len() as u32 - 1
+                    });
+                }
+            }
+        }
+        self
     }
     /// Turns the shape inside out if its faces look towards the path instead of away from it
-    fn outward(self, path: &[Vec3]) -> Self {
+    pub fn outward(self, path: &[Vec3]) -> Self {
         let t = &self.indices[0..3];
         let p = [t[0], t[1], t[2]].map(|i| self.vertices[i as usize].pos);
         let n = (p[1] - p[0]).cross(p[2] - p[0]);

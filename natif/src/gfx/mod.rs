@@ -10,10 +10,13 @@ pub mod lens;
 pub mod life;
 pub mod masonry;
 pub mod materials;
+pub mod nursery;
+pub mod grove;
 pub mod plants;
 pub mod powers;
 pub mod props;
 pub mod road;
+pub mod shafts;
 pub mod shape;
 pub mod glints;
 pub mod rock;
@@ -46,6 +49,9 @@ pub struct Library {
     pub frosted_surface: Handle<Image>,
     pub bark: Handle<Image>,
     pub bark_surface: Handle<Image>,
+    pub mossy: Handle<Image>,
+    pub birch: Handle<Image>,
+    pub birch_surface: Handle<Image>,
     pub adverts: Handle<Image>,
     pub logo: Handle<Image>,
 }
@@ -67,6 +73,9 @@ impl FromWorld for Library {
             frosted_surface: images.add(set.frosted_surface),
             bark: images.add(set.bark),
             bark_surface: images.add(set.bark_surface),
+            mossy: images.add(set.mossy),
+            birch: images.add(set.birch),
+            birch_surface: images.add(set.birch_surface),
             adverts: images.add(textures::adverts()),
             logo: images.add(textures::logo()),
         }
@@ -92,12 +101,19 @@ impl Plugin for GraphicsPlugin {
         bevy::asset::embedded_asset!(app, "shaders/grass.wesl");
         bevy::asset::embedded_asset!(app, "shaders/particles.wesl");
         bevy::asset::embedded_asset!(app, "shaders/rain.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/shaft.wesl");
         bevy::asset::embedded_asset!(app, "shaders/water.wesl");
         bevy::asset::embedded_asset!(app, "shaders/foliage.wesl");
         bevy::asset::embedded_asset!(app, "shaders/lens.wesl");
         app.add_plugins(bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin::<lens::Lens>::default());
         let shaders = Shaders::default();
         if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
+            // A block of meshes that grows exists twice for a moment: small blocks keep that affordable
+            let blocks = bevy::render::mesh::allocator::MeshAllocatorSettings {
+                slab_allocator_settings: bevy::render::slab_allocator::SlabAllocatorSettings { max_slab_size: 96 << 20, large_threshold: 48 << 20, ..default() },
+                ..default()
+            };
+            render.insert_resource(blocks);
             render.insert_resource(shaders.clone()).add_systems(bevy::render::Render, count_shaders.in_set(bevy::render::RenderSystems::Cleanup));
         }
         app.insert_resource(shaders);
@@ -120,18 +136,19 @@ impl Plugin for GraphicsPlugin {
                 MaterialPlugin::<WaterMaterial>::default(),
                 MaterialPlugin::<fx::ParticleMaterial>::default(),
                 MaterialPlugin::<fx::RainMaterial>::default(),
+                MaterialPlugin::<shafts::ShaftMaterial>::default(),
                 MaterialPlugin::<FoliageMaterial>::default(),
                 MaterialPlugin::<sky::CloudMaterial>::default(),
             ))
             .add_systems(Update, sky::clear_sky.run_if(|s: Res<crate::capture::Script>| s.off.iter().any(|o| o == "clouds")))
-            .add_systems(Update, (spare_reflections, lens::update.after(camera::chase), glints::update.after(camera::chase)))
+            .add_systems(Update, (spare_reflections, lens::update.after(camera::chase), glints::update.after(camera::chase), shafts::update.after(sky::follow_weather), camera::keep_sky_light.after(sky::follow_weather)))
             .add_systems(Startup, (prepare, camera::spawn, fx::setup).chain())
             .add_systems(
                 Update,
                 (
-                    build_level.run_if(resource_exists_and_changed::<Race>),
+                    build_level.run_if(resource_exists::<Race>),
                     redress.run_if(resource_exists_and_changed::<Redress>),
-                    (kart::pose, kart::cast, camera::chase, plants::mow, sky::follow_weather, props::animate, powers::animate, life::animate, village::animate, country::vehicles, country::creatures, fx::update).chain(),
+                    (kart::pose, kart::cast, camera::chase, plants::mow, nursery::tend, sky::follow_weather, props::animate, powers::animate, life::animate, village::animate, village::furnish, country::vehicles, country::creatures, fx::update).chain(),
                     (weather_materials::<GroundMaterial>, weather_materials::<RoadMaterial>, weather_materials::<GrassMaterial>, weather_materials::<WaterMaterial>, weather_materials::<FoliageMaterial>, weather_materials::<BuildingMaterial>),
                 )
                     .chain()
@@ -175,7 +192,7 @@ fn build_level(
     library: Res<Library>,
     finishes: Res<kart::Finishes>,
     old: Query<Entity, With<Level>>,
-    mut built: Local<u32>,
+    (mut built, mut rest): (Local<u32>, Local<u32>),
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
     mut standard: ResMut<Assets<StandardMaterial>>,
@@ -183,24 +200,39 @@ fn build_level(
     mut roads: ResMut<Assets<RoadMaterial>>,
     mut clouds: ResMut<Assets<sky::CloudMaterial>>,
     (mut grass, mut foliage, mut water): (ResMut<Assets<GrassMaterial>>, ResMut<Assets<FoliageMaterial>>, ResMut<Assets<WaterMaterial>>),
-    (mut mediums, script, mut buildings, look): (ResMut<Assets<ScatteringMedium>>, Res<crate::capture::Script>, ResMut<Assets<BuildingMaterial>>, Res<camera::Look>),
+    (mut mediums, script, mut buildings, look, mut beams): (ResMut<Assets<ScatteringMedium>>, Res<crate::capture::Script>, ResMut<Assets<BuildingMaterial>>, Res<camera::Look>, ResMut<Assets<shafts::ShaftMaterial>>),
 ) {
     if *built == race.id {
         return;
     }
+    // The graphics card has no room for two sceneries: the old one leaves first, and its memory comes back a few pictures later
+    if !old.is_empty() {
+        old.iter().for_each(|e| commands.entity(e).despawn());
+        commands.remove_resource::<nursery::Nursery>();
+        commands.remove_resource::<plants::Lawn>();
+        *rest = 4;
+        return;
+    }
+    if *rest > 0 {
+        *rest -= 1;
+        return;
+    }
     *built = race.id;
     let start = std::time::Instant::now();
-    old.iter().for_each(|e| commands.entity(e).despawn());
     let on = |part: &str| !script.off.iter().any(|o| o == part);
     let race = race.bypass_change_detection();
     let site = site::Site::plan(race);
     let masonry = buildings.add(village::building_material(&library));
-    land::spawn(&mut commands, &race, &library, &mut meshes, &mut grounds);
+    let grove = plants::plan(race, &site);
+    let woods = grove.passages.clone();
+    commands.insert_resource(plants::Passages { list: woods.clone(), depth: 0.0 });
+    land::spawn(&mut commands, &race, &grove.canopy, &library, &mut meshes, &mut grounds);
     if on("road") {
         road::spawn(&mut commands, &race, &library, &mut meshes, &mut images, &mut roads, &mut grounds, &mut standard);
     }
+    commands.remove_resource::<nursery::Nursery>();
     if on("plants") {
-        plants::spawn(&mut commands, &race, &site, &library, &mut meshes, &mut images, &mut foliage, &mut grass, &mut water, &mut grounds);
+        plants::spawn(&mut commands, &race, &site, grove, &library, &mut meshes, &mut images, &mut foliage, &mut grass, &mut water, &mut grounds);
     }
     if on("props") {
         props::spawn(&mut commands, &race, &mut meshes, &mut standard);
@@ -221,7 +253,10 @@ fn build_level(
     if on("life") {
         life::spawn(&mut commands, &race, &finishes, &mut meshes, &mut standard);
     }
-    sky::spawn(&mut commands, &race, &library, &look, &mut mediums, &mut meshes, &mut clouds);
+    sky::spawn(&mut commands, &race, &library, &look, &mut mediums, &mut meshes, &mut clouds, &woods);
+    if on("shafts") {
+        shafts::spawn(&mut commands, &race, &library, &woods, sky::hour(race, &woods).to_sun(), &mut meshes, &mut beams);
+    }
     info!("level built in {:.2} s", start.elapsed().as_secs_f32());
 }
 

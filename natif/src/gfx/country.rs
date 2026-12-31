@@ -856,7 +856,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, meshes: &mut Ass
         // The train
         let mut units: Vec<(f32, Shape)> = vec![(9.6, engine()), (5.2, tender())];
         for k in 0..5u32 {
-            units.push((COACH, coach(track.spec.seed * 7 + k, [0x8e1f2b, 0x8e1f2b, 0x1f4d78][(track.spec.seed as usize + k as usize / 4) % 3])));
+            units.push((COACH, coach(track.spec.seed.wrapping_mul(7).wrapping_add(k), [0x8e1f2b, 0x8e1f2b, 0x1f4d78][(track.spec.seed as usize + k as usize / 4) % 3])));
         }
         for (index, (size, shape)) in units.into_iter().enumerate() {
             let mut e = commands.spawn((Level, Carriage { index, long: size, behind: long + size / 2.0 }, Transform::default(), Visibility::Hidden, Mesh3d(meshes.add(shape.textured())), MeshMaterial3d(material.clone())));

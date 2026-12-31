@@ -36,6 +36,7 @@ moteur, est dans `sim` et se teste seule avec `cargo test --release` depuis ce d
 ## Outils de mise au point
 
 - `aikart.exe --capture dossier --name vue --level 4 --at 12` : image d'une course après 12 s, avec le temps de chaque passe.
+- `aikart.exe --capture dossier --level 4 --at 12 --pace 6` : cadence réelle, mesurée à l'horloge pendant 6 s de course. Les autres captures avancent à pas fixe : leur durée d'image ne dit rien de la fluidité.
   Autres options : `--weather Pluie`, `--night`, `--sun degrés`, `--kart n`, `--distance m`, `--eye x,y,z,tx,ty,tz`,
   `--ui menu|course|pause|resultats`, `--trial`, `--battle`, `--power`, `--off taa,ssr,plants…`.
 - `aikart.exe --capture dossier --ui parcours` : utilise tous les boutons du menu, à la recherche d'un plantage.

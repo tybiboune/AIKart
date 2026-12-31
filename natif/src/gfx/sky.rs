@@ -89,6 +89,22 @@ impl Daylight {
     }
 }
 
+/// The hour of the race. In a wood the sun must fall across the road
+pub fn hour(race: &Race, passages: &[(f32, f32)]) -> Daylight {
+    let mut daylight = race.daylight;
+    // The sun stands ahead and to the left of the wood that the road goes through, high enough to pierce its crowns
+    if let Some((start, long)) = passages.first() {
+        let track = &race.world.track;
+        let heading = track.frame(start + long * 0.4 / track.length).heading;
+        daylight.azimuth = heading.x.atan2(heading.z) + 1.0;
+        if daylight.night < 0.5 {
+            let hour = crate::game::daylight(daylight.elevation.to_degrees().clamp(42.0, 50.0), 0.0, false);
+            daylight = Daylight { azimuth: daylight.azimuth, ..hour };
+        }
+    }
+    daylight
+}
+
 pub fn spawn(
     commands: &mut Commands,
     race: &Race,
@@ -97,8 +113,9 @@ pub fn spawn(
     mediums: &mut Assets<ScatteringMedium>,
     meshes: &mut Assets<Mesh>,
     clouds: &mut Assets<CloudMaterial>,
+    passages: &[(f32, f32)],
 ) {
-    let daylight = race.daylight;
+    let daylight = hour(race, passages);
     commands.insert_resource(daylight);
     commands.spawn((Level, Atmosphere::earth(mediums.add(ScatteringMedium::earth(256, 256).with_density_multiplier(look.air)))));
     commands.spawn((
@@ -117,7 +134,7 @@ pub fn spawn(
             num_cascades: 4,
             minimum_distance: 0.3,
             first_cascade_far_bound: 14.0,
-            maximum_distance: 420.0,
+            maximum_distance: 300.0,
             overlap_proportion: 0.18,
         }
         .build(),
@@ -178,6 +195,7 @@ pub fn follow_weather(
     mut ambient: ResMut<GlobalAmbientLight>,
     mut haze: ResMut<Haze>,
     look: Res<Look>,
+    woods: Option<ResMut<super::plants::Passages>>,
 ) {
     let Some(race) = race else { return };
     let w = &race.world.weather;
@@ -188,7 +206,8 @@ pub fn follow_weather(
     climate.0 = Climate {
         // Under a downpour the road shines at once, even if it only gets slippery little by little
         ground: Vec4::new(w.wet.max(s.rain * 0.8), w.snow_cover, w.puddles().max(smoothstep(0.55, 1.0, s.rain) * 0.7), s.rain * (1.0 - s.snow)),
-        wind: Vec4::new(blow.x, blow.y, time.elapsed_secs(), daylight.night),
+        wind: Vec4::new(blow.x, blow.y, 0.0, daylight.night),
+        sun: daylight.to_sun().extend(1.0 - overcast(s)),
     };
 
     let overcast = overcast(s);
@@ -237,7 +256,7 @@ pub fn follow_weather(
             layer: Vec4::new(lerp(0.4, 0.86, s.cloud) + overcast * 0.12, 0.0075 + s.storm * 0.006, 1500.0 - s.rain * 500.0, 1900.0 + s.storm * 1800.0),
             drift: Vec4::new(drift.x, drift.y, s.rain.max(s.storm), w.flash * lerp(11_000.0, 3.5, daylight.night)),
             ambient: sky.extend(0.4 * (1.0 - overcast)),
-            sun: (radiance.lerp(Vec3::splat(radiance.element_sum() / 3.0) * 0.09, overcast) * lerp(1.0, 0.45, daylight.night)).extend(56.0),
+            sun: (radiance.lerp(Vec3::splat(radiance.element_sum() / 3.0) * 0.09, overcast) * lerp(1.0, 0.45, daylight.night)).extend(lerp(50.0, 28.0, overcast.max(daylight.night))),
             night: Vec4::new(daylight.night, overcast, look.filter * (1.0 - overcast) * (1.0 - daylight.night), 0.0),
         };
     }
@@ -253,7 +272,28 @@ pub fn follow_weather(
     );
     let thick = (s.fog * 0.03 + s.rain * 0.004 + s.snow * s.snow * 0.006) * (1.0 - smoothstep(0.3, 0.7, overcast));
     let low = smoothstep(0.35, 0.12, daylight.elevation) * (1.0 - daylight.night) * (1.0 - overcast) * 0.0035;
-    fog.density_factor = thick + low;
-    let away = if thick + low > 0.0006 { 0.0 } else { -50_000.0 };
-    at.translation = camera.translation() * Vec3::new(1.0, 0.0, 1.0) + Vec3::Y * 20.0 + Vec3::Y * away;
+    // Under the crowns the air is damp: the sun draws shafts in it
+    let eye = camera.translation();
+    let under = woods.map_or(0.0, |mut p| {
+        let goal = p.at(&race.world.track, eye.x, eye.z);
+        p.depth += (goal - p.depth) * (time.delta_secs() * 2.5).min(1.0);
+        p.depth
+    });
+    // The leaves give their colour to the light of the shade
+    let c = ambient.color.to_linear();
+    let green = under * (1.0 - daylight.night) * (1.0 - overcast) * (1.0 - w.snow_cover);
+    ambient.color = Color::linear_rgb(c.red * lerp(1.0, 0.95, green), c.green, c.blue * lerp(1.0, 0.55, green));
+    fog.density_factor = thick + low + under * 0.014 * (1.0 - overcast) * (1.0 - s.snow * 0.6);
+    // Spots of sun keep their edges, though the leaves that draw them are high above the road
+    sun.0.soft_shadow_size = Some(lerp(24.0, 3.0, under));
+    ambient.brightness *= lerp(1.0, 0.60, green);
+    fog.scattering_asymmetry = lerp(0.8, 0.42, under);
+    // Milk-white in the open, gold under the leaves
+    let tint = Vec3::new(7.0, 5.9, 3.7).lerp(Vec3::new(3.0, 3.0, 3.1), w.snow_cover);
+    let tint = Vec3::ONE.lerp(tint, under);
+    fog.light_tint = Color::linear_rgb(tint.x, tint.y, tint.z);
+    // Only the air below the crowns: above them it is all in the sun, and would veil the shafts
+    at.scale = Vec3::new(900.0, 60.0, 900.0).lerp(Vec3::new(120.0, 13.0, 120.0), under);
+    let away = if fog.density_factor > 0.0006 { 0.0 } else { -50_000.0 };
+    at.translation = camera.translation() * Vec3::new(1.0, 0.0, 1.0) + Vec3::Y * (lerp(20.0, eye.y + 2.8, under) + away);
 }

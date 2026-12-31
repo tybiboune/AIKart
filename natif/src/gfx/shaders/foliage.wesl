@@ -12,6 +12,7 @@ import bevy_pbr::render::view_transformations::position_world_to_clip;
 import bevy_pbr::render::{pbr_types, pbr_functions};
 import bevy_pbr::render::mesh_bindings::mesh;
 import package::gfx::shaders::common::{Climate, hash21, tangent_normal};
+// Bark: colour.b is the moss that grows on it
 
 @if(PREPASS_PIPELINE)
 import bevy_pbr::{prepass::io::{Vertex, VertexOutput, decompress_vertex}, deferred::functions::deferred_output};
@@ -34,8 +35,19 @@ struct FoliageSettings {
 @group(3) @binding(101) var color_sampler: sampler;
 @group(3) @binding(102) var surface_map: texture_2d<f32>;
 @group(3) @binding(103) var<uniform> settings: FoliageSettings;
+@group(3) @binding(104) var mossy_map: texture_2d<f32>;
+
+/// Smooth noise from 0 to 1
+fn value2(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = p - i;
+    let u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x), mix(hash21(i + vec2(0.0, 1.0)), hash21(i + 1.0), u.x), u.y);
+}
 
 fn sway(world: vec3<f32>, origin: vec3<f32>, data: vec4<f32>, time: f32) -> vec3<f32> {
+    // Distant trees melted together stand still
+    if abs(data.a) > 1.5 { return world; }
     let wind = settings.climate.wind.xy;
     let force = length(wind);
     let along = wind / max(force, 0.001);
@@ -70,6 +82,18 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
 }
 @if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS)
     out.previous_world_position = vec4(sway(still, origin, v.color, globals.time - globals.delta_time), 1.0);
+@if(PREPASS_PIPELINE && !PREPASS_FRAGMENT)
+    if settings.tint.w < 0.5 {
+        // Gaps in the crowns line up with the sun from their top to the ground:
+        // it falls in spots on the road, and in shafts through the air
+        let sun = settings.climate.sun.xyz;
+        let across = normalize(vec3(sun.z + 0.0001, 0.0, -sun.x));
+        let p = vec2(dot(world, across), dot(world, cross(sun, across)));
+        let gap = value2(p * 0.23) * 0.68 + value2(p * 0.61 + 17.0) * 0.32;
+        out.color.a = 0.5 + (gap - 0.53) * 9.0;
+        // Half of the sprays are enough to draw the shade of a tree
+        if fract(v.color.b * 7.31) < 0.62 { out.position = vec4(2.0, 2.0, 2.0, 1.0); }
+    }
 @if(VERTEX_OUTPUT_INSTANCE_INDEX)
     out.instance_index = vertex_in.instance_index;
 @if(VISIBILITY_RANGE_DITHER)
@@ -95,6 +119,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 }
 @if(!PREPASS_PIPELINE || DEFERRED_PREPASS) {
     let surface = textureSample(surface_map, color_sampler, in.uv);
+    var mossy = vec4(0.0);
+    if settings.tint.w > 0.5 { mossy = textureSampleBias(mossy_map, color_sampler, in.uv, view.mip_bias); }
     let climate = settings.climate;
     var pbr_input = pbr_types::pbr_input_new();
     pbr_input.flags = mesh[in.instance_index].flags;
@@ -116,11 +142,41 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // A card seen from behind its normal would mirror the whole sky: turn it back to the eye
     n = normalize(n + pbr_input.V * max(0.25 - dot(n, pbr_input.V), 0.0));
 
+    var behind = 0.0;
     // Each tree its own shade
     let origin = mesh_functions::get_world_from_local(in.instance_index)[3].xyz;
-    let own = hash21(floor(origin.xz * 3.0));
-    let warm = hash21(floor(origin.zx * 5.0) + 9.0);
+    var shade = min(floor(vec2(hash21(floor(origin.xz * 3.0)), hash21(floor(origin.zx * 5.0) + 9.0)) * 8.0), vec2(7.0));
+    // Melted into a tile, it brought its shade along
+    if abs(in.color.a) > 1.5 {
+        let k = round(abs(in.color.a)) - 2.0;
+        shade = vec2(k % 8.0, floor(k / 8.0));
+    }
+    let own = shade.x / 7.0;
+    let warm = shade.y / 7.0;
     var color = texel.rgb * settings.tint.rgb * (0.78 + own * 0.42);
+    // Moss on the foot of the trunk, first in the furrows and on the side of the shade
+    if settings.tint.w > 0.5 {
+        let spots = value2(vec2(in.world_position.x + in.world_position.z, in.world_position.y) * 1.7);
+        let north = 0.5 - 0.5 * dot(normalize(in.world_normal.xz + vec2(0.0001)), normalize(climate.sun.xz + vec2(0.0001)));
+        let moss = smoothstep(0.35, 0.75, in.color.b * (0.65 + 0.45 * north) + spots * 0.35 + max(n.y, 0.0) * 0.35 - 0.08) * (1.0 - climate.ground.y * 0.92);
+        color = mix(color, mossy.rgb * settings.tint.a * (0.8 + own * 0.3), moss);
+    } else if settings.tint.w > -0.5 {
+        // Every leaf has two faces. Lit on the one we see, it is deep green with a satin sheen;
+        // lit on the other, the light crosses it: it turns yellow-green, and glows most when we look towards the sun
+        let sun = climate.sun.xyz;
+        let day = climate.sun.w * (1.0 - climate.wind.w);
+        var face = normalize(cross(q1, q2));
+        face *= select(-1.0, 1.0, dot(face, pbr_input.V) >= 0.0);
+        face = normalize(t * tn.x * 1.5 + b * tn.y * 1.5 + face * tn.z);
+        behind = smoothstep(0.12, -0.30, dot(face, sun)) * day;
+        let towards = saturate(dot(-pbr_input.V, sun));
+        let glow = mix(0.55, 1.45, towards * towards) * mix(0.75, 1.15, surface.a);
+        let crossed = pow(color, vec3(0.92)) * vec3(1.02, 1.28, 0.34) * glow;
+        let front = color * mix(vec3(1.0), vec3(0.60, 0.68, 0.22), day);
+        color = min(mix(front, crossed, behind), vec3(0.75));
+        // The light that crosses is received by the far face
+        n = normalize(mix(normalize(n + face * 0.9), normalize(n * 0.5 - face * 0.8 + sun * 0.7), behind));
+    }
     // Winter leaves already carry their snow: neither the hour of autumn nor the shade of the crown may soil it
     let white = select(0.0, smoothstep(0.35, 0.75, min(texel.r, texel.b)), settings.tint.w < -0.5);
     if settings.tint.w < 0.5 {
@@ -136,11 +192,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.world_normal = normalize(in.world_normal);
     pbr_input.N = n;
     pbr_input.material.base_color = vec4(color * (1.0 - wet * 0.28), 1.0);
-    pbr_input.material.perceptual_roughness = mix(surface.b, surface.b * 0.62, wet * (1.0 - snow));
-    pbr_input.material.reflectance = vec3(0.22);
+    pbr_input.material.perceptual_roughness = mix(surface.b * select(1.0, 0.82, settings.tint.w < 0.5), surface.b * 0.62, wet * (1.0 - snow));
+    // No mirror on the face that the light crosses: seen edge-on it would turn grey
+    pbr_input.material.reflectance = vec3(select(0.22, mix(0.12, 0.0, behind), settings.tint.w < 0.5));
     pbr_input.material.flags = pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE | pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
     pbr_input.diffuse_occlusion = vec3(surface.a * mix(0.4, 1.0, in.color.g));
-    pbr_input.specular_occlusion = surface.a * mix(0.25, 1.0, in.color.g);
+    pbr_input.specular_occlusion = surface.a * mix(0.05, 0.32, in.color.g) * (1.0 - behind * 0.9);
 @if(PREPASS_PIPELINE)
     return deferred_output(in, pbr_input);
 @else {
@@ -157,5 +214,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 fn fragment(in: VertexOutput) {
 @if(VISIBILITY_RANGE_DITHER)
     pbr_functions::visibility_range_dither(in.position, in.visibility_range_dither);
-    if settings.tint.w < 0.5 && textureSample(color_map, color_sampler, in.uv).a < 0.5 { discard; }
+    if settings.tint.w < 0.5 {
+        if in.color.a > 0.5 { discard; }
+        if textureSample(color_map, color_sampler, in.uv).a < 0.5 { discard; }
+    }
 }

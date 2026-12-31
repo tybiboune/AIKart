@@ -38,6 +38,8 @@ pub struct Script {
     pub trial: bool,
     /// Settings of the picture to compare, one shot each (`curve,darker,saturation,contrast,warmth,air,filter,fill/...`)
     pub looks: Vec<[f32; 8]>,
+    /// Seconds of racing drawn as fast as the computer can, to time the pictures with a real clock (0: no timing)
+    pub pace: f32,
     /// Effects to switch off, to find a fault or to measure what each one costs
     pub off: Vec<String>,
 }
@@ -63,6 +65,7 @@ impl Script {
             power: args.iter().any(|a| a == "--power"),
             battle: args.iter().any(|a| a == "--battle"),
             trial: args.iter().any(|a| a == "--trial"),
+            pace: get("--pace").and_then(|s| s.parse().ok()).unwrap_or(0.0),
             name: get("--name").unwrap_or("vue".into()),
             off: get("--off").map(|s| s.split(',').map(str::to_string).collect()).unwrap_or_default(),
         }
@@ -114,17 +117,137 @@ impl Plugin for CapturePlugin {
     fn build(&self, app: &mut App) {
         // A steady clock: the pictures do not depend on what else the computer is doing
         let step = std::time::Duration::from_secs_f64(1.0 / 30.0);
+        // The pause between two pictures spares the computer, but must not be there when the pace is measured
+        let pause = if app.world().resource::<Script>().pace > 0.0 { 0 } else { 45 };
         app.add_plugins((FrameTimeDiagnosticsPlugin::default(), bevy::render::diagnostic::RenderDiagnosticsPlugin))
-            .add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(std::time::Duration::from_millis(45)))
+            .add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(std::time::Duration::from_millis(pause)))
             .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(step))
             .init_resource::<Canvas>()
             .insert_resource(Progress { shot: 0, frames: 0, raced: 0.0, slow: 0.0, done: 0 })
             .add_systems(Update, run.before(crate::game::advance));
+        if pause == 0 {
+            app.add_systems(First, mark("main: wait"))
+                .add_systems(PreUpdate, mark("main: first"))
+                .add_systems(Update, mark("main: before update").before(run))
+                .add_systems(PostUpdate, mark("main: update").before(bevy::transform::TransformSystems::Propagate).before(bevy::camera::visibility::VisibilitySystems::CalculateBounds))
+                .add_systems(PostUpdate, {
+                    use bevy::camera::visibility::VisibilitySystems as V;
+                    use bevy::light::SimulationLightSystems as L;
+                    use bevy::transform::TransformSystems as T;
+                    (
+                        mark("main: moves").after(T::Propagate).before(V::CalculateBounds),
+                        mark("main: bounds").after(V::CalculateBounds).before(V::CheckVisibility),
+                        mark("main: propagate").after(V::VisibilityPropagate).after(V::CalculateBounds).before(V::CheckVisibility),
+                        mark("main: seen by the eye").after(V::CheckVisibility).before(L::CheckLightVisibility),
+                        mark("main: seen by the lights").after(L::CheckLightVisibility).before(V::MarkNewlyHiddenEntitiesInvisible),
+                    )
+                })
+                .add_systems(Last, (watch, mark("main: rest")).chain());
+        }
         // Without a window nothing holds the game back: on a busy graphics card the pictures waiting to be drawn would
         // pile up until the memory is full. The next one only starts when this one is finished.
         if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
-            render.add_systems(bevy::render::Render, one_at_a_time.in_set(bevy::render::RenderSystems::Cleanup));
+            if pause == 0 {
+                render.add_systems(bevy::render::Render, one_ahead.in_set(bevy::render::RenderSystems::Cleanup));
+            } else {
+                render.add_systems(bevy::render::Render, one_at_a_time.in_set(bevy::render::RenderSystems::Cleanup));
+            }
+            if pause == 0 {
+                use bevy::render::RenderSystems as R;
+                render.add_systems(bevy::render::Render, (
+                    mark("render: wait and extract").before(R::ExtractCommands),
+                    mark("render: assets").after(R::PrepareAssets).before(R::CreateViews),
+                    mark("render: views").after(R::PrepareViews).before(R::Queue),
+                    mark("render: queue").after(R::Queue).before(R::PhaseSort),
+                    mark("render: sort").after(R::PhaseSort).before(R::Prepare),
+                    mark("render: prepare").after(R::Prepare).before(R::Render),
+                    mark("render: draw").after(R::Render).before(R::Cleanup),
+                    mark("render: card").after(R::Cleanup).before(R::PostCleanup),
+                ));
+            }
         }
+    }
+}
+
+/// Time spent between marks set along each schedule, summed over the pictures: (label, milliseconds, count)
+static MARKS: std::sync::Mutex<Vec<(&'static str, f32, u32)>> = std::sync::Mutex::new(Vec::new());
+#[derive(Resource)]
+struct Mark(std::time::Instant);
+/// Charges the time since the last mark to the stage that ends here
+fn mark(label: &'static str) -> impl FnMut(&mut World) {
+    move |world: &mut World| {
+        let now = std::time::Instant::now();
+        if let Some(before) = world.get_resource::<Mark>() {
+            let ms = (now - before.0).as_secs_f32() * 1000.0;
+            let mut marks = MARKS.lock().unwrap();
+            match marks.iter_mut().find(|m| m.0 == label) {
+                Some(m) => *m = (label, m.1 + ms, m.2 + 1),
+                None => marks.push((label, ms, 1)),
+            }
+        }
+        world.insert_resource(Mark(now));
+    }
+}
+
+/// Which meshes the engine has to measure again for this picture
+fn watch(by_asset: Query<(), AssetChanged<Mesh3d>>, by_part: Query<(), Changed<Mesh3d>>, mut events: MessageReader<AssetEvent<Mesh>>, changed: Query<&Mesh3d, (Or<(AssetChanged<Mesh3d>, Changed<Mesh3d>)>, Without<bevy::camera::visibility::NoFrustumCulling>)>, assets: Res<Assets<Mesh>>, mut turn: Local<u32>) {
+    *turn += 1;
+    let modified = events.read().filter(|e| matches!(e, AssetEvent::Modified { .. })).count();
+    if *turn % 97 == 0 {
+        let start = std::time::Instant::now();
+        let list: Vec<usize> = changed.iter().map(|m| assets.get(m.id()).map_or(0, |m| m.count_vertices())).collect();
+        info!("capture: {} by their asset, {} by their component, {modified} modified events", by_asset.iter().count(), by_part.iter().count());
+        info!("capture: {} meshes to measure again, {} vertices, largest {:?}, listed in {:.1} ms", list.len(), list.iter().sum::<usize>(), list.iter().max(), start.elapsed().as_secs_f32() * 1000.0);
+    }
+}
+
+/// What the scene is made of, counted once
+fn census(
+    meshes: Query<(&Mesh3d, &ViewVisibility, Has<bevy::camera::visibility::VisibilityRange>, Has<bevy::light::NotShadowCaster>)>,
+    all: Query<Entity>,
+    views: Query<(&Camera, Option<&Name>)>,
+    boundless: Query<&Mesh3d, (Without<bevy::camera::primitives::Aabb>, Without<bevy::camera::visibility::NoFrustumCulling>)>,
+    changed: Query<&Mesh3d, Or<(AssetChanged<Mesh3d>, Changed<Mesh3d>)>>,
+    assets: Res<Assets<Mesh>>,
+) {
+    // Memory of all the meshes, the heaviest first
+    let mut heavy: Vec<(usize, usize)> = assets.iter().filter(|(_, m)| m.asset_usage.contains(bevy::asset::RenderAssetUsages::MAIN_WORLD)).map(|(_, m)| (m.count_vertices(), m.get_vertex_buffer_size() + m.get_index_buffer_bytes().map_or(0, |b| b.len()))).collect();
+    heavy.sort_by_key(|h| std::cmp::Reverse(h.1));
+    info!("capture: {} meshes in memory, {} MB, {} vertices, largest (vertices, bytes) {:?}", heavy.len(), heavy.iter().map(|h| h.1).sum::<usize>() >> 20, heavy.iter().map(|h| h.0).sum::<usize>(), &heavy[..heavy.len().min(8)]);
+    let sizes = |list: Vec<AssetId<Mesh>>| list.iter().map(|m| assets.get(*m).map_or(0, |m| m.count_vertices())).collect::<Vec<_>>();
+    info!("capture: vertices of meshes without bounds {:?}", sizes(boundless.iter().map(|m| m.id()).take(40).collect()));
+    info!("capture: vertices of changed meshes {:?}", sizes(changed.iter().map(|m| m.id()).take(40).collect()));
+    let mut sorts: std::collections::HashMap<AssetId<Mesh>, (u32, u32, bool, bool)> = Default::default();
+    for (m, seen, range, no_shadow) in &meshes {
+        let s = sorts.entry(m.id()).or_insert((0, 0, range, no_shadow));
+        s.0 += 1;
+        s.1 += seen.get() as u32;
+    }
+    let (n, seen) = sorts.values().fold((0, 0), |a, s| (a.0 + s.0, a.1 + s.1));
+    let ranged: u32 = sorts.values().filter(|s| s.2).map(|s| s.0).sum();
+    let casting: u32 = sorts.values().filter(|s| !s.3).map(|s| s.0).sum();
+    info!("capture: {} entities, {n} meshes of {} sorts, {seen} seen, {ranged} with a range, {casting} casting shadows, {} cameras", all.iter().count(), sorts.len(), views.iter().count());
+    let mut list: Vec<_> = sorts.values().collect();
+    list.sort_by_key(|s| std::cmp::Reverse(s.0));
+    info!("capture: largest sorts (count, seen, range, no shadow) {:?}", &list[..list.len().min(14)]);
+}
+
+/// When the pace is measured: the next picture is prepared while the card draws this one, as in a window
+fn one_ahead(device: Res<bevy::render::renderer::RenderDevice>, queue: Res<bevy::render::renderer::RenderQueue>, mut sent: Local<u32>, drawn: Local<std::sync::Arc<std::sync::atomic::AtomicU32>>) {
+    use bevy::render::render_resource::PollType;
+    use std::sync::atomic::Ordering::Relaxed;
+    *sent += 1;
+    let count = (*drawn).clone();
+    queue.on_submitted_work_done(move || {
+        count.fetch_add(1, Relaxed);
+    });
+    let start = std::time::Instant::now();
+    while *sent - drawn.load(Relaxed) > 1 {
+        if device.poll(PollType::Poll).is_err() || start.elapsed().as_secs() > 20 {
+            error!("capture: the graphics card does not answer, giving up");
+            std::process::exit(3);
+        }
+        std::thread::sleep(std::time::Duration::from_micros(200));
     }
 }
 
@@ -149,6 +272,10 @@ fn is_moment(script: &Script, world: &aikart_sim::world::World) -> bool {
     match script.when.as_deref() {
         Some("eclair") => world.weather.flash > 0.45 && (0..6).all(|k| !world.track.in_tunnel(aikart_sim::track::wrap(b.t + k as f32 * 25.0 / world.track.length))),
         Some("rue") => along_street(world, b.t).is_some_and(|f| (0.2..0.3).contains(&f)),
+        Some("foret") => crate::gfx::plants::passages(&world.track, world.terrain.seed).iter().any(|(start, long)| {
+            let into = aikart_sim::track::wrap(b.t - start) * world.track.length;
+            into > 18.0f32.min(long * 0.25) && into < long * 0.55
+        }),
         Some("paroi") => world.track.cliff(b.t).0 >= 1.0 && world.track.cliff(aikart_sim::track::wrap(b.t + 45.0 / world.track.length)).0 >= 1.0,
         Some("rue3") => along_street(world, b.t).is_some_and(|f| (0.08..0.15).contains(&f)),
         Some("rue2") => along_street(world, b.t).is_some_and(|f| (0.5..0.6).contains(&f)),
@@ -196,6 +323,7 @@ fn run(
     clock: Res<Time<Real>>,
     canvas: Res<Canvas>,
     mut look: ResMut<crate::gfx::camera::Look>,
+    mut timed: Local<(Option<std::time::Instant>, Vec<f32>)>,
 ) {
     let Some(folder) = &script.folder else { return };
     if script.ui.as_deref() == Some("parcours") {
@@ -260,11 +388,36 @@ fn run(
             progress.slow = progress.slow.max(ms as f32);
         }
     }
-    let moment = is_moment(&script, &race.world) || progress.frames > if script.when.as_deref() == Some("eclair") { 600 } else { 42 };
+    // The game's own clock advances by equal steps here: only the computer's clock tells the real pace
+    let now = std::time::Instant::now();
+    if let Some(before) = timed.0.replace(now)
+        && progress.frames > 40
+    {
+        if timed.1.is_empty() {
+            MARKS.lock().unwrap().clear();
+        }
+        timed.1.push((now - before).as_secs_f32() * 1000.0);
+    }
+    if script.pace > 0.0 && (timed.1.len() as f32) < script.pace * 30.0 {
+        return;
+    }
+    let moment = script.pace > 0.0 || is_moment(&script, &race.world) || progress.frames > if script.when.as_deref() == Some("eclair") { 600 } else { 42 };
     if moment && progress.frames > warm + 40 && *ready > 30 && race.world.clock >= progress.raced + 1.2 - STEP {
         let path = format!("{folder}/{}-{}.png", script.name, progress.shot);
         let mean = diagnostics.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).and_then(|d| d.average()).unwrap_or(0.0);
         info!("capture {path}: mean {mean:.2} ms, worst {:.2} ms, kart at {:?}, drift {} level {}, {} frames", progress.slow, race.world.karts[script.kart].body.pos, race.world.karts[script.kart].body.drift, race.world.karts[script.kart].body.drift_level, progress.frames);
+        if script.pace > 0.0 {
+            timed.1.sort_by(f32::total_cmp);
+            let (all, n) = (&timed.1, timed.1.len());
+            let late = all.iter().filter(|ms| **ms > 33.3).count();
+            info!("capture: real pace over {n} pictures: mean {:.1} ms, 95 % under {:.1} ms, worst {:.1} ms, {late} over 33.3 ms", all.iter().sum::<f32>() / n as f32, all[n * 95 / 100], all[n - 1]);
+        }
+        if script.pace > 0.0 {
+            commands.run_system_cached(census);
+        }
+        for (label, ms, n) in MARKS.lock().unwrap().iter() {
+            info!("capture: {label} {:.1} ms", ms / *n as f32);
+        }
         // Time spent by the graphics card on each pass, the heaviest first
         let mut passes: Vec<(f64, String)> = diagnostics
             .iter()

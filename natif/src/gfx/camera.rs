@@ -7,7 +7,7 @@ use bevy::anti_alias::taa::TemporalAntiAliasing;
 use bevy::camera::{Exposure, Hdr};
 use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass, MotionVectorPrepass, NormalPrepass};
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
-use bevy::light::{AtmosphereEnvironmentMapLight, ShadowFilteringMethod, VolumetricFog};
+use bevy::light::{AtmosphereEnvironmentMapLight, EnvironmentMapLight, GeneratedEnvironmentMapLight, ShadowFilteringMethod, VolumetricFog};
 use bevy::pbr::{AtmosphereSettings, ContactShadows, ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel, ScreenSpaceReflections};
 use bevy::post_process::bloom::Bloom;
 use bevy::post_process::motion_blur::MotionBlur;
@@ -80,17 +80,17 @@ pub fn spawn(mut commands: Commands, script: Res<crate::capture::Script>, canvas
         (DepthPrepass, NormalPrepass, MotionVectorPrepass, DeferredPrepass),
         (
             AtmosphereSettings { aerial_view_lut_max_distance: 12_000.0, ..default() },
-            AtmosphereEnvironmentMapLight { size: UVec2::splat(256), ..default() },
-            VolumetricFog { ambient_intensity: 0.0, step_count: 20, jitter: 1.0, ..default() },
+            AtmosphereEnvironmentMapLight { size: UVec2::splat(128), ..default() },
+            VolumetricFog { ambient_intensity: 0.0, step_count: 13, jitter: 2.5, ..default() },
             Exposure { ev100: 13.0 },
         ),
         (
             ScreenSpaceAmbientOcclusion {
-                quality_level: ScreenSpaceAmbientOcclusionQualityLevel::Ultra,
+                quality_level: ScreenSpaceAmbientOcclusionQualityLevel::High,
                 radius: 0.9,
                 constant_object_thickness: 0.35,
             },
-            ContactShadows { linear_steps: 24, thickness: 0.18, length: 0.6 },
+            ContactShadows { linear_steps: 12, thickness: 0.18, length: 0.6 },
             ScreenSpaceReflections {
                 min_perceptual_roughness: 0.0..0.0,
                 max_perceptual_roughness: 0.38..0.5,
@@ -136,6 +136,38 @@ pub fn spawn(mut commands: Commands, script: Res<crate::capture::Script>, canvas
     }
 }
 
+/// The light of the sky, filtered for every roughness, costs a fifth of a picture and hardly ever changes:
+/// it is made again when a race starts and when the sun does, then kept
+pub fn keep_sky_light(
+    mut commands: Commands,
+    shaders: Res<super::Shaders>,
+    race: Option<Res<Race>>,
+    sun: Query<(&DirectionalLight, &Transform), Without<Camera3d>>,
+    camera: Single<(Entity, Option<&GeneratedEnvironmentMapLight>, Has<EnvironmentMapLight>), With<Camera3d>>,
+    mut kept: Local<Option<GeneratedEnvironmentMapLight>>,
+    mut state: Local<(u32, u32, Vec4)>,
+) {
+    let (entity, active, filtered) = *camera;
+    let (Some(race), Ok((light, at))) = (race, sun.single()) else { return };
+    let (left, id, made_for) = &mut *state;
+    let now = at.forward().extend(light.illuminance.max(1e-3).ln());
+    if *id != race.id || shaders.waiting() > 0 || !filtered {
+        (*id, *left) = (race.id, 90);
+    } else if (now - *made_for).abs().max_element() > 0.02 {
+        *left = (*left).max(3);
+    }
+    if *left > 0 {
+        *left -= 1;
+        *made_for = now;
+        if active.is_none() && let Some(source) = kept.clone() {
+            commands.entity(entity).insert(source);
+        }
+    } else if let Some(source) = active {
+        *kept = Some(source.clone());
+        commands.entity(entity).remove::<GeneratedEnvironmentMapLight>();
+    }
+}
+
 pub fn chase(
     race: Option<Res<Race>>,
     view: Res<View>,
@@ -144,6 +176,7 @@ pub fn chase(
     mut camera: Single<(&mut Transform, &mut Projection, &mut Chase, &mut Exposure, Option<&mut ScreenSpaceReflections>, &mut ColorGrading, &mut DistanceFog, &mut Tonemapping)>,
     haze: Res<super::Haze>,
     look: Res<Look>,
+    woods: Option<Res<super::plants::Passages>>,
 ) {
     let Some(race) = race else { return };
     let (at, projection, chase, exposure, mirrors, grading, fog, tone) = &mut *camera;
@@ -225,6 +258,8 @@ pub fn chase(
     }
     let dim = smoothstep(0.5, 1.0, world.weather.sky.cloud).max(super::sky::overcast(&world.weather.sky)) * 2.1;
     exposure.ev100 = lerp(daylight.ev100 - dim * (1.0 - daylight.night), 11.2 - daylight.night * 6.4, chase.tunnel);
+    // The eye opens up in the shade of the trees
+    exposure.ev100 -= woods.as_ref().map_or(0.0, |w| w.depth) * 0.6 * (1.0 - daylight.night) * (1.0 - chase.tunnel);
     exposure.ev100 += look.darker * (1.0 - daylight.night) * (1.0 - chase.tunnel);
     let seen = haze.0 * exposure.exposure();
     fog.color = Color::linear_rgb(seen.x, seen.y, seen.z);
