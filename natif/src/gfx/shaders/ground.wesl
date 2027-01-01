@@ -7,7 +7,7 @@ import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_view_bindings::globals;
 @if(PREPASS_PIPELINE)
 import bevy_render::globals::Globals;
-import package::gfx::shaders::common::{Climate, hash22, blooming, meadow_tint, tangent_normal, ripples, soak, glitter, sink, overshadow};
+import package::gfx::shaders::common::{open_sky, surroundings, Climate, hash22, blooming, meadow_tint, tangent_normal, ripples, soak, glitter, sink, overshadow};
 
 @if(PREPASS_PIPELINE)
 import bevy_pbr::{prepass::io::{VertexOutput, FragmentOutput}, deferred::functions::deferred_output};
@@ -36,6 +36,9 @@ struct GroundSettings {
 @group(3) @binding(103) var noise_map: texture_2d<f32>;
 @group(3) @binding(104) var noise_sampler: sampler;
 @group(3) @binding(105) var<uniform> settings: GroundSettings;
+@group(3) @binding(106) var contact_map: texture_2d<f32>;
+@group(3) @binding(107) var contact_sampler: sampler;
+@group(3) @binding(108) var bounce_map: texture_3d<f32>;
 
 /// Height of the lakes and of the sea, the same as in the simulation
 const WATER: f32 = -2.2;
@@ -501,6 +504,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     world_n = normalize(mix(world_n, crystal.xyz, crystal.w));
     rough = mix(rough, 0.16, crystal.w);
 
+    // Close to what stands on it the ground is dark. Steep faces read it a little before them: their foot only
+    let closed = open_sky(contact_map, contact_sampler, p.xz + n.xz * 0.35, settings.climate.season.z);
+    // (the golden floor of a field lies among its own stalks: they are not its walls)
+    let shelter = mix(1.0, closed, step(0.25, settings.options.y) * smoothstep(0.35, 0.80, n.y) * (1.0 - smoothstep(60.0, 130.0, distance)));
+    albedo *= mix(0.40, 1.0, smoothstep(0.25, 1.0, shelter));
+    ao *= shelter;
     pbr_input.material.base_color = vec4(albedo, 1.0);
     pbr_input.material.perceptual_roughness = clamp(rough, 0.05, 1.0);
     pbr_input.material.metallic = 0.0;
@@ -508,11 +517,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.reflectance = vec3(mix(mix(0.4, 0.18, vegetation), 0.5, max(pool, snow * 0.3)));
     // Deep in a tunnel (second weight of the concrete) the lamps and the walls replace the sky
     let deep = in.color.g * step(1.0, settings.options.w);
-    pbr_input.diffuse_occlusion = vec3(ao * (1.0 - deep));
+    // The sunlit rock and walls around light this place too; between them the sky is narrow
+    let around = surroundings(bounce_map, contact_sampler, p, n, settings.climate.season.z);
+    pbr_input.diffuse_occlusion = vec3(ao * (1.0 - deep) * mix(0.42, 1.0, around.sky));
     pbr_input.specular_occlusion = 1.0 - deep;
     // The packed surface has no room for the line above: without this the sky would shine in the tunnel
     pbr_input.material.reflectance *= 1.0 - deep;
     pbr_input.material.emissive = vec4(albedo * ao * vec3(0.88, 0.90, 0.88) * settings.options.w * deep * view.exposure, 0.0);
+    pbr_input.material.emissive += vec4(albedo * ao * around.light * 0.3183 * settings.climate.sun.w * (1.0 - deep) * view.exposure, 0.0);
     pbr_input.N = world_n;
 
 @if(PREPASS_PIPELINE) {

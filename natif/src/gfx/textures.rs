@@ -52,8 +52,22 @@ pub enum Layer {
     Ochre = 21,
     /// The great walls of the gorge: grey stone, rusty beds, black streaks where the water runs
     Gorge = 22,
+    /// Limewash that comes off in scales
+    Worn = 23,
+    /// Limewash faded by the rain
+    Faded = 24,
+    /// Striped cloth of the awnings
+    Cloth = 25,
+    /// Granite of the heights, with its orange and green lichens
+    Lichen = 26,
+    /// Eight windows side by side, four with their lace, four with a lamp
+    Panes = 27,
+    /// Ripe wheat seen from above
+    Wheat = 28,
+    /// Roughly squared stones of several quarries, moss in their joints: the lining of the tunnels
+    Lining = 29,
 }
-const LAYERS: [Layer; 23] = [
+const LAYERS: [Layer; 30] = [
     Layer::Grass,
     Layer::Meadow,
     Layer::Dirt,
@@ -77,6 +91,13 @@ const LAYERS: [Layer; 23] = [
     Layer::Fallen,
     Layer::Ochre,
     Layer::Gorge,
+    Layer::Worn,
+    Layer::Faded,
+    Layer::Cloth,
+    Layer::Lichen,
+    Layer::Panes,
+    Layer::Wheat,
+    Layer::Lining,
 ];
 
 /// One texel of a surface. Colours are sRGB values in 0..1.
@@ -278,6 +299,28 @@ fn painted(bytes: &[u8], light: f32) -> Canvas {
     Canvas { size: n, texels }
 }
 
+/// Gives a surface the relief drawn beside it: white stands out, black is the bottom of the joints.
+/// `trust`: how far that drawing is followed; the rest, and the grain, are read from the picture
+fn carved(mut canvas: Canvas, relief: &[u8], trust: f32) -> Canvas {
+    let image = picture(relief, "jpg");
+    let (n, size) = (canvas.size, image.width() as usize);
+    let data = image.data.expect("decoded picture");
+    let step = data.len() / (size * size);
+    let high: Vec<f32> = (0..n * n).map(|i| data[((i / n) * size / n * size + (i % n) * size / n) * step] as f32 / 255.0).collect();
+    let (low, top) = high.iter().fold((1.0f32, 0.0f32), |(a, b), h| (a.min(*h), b.max(*h)));
+    // The flanks of a stone are steep at the joint, then round off
+    let high: Vec<f32> = high.iter().map(|h| ((h - low) / (top - low).max(0.01)).powf(0.72)).collect();
+    for (i, t) in canvas.texels.iter_mut().enumerate() {
+        let (x, y) = (i % n, i / n);
+        // What stands around hides the sky from the hollows
+        let around = [(0, 6), (6, 0), (0, n - 6), (n - 6, 0), (13, 13), (n - 13, 13), (13, n - 13), (n - 13, n - 13)].iter().map(|(a, b)| high[(y + b) % n * n + (x + a) % n]).sum::<f32>() / 8.0;
+        let grain = (t.height - 0.66) * 0.30;
+        t.height = (t.height * (1.0 - trust) + (0.06 + 0.82 * high[i] + grain) * trust).clamp(0.0, 1.0);
+        t.ao = (t.ao * (1.0 - 0.72 * trust * smoothstep(0.02, 0.36, around - high[i]))).max(0.08);
+    }
+    canvas
+}
+
 /// The same, brought to a given average colour: the tint of each wall or roof is chosen elsewhere
 fn repainted(bytes: &[u8], average: Vec3) -> Canvas {
     let mut canvas = painted(bytes, 1.0);
@@ -311,7 +354,7 @@ fn with_levels(image: Image) -> Image {
         (a, b, mips) = (na, nb, mips + 1);
     }
     let size = Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 };
-    let mut out = self::image(size, TextureDimension::D2, TextureFormat::Rgba8UnormSrgb, mips, data);
+    let mut out = packed(size, true, mips, data, false);
     out.sampler = repeat_sampler(8);
     out
 }
@@ -321,6 +364,40 @@ pub fn adverts() -> Image {
 /// A curtain of falling water, which repeats from top to bottom
 pub fn fall() -> Image {
     plate_color(include_bytes!("../../art/textures/cascade.png"))
+}
+/// The ranges that close the view, as tall as an eighth of their length: they join their own mirror image on both sides
+pub fn summits(which: Summits) -> Image {
+    let bytes: &[u8] = match which {
+        Summits::High => include_bytes!("../../art/textures/sommets-ete.png"),
+        Summits::Snowy => include_bytes!("../../art/textures/sommets-hiver.png"),
+        Summits::Wooded => include_bytes!("../../art/textures/sommets-bois.png"),
+        Summits::Limestone => include_bytes!("../../art/textures/sommets-provence.png"),
+    };
+    let mut image = with_levels(picture(bytes, "png"));
+    image.sampler = clamped();
+    image
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Summits {
+    High,
+    Snowy,
+    Wooded,
+    Limestone,
+}
+fn clamped() -> ImageSampler {
+    ImageSampler::Descriptor(ImageSamplerDescriptor { mag_filter: ImageFilterMode::Linear, min_filter: ImageFilterMode::Linear, mipmap_filter: ImageFilterMode::Linear, anisotropy_clamp: 8, ..default() })
+}
+/// Sixteen splashes and clouds of spray, white with soft edges
+pub fn foam() -> Image {
+    with_levels(picture(include_bytes!("../../art/textures/planche-ecume.png"), "png"))
+}
+/// Sixteen butterflies, wings open
+pub fn butterflies() -> Image {
+    plate_color(include_bytes!("../../art/textures/planche-papillons.png"))
+}
+/// Eight veils of ice clouds
+pub fn veils() -> Image {
+    with_levels(picture(include_bytes!("../../art/textures/voiles.png"), "png"))
 }
 /// Eight heaps of cloud, sculpted and lit once and for all. Upper half: light when the sun is on the left, on the right
 /// and above, and their cover; lower half: light when it is behind the eye, when it is behind them, and their depth
@@ -439,6 +516,13 @@ fn relief(layer: Layer) -> f32 {
         Layer::Concrete => 7.0,
         Layer::Snow => 12.0,
         Layer::Plaster => 9.0,
+        Layer::Worn => 15.0,
+        Layer::Faded => 11.0,
+        Layer::Cloth => 4.0,
+        Layer::Lichen => 24.0,
+        Layer::Panes => 2.0,
+        Layer::Wheat => 24.0,
+        Layer::Lining => 22.0,
         Layer::Masonry => 30.0,
         Layer::Tiles => 46.0,
         Layer::Planks => 16.0,
@@ -555,6 +639,33 @@ fn image(size: Extent3d, dimension: TextureDimension, format: TextureFormat, mip
     image
 }
 
+/// The same picture four times smaller for the card. `cutout`: its last channel is a transparency
+fn packed(size: Extent3d, srgb: bool, mips: u32, data: Vec<u8>, cutout: bool) -> Image {
+    let (w, h) = (size.width as usize, size.height as usize);
+    let raw = if srgb { TextureFormat::Rgba8UnormSrgb } else { TextureFormat::Rgba8Unorm };
+    if w % 4 != 0 || h % 4 != 0 {
+        return image(size, TextureDimension::D2, raw, mips, data);
+    }
+    let data = bc7::encode_levels(&data, w, h, size.depth_or_array_layers as usize, mips as usize, cutout);
+    image(size, TextureDimension::D2, if srgb { TextureFormat::Bc7RgbaUnormSrgb } else { TextureFormat::Bc7RgbaUnorm }, mips, data)
+}
+
+/// Does a list of jobs a few at a time (each holds a hundred megabytes while it lasts), and returns them in order
+fn together<T: Send>(jobs: &[&(dyn Fn() -> T + Sync)]) -> Vec<T> {
+    let (turn, done) = (std::sync::atomic::AtomicUsize::new(0), std::sync::Mutex::new((0..jobs.len()).map(|_| None).collect::<Vec<Option<T>>>()));
+    std::thread::scope(|s| {
+        for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()).min(6) {
+            s.spawn(|| {
+                while let Some((k, job)) = Some(turn.fetch_add(1, std::sync::atomic::Ordering::Relaxed)).and_then(|k| Some((k, jobs.get(k)?))) {
+                    let made = job();
+                    done.lock().expect("texture worker")[k] = Some(made);
+                }
+            });
+        }
+    });
+    done.into_inner().expect("texture worker").into_iter().map(|m| m.expect("every job is done")).collect()
+}
+
 /// The finished textures, before they are handed to the engine
 pub struct TextureSet {
     pub albedo: Image,
@@ -605,6 +716,12 @@ pub struct TextureSet {
     pub fir_surface: Image,
     pub bark: Image,
     pub bark_surface: Image,
+    /// Plates of a plane tree, cream, green and grey
+    pub plane: Image,
+    pub plane_surface: Image,
+    /// Painted boards of the shops, hung from their ironwork
+    pub signs: Image,
+    pub signs_surface: Image,
     /// The same bark under moss
     pub mossy: Image,
     pub birch: Image,
@@ -613,27 +730,56 @@ pub struct TextureSet {
 
 pub fn build_all() -> TextureSet {
     let (albedo, surface) = ground_arrays();
-    let (foliage, foliage_surface) = foliage_atlas(Leafage::Summer);
-    let (frosted, frosted_surface) = foliage_atlas(Leafage::Frost);
-    let (south, south_surface) = foliage_atlas(Leafage::South);
-    let (autumn, autumn_surface) = foliage_atlas(Leafage::Autumn);
-    let (provence, provence_surface) = foliage_atlas(Leafage::Provence);
-    let (crops, crops_surface) = plate(include_bytes!("../../art/textures/planche-cultures.png"));
-    let (alpine, alpine_surface) = plate(include_bytes!("../../art/textures/planche-alpine.png"));
-    let (animals, animals_surface) = plate(include_bytes!("../../art/textures/planche-petits-animaux.png"));
-    let (dead_leaves, dead_leaves_surface) = plate(include_bytes!("../../art/textures/planche-feuilles-automne.png"));
-    let (floor, floor_surface) = plate(include_bytes!("../../art/textures/planche-sol-foret.png"));
-    let (flowers, flowers_surface) = plate(include_bytes!("../../art/textures/planche-fleurs.png"));
-    let (skirt, skirt_surface) = plate(include_bytes!("../../art/textures/planche-pied-arbre.png"));
-    let (walls, walls_surface) = plate(include_bytes!("../../art/textures/planche-murs.png"));
-    let (fronts, fronts_surface) = plate(include_bytes!("../../art/textures/planche-portes.png"));
-    let (market, market_surface) = plate(include_bytes!("../../art/textures/planche-marche.png"));
-    let (linen, linen_surface) = plate(include_bytes!("../../art/textures/planche-linge.png"));
-    let (pine, pine_surface) = bark_maps(include_bytes!("../../art/textures/ecorce-pin.jpg"), 0.9);
-    let (fir, fir_surface) = bark_maps(include_bytes!("../../art/textures/ecorce-sapin.jpg"), 0.9);
-    let (bark, bark_surface) = bark_maps(include_bytes!("../../art/textures/ecorce-chene.jpg"), 0.9);
-    let (mossy, _) = bark_maps(include_bytes!("../../art/textures/ecorce-moussue.jpg"), 0.8);
-    let (birch, birch_surface) = bark_maps(include_bytes!("../../art/textures/ecorce-bouleau.jpg"), 0.9);
+    let mut made = together(&[
+        &|| foliage_atlas(Leafage::Summer),
+        &|| foliage_atlas(Leafage::Frost),
+        &|| foliage_atlas(Leafage::South),
+        &|| foliage_atlas(Leafage::Autumn),
+        &|| foliage_atlas(Leafage::Provence),
+        &|| plate(include_bytes!("../../art/textures/planche-cultures.png")),
+        &|| plate(include_bytes!("../../art/textures/planche-alpine.png")),
+        &|| plate(include_bytes!("../../art/textures/planche-petits-animaux.png")),
+        &|| plate(include_bytes!("../../art/textures/planche-feuilles-automne.png")),
+        &|| plate(include_bytes!("../../art/textures/planche-sol-foret.png")),
+        &|| plate(include_bytes!("../../art/textures/planche-fleurs.png")),
+        &|| plate(include_bytes!("../../art/textures/planche-pied-arbre.png")),
+        &|| plate(include_bytes!("../../art/textures/planche-murs.png")),
+        &|| plate(include_bytes!("../../art/textures/planche-portes.png")),
+        &|| plate(include_bytes!("../../art/textures/planche-marche.png")),
+        &|| plate(include_bytes!("../../art/textures/planche-linge.png")),
+        &|| bark_maps(include_bytes!("../../art/textures/ecorce-pin.jpg"), 0.9),
+        &|| bark_maps(include_bytes!("../../art/textures/ecorce-sapin.jpg"), 0.9),
+        &|| bark_maps(include_bytes!("../../art/textures/ecorce-chene.jpg"), 0.9),
+        &|| bark_maps(include_bytes!("../../art/textures/ecorce-platane.jpg"), 0.9),
+        &|| plate(include_bytes!("../../art/textures/planche-enseignes.png")),
+        &|| bark_maps(include_bytes!("../../art/textures/ecorce-moussue.jpg"), 0.8),
+        &|| bark_maps(include_bytes!("../../art/textures/ecorce-bouleau.jpg"), 0.9),
+    ])
+    .into_iter();
+    let mut next = || made.next().expect("one pair for each job");
+    let (foliage, foliage_surface) = next();
+    let (frosted, frosted_surface) = next();
+    let (south, south_surface) = next();
+    let (autumn, autumn_surface) = next();
+    let (provence, provence_surface) = next();
+    let (crops, crops_surface) = next();
+    let (alpine, alpine_surface) = next();
+    let (animals, animals_surface) = next();
+    let (dead_leaves, dead_leaves_surface) = next();
+    let (floor, floor_surface) = next();
+    let (flowers, flowers_surface) = next();
+    let (skirt, skirt_surface) = next();
+    let (walls, walls_surface) = next();
+    let (fronts, fronts_surface) = next();
+    let (market, market_surface) = next();
+    let (linen, linen_surface) = next();
+    let (pine, pine_surface) = next();
+    let (fir, fir_surface) = next();
+    let (bark, bark_surface) = next();
+    let (plane, plane_surface) = next();
+    let (signs, signs_surface) = next();
+    let (mossy, _) = next();
+    let (birch, birch_surface) = next();
     TextureSet {
         albedo,
         surface,
@@ -678,6 +824,10 @@ pub fn build_all() -> TextureSet {
         fir_surface,
         bark,
         bark_surface,
+        plane,
+        plane_surface,
+        signs,
+        signs_surface,
         mossy,
         birch,
         birch_surface,
@@ -702,18 +852,17 @@ fn encode(mut level: Vec<Shaded>, size: usize) -> (Vec<u8>, Vec<u8>, u32) {
 }
 
 fn ground_arrays() -> (Image, Image) {
-    let (mut color, mut surface, mut mips) = (vec![], vec![], 1);
-    for layer in LAYERS {
+    let layer_of = |layer: Layer| {
         let canvas = match layer {
             Layer::Grass => grass(LAYER_SIZE),
             Layer::Meadow => repainted(include_bytes!("../../art/textures/prairie-fleurie.jpg"), Vec3::new(0.40, 0.45, 0.20)),
             Layer::Dirt => dirt(LAYER_SIZE),
-            Layer::Rock => repainted(include_bytes!("../../art/textures/falaise.jpg"), Vec3::new(0.545, 0.525, 0.490)),
-            Layer::Boulder => painted(include_bytes!("../../art/textures/roche-moussue.jpg"), 0.95),
+            Layer::Rock => carved(repainted(include_bytes!("../../art/textures/falaise-blocs.jpg"), Vec3::new(0.545, 0.525, 0.490)), include_bytes!("../../art/textures/falaise-blocs-relief.jpg"), 0.40),
+            Layer::Boulder => carved(painted(include_bytes!("../../art/textures/rocher-pose.jpg"), 1.0), include_bytes!("../../art/textures/rocher-pose-relief.jpg"), 0.40),
             Layer::Asphalt => repainted(include_bytes!("../../art/textures/asphalte.jpg"), Vec3::new(0.235, 0.235, 0.24)),
-            Layer::Limestone => repainted(include_bytes!("../../art/textures/falaise-calcaire.jpg"), Vec3::new(0.80, 0.745, 0.65)),
+            Layer::Limestone => carved(repainted(include_bytes!("../../art/textures/falaise-calcaire.jpg"), Vec3::new(0.80, 0.745, 0.65)), include_bytes!("../../art/textures/falaise-calcaire-relief.jpg"), 0.25),
             Layer::Ashlar => repainted(include_bytes!("../../art/textures/pierre-taille.jpg"), Vec3::new(0.86, 0.84, 0.80)),
-            Layer::Gorge => painted(include_bytes!("../../art/textures/falaise-gorges.jpg"), 1.0),
+            Layer::Gorge => carved(painted(include_bytes!("../../art/textures/falaise-gorges.jpg"), 1.0), include_bytes!("../../art/textures/falaise-gorges-relief.jpg"), 0.25),
             Layer::Reef => painted(include_bytes!("../../art/textures/rocher-marin.jpg"), 1.0),
             Layer::Gravel => gravel(LAYER_SIZE),
             Layer::Concrete => concrete(LAYER_SIZE),
@@ -723,13 +872,25 @@ fn ground_arrays() -> (Image, Image) {
             Layer::Fallen => painted(include_bytes!("../../art/textures/sol-automne.jpg"), 1.0),
             Layer::Ochre => painted(include_bytes!("../../art/textures/terre-provence.jpg"), 0.95),
             Layer::Moss => painted(include_bytes!("../../art/textures/mousse.jpg"), 0.72),
-            Layer::Plaster => plaster(LAYER_SIZE),
-            Layer::Masonry => repainted(include_bytes!("../../art/textures/mur-pierres.jpg"), Vec3::new(0.68, 0.64, 0.575)),
-            Layer::Paving => repainted(include_bytes!("../../art/textures/paves.jpg"), Vec3::new(0.60, 0.565, 0.51)),
-            Layer::Tiles => repainted(include_bytes!("../../art/textures/tuiles-anciennes.jpg"), Vec3::new(0.80, 0.78, 0.75)),
-            Layer::Planks => planks(LAYER_SIZE),
+            Layer::Plaster => repainted(include_bytes!("../../art/textures/crepi-ocre.jpg"), Vec3::new(0.875, 0.865, 0.84)),
+            Layer::Worn => repainted(include_bytes!("../../art/textures/crepi-jaune.jpg"), Vec3::new(0.86, 0.85, 0.83)),
+            Layer::Faded => repainted(include_bytes!("../../art/textures/crepi-bleu.jpg"), Vec3::new(0.86, 0.85, 0.83)),
+            Layer::Cloth => painted(include_bytes!("../../art/textures/toile-rayee.jpg"), 1.0),
+            Layer::Lichen => painted(include_bytes!("../../art/textures/roche-altitude.jpg"), 0.80),
+            Layer::Lining => carved(painted(include_bytes!("../../art/textures/pierres-tunnel.jpg"), 1.28), include_bytes!("../../art/textures/pierres-tunnel-relief.jpg"), 0.85),
+            Layer::Wheat => painted(include_bytes!("../../art/textures/champ-ble.jpg"), 0.9),
+            Layer::Panes => painted(include_bytes!("../../art/textures/fenetres.jpg"), 1.0),
+            Layer::Masonry => carved(repainted(include_bytes!("../../art/textures/mur-pierres.jpg"), Vec3::new(0.68, 0.64, 0.575)), include_bytes!("../../art/textures/mur-pierres-relief.jpg"), 0.85),
+            Layer::Paving => carved(repainted(include_bytes!("../../art/textures/paves.jpg"), Vec3::new(0.60, 0.565, 0.51)), include_bytes!("../../art/textures/paves-relief.jpg"), 0.75),
+            Layer::Tiles => carved(repainted(include_bytes!("../../art/textures/tuiles-anciennes.jpg"), Vec3::new(0.80, 0.78, 0.75)), include_bytes!("../../art/textures/tuiles-anciennes-relief.jpg"), 0.75),
+            Layer::Planks => repainted(include_bytes!("../../art/textures/bardage-bois.jpg"), Vec3::new(0.76, 0.735, 0.70)),
         };
-        let (c, s, m) = encode(shade(&canvas, relief(layer)), LAYER_SIZE);
+        encode(shade(&canvas, relief(layer)), LAYER_SIZE)
+    };
+    let jobs: Vec<_> = LAYERS.iter().map(|layer| move || layer_of(*layer)).collect();
+    let jobs: Vec<&(dyn Fn() -> (Vec<u8>, Vec<u8>, u32) + Sync)> = jobs.iter().map(|j| j as _).collect();
+    let (mut color, mut surface, mut mips) = (vec![], vec![], 1);
+    for (c, s, m) in together(&jobs) {
         color.extend(c);
         surface.extend(s);
         mips = m;
@@ -739,14 +900,14 @@ fn ground_arrays() -> (Image, Image) {
         height: LAYER_SIZE as u32,
         depth_or_array_layers: LAYERS.len() as u32,
     };
-    let finish = |format, data| {
-        let mut i = image(size, TextureDimension::D2, format, mips, data);
+    let finish = |mut i: Image| {
         i.texture_view_descriptor =
             Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::D2Array), ..default() });
         i.sampler = repeat_sampler(16);
         i
     };
-    (finish(TextureFormat::Rgba8UnormSrgb, color), finish(TextureFormat::Rgba8Unorm, surface))
+    // (the relief of the stones is what the eye looks for: it stays as it is, compression would blur it)
+    (finish(packed(size, true, mips, color, false)), finish(image(size, TextureDimension::D2, TextureFormat::Rgba8Unorm, mips, surface)))
 }
 
 /// Four independent tileable noises, for macro variation, wind and wetness
@@ -1091,7 +1252,7 @@ fn foliage_atlas(kind: Leafage) -> (Image, Image) {
         l.branch((1, 1), bush, if south { 0.92 } else { 0.85 });
         l.branch((0, 1), fir, if south { 0.92 } else { 0.86 });
         l.branch((2, 0), art!("fougere"), 0.9);
-        l.branch((0, 2), art!("lierre"), 0.9);
+        l.branch((0, 2), if kind == Leafage::Provence { art!("branche-vigne") } else { art!("lierre") }, 0.9);
         l.branch((2, 2), art!("fleurs"), 0.95);
         if kind == Leafage::Autumn {
             // The ferns have rusted
@@ -1180,8 +1341,8 @@ fn encode_cutout(mut level: Vec<Shaded>, size: usize) -> (Image, Image) {
         n /= 2;
     }
     let extent = Extent3d { width: size as u32, height: size as u32, depth_or_array_layers: 1 };
-    let mut a = image(extent, TextureDimension::D2, TextureFormat::Rgba8UnormSrgb, mips, color);
-    let mut b = image(extent, TextureDimension::D2, TextureFormat::Rgba8Unorm, mips, surface);
+    let mut a = packed(extent, true, mips, color, true);
+    let mut b = packed(extent, false, mips, surface, false);
     a.sampler = clamp_sampler();
     b.sampler = clamp_sampler();
     (a, b)
@@ -1192,7 +1353,7 @@ fn bark_maps(bytes: &[u8], light: f32) -> (Image, Image) {
     let n = canvas.size;
     let (color, surface, mips) = encode(shade(&canvas, 30.0), n);
     let size = Extent3d { width: n as u32, height: n as u32, depth_or_array_layers: 1 };
-    let mut a = image(size, TextureDimension::D2, TextureFormat::Rgba8UnormSrgb, mips, color);
+    let mut a = packed(size, true, mips, color, false);
     let mut b = image(size, TextureDimension::D2, TextureFormat::Rgba8Unorm, mips, surface);
     a.sampler = repeat_sampler(8);
     b.sampler = repeat_sampler(8);

@@ -12,6 +12,36 @@ struct Climate {
     season: vec4<f32>,
 }
 
+/// Share of the sky that a place of the ground still sees between what stands around it. `land`: one over the size of the land
+fn open_sky(map: texture_2d<f32>, how: sampler, at: vec2<f32>, land: f32) -> f32 {
+    return textureSampleLevel(map, how, at * land + 0.5, 0.0).x;
+}
+/// What surrounds a place, see bounce.rs
+struct Around {
+    /// Light that the sunlit things around send on the surface (lux, by clear weather)
+    light: vec3<f32>,
+    /// Share of the sky it still sees, 1 in the open
+    sky: f32,
+}
+/// `land`: one over the size of the land. Four storeys of light and sky, then four of its direction and of the ground
+fn surroundings(map: texture_3d<f32>, how: sampler, p: vec3<f32>, n: vec3<f32>, land: f32) -> Around {
+    // Read a little before the surface, out of the wall it belongs to
+    let q = p + n * 1.5;
+    let uv = q.xz * land + 0.5;
+    let base = textureSampleLevel(map, how, vec3(uv, 4.5 / 8.0), 0.0).w;
+    let h = q.y - base;
+    let level = select(select(2.0 + (h - 7.5) / 6.5, 1.0 + (h - 3.2) / 4.3, h < 7.5), (h - 0.8) / 2.4, h < 3.2);
+    let storey = clamp(level, 0.0, 3.0);
+    let here = textureSampleLevel(map, how, vec3(uv, (storey + 0.5) / 8.0), 0.0);
+    let side = textureSampleLevel(map, how, vec3(uv, (storey + 4.5) / 8.0), 0.0).xyz;
+    // High above the last storey, and deep under the ground, nothing is known
+    let known = (1.0 - smoothstep(17.0, 36.0, h)) * smoothstep(-5.0, -2.0, h);
+    var out: Around;
+    out.light = here.rgb * max(1.0 + 2.0 * dot(side, n), 0.0) * known;
+    // A wall never sees more than half of the sky: that half is its whole
+    out.sky = mix(1.0, saturate(here.a * mix(1.9, 1.0, saturate(n.y))), known);
+    return out;
+}
 fn hash21(p: vec2<f32>) -> f32 {
     var q = fract(vec3(p.xyx) * 0.1031);
     q += dot(q, q.yzx + 33.33);

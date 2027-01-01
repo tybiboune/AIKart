@@ -17,6 +17,12 @@ pub const SPRING: f32 = 3.2;
 /// Between two arches, in metres
 const BAY: f32 = 10.5;
 
+/// How much a place at the foot of the wall is lit by the nearest lantern, `d` metres into the tunnel
+pub fn lantern_light(d: f32) -> f32 {
+    let away = ((d + BAY / 2.0).rem_euclid(BAY) - BAY / 2.0).abs();
+    (-away / 2.6).exp()
+}
+
 /// Half of the width of the floor
 pub fn foot() -> f32 {
     RADIUS
@@ -78,18 +84,19 @@ pub fn garden(track: &Track, start: f32, long: f32, seed: u32) -> Vec<(Vec3, Vec
         }
     }
     // Inside: thick near the daylight, here and there further in where the lamps burn
-    let count = (long * 1.6) as usize;
+    let count = (long * 4.2) as usize;
     for k in 0..count {
         let d = long * (k as f32 + rng.f()) / count as f32;
-        let light = (-(d.min(long - d)) / 11.0).exp();
-        if !rng.chance(0.20 + 0.60 * light) {
+        let light = (-(d.min(long - d)) / 11.0).exp().max(lantern_light(d) * 0.8);
+        let family = smoothstep(-0.12, 0.26, fbm(d * 0.33, 4.0, seed as i32 + 33, 2));
+        if !rng.chance(family * (0.16 + 0.80 * light)) {
             continue;
         }
         let f = track.frame(wrap(start + d / track.length));
-        let up = if rng.chance(0.55) { rng.range(0.42, 1.4) } else { rng.range(1.3, SPRING + 2.6) };
+        let up = if rng.chance(0.70) { rng.range(0.30, 1.1) } else { rng.range(1.3, SPRING + 2.6) };
         let (p, n) = section(if rng.chance(0.5) { up } else { girth() - up });
         let sort = if up > 2.4 || rng.chance(0.3) { Perch::Moss } else { Perch::Fern };
-        out.push((f.pos + f.left * (p.x - n.x * 0.03) + Vec3::Y * (p.y - n.y * 0.03), -(f.left * n.x + Vec3::Y * n.y), rng.range(0.34, 0.74), sort));
+        out.push((f.pos + f.left * (p.x - n.x * 0.03) + Vec3::Y * (p.y - n.y * 0.03), -(f.left * n.x + Vec3::Y * n.y), if sort == Perch::Fern { rng.range(0.46, 0.94) } else { rng.range(0.40, 0.80) }, sort));
     }
     out
 }
@@ -182,6 +189,7 @@ pub fn build(track: &Track, start: f32, long: f32, seed: u32) -> Tunnel {
             let (p, out) = section(u);
             let bump = 0.02 + fbm(d * 0.8, u * 0.8, seed as i32, 3).abs() * 0.12;
             let p = p - out * bump;
+            // (along the tunnel the shader counts in bays of exactly BAY metres: that is how it knows where the lanterns hang)
             // Damp and green at the foot, black with soot at the crown
             let high = u.min(girth() - u);
             let green = smoothstep(1.5, 0.1, high + fbm(d * 0.45, u * 0.3, seed as i32 + 9, 2) * 1.6);
@@ -197,7 +205,7 @@ pub fn build(track: &Track, start: f32, long: f32, seed: u32) -> Tunnel {
             let near_day = (-d.min(long - d) / 5.0).exp();
             let corner = corner * pool.max(near_day);
             let tint = Vec3::new(0.80, 0.80, 0.82).lerp(Vec3::new(0.46, 0.56, 0.30), green * 0.75) * (1.0 - 0.30 * soot) * (1.0 - 0.62 * plume) * (0.40 + 0.60 * corner);
-            vault.vertex(f.pos + f.left * p.x + Vec3::Y * p.y, -(f.left * out.x + Vec3::Y * out.y), Vec2::new(d, u), tint.extend(VAULT));
+            vault.vertex(f.pos + f.left * p.x + Vec3::Y * p.y, -(f.left * out.x + Vec3::Y * out.y), Vec2::new(d / long * bays as f32 * BAY, u), tint.extend(VAULT));
         }
     }
     let row = stations.len() as u32;
@@ -251,7 +259,7 @@ pub fn build(track: &Track, start: f32, long: f32, seed: u32) -> Tunnel {
     // Arches: plinth, upright pier, then the wedges of the arch, of one pale stone hardly varied
     let mut lanterns = vec![];
     // Inside, a grey stone: under the lanterns a yellow one would turn to mustard
-    let grey = |rng: &mut Rng| hex(*rng.pick(&[0xa09aa0_u32, 0x979298, 0xa8a2a6]), DRESSED) * Vec4::splat(rng.range(0.88, 1.06)).with_w(1.0);
+    let grey = |rng: &mut Rng| hex(*rng.pick(&[0x918b8c_u32, 0x878284, 0x9a9391]), DRESSED) * Vec4::splat(rng.range(0.84, 1.06)).with_w(1.0);
     let dressed = |rng: &mut Rng| hex(*rng.pick(&[0xcdc0ad_u32, 0xc6b9a6, 0xd3c7b5]), DRESSED) * Vec4::splat(rng.range(0.93, 1.07)).with_w(1.0);
     // One block: `out` points out of the tunnel, `inner` is the distance of its visible face from the axis
     let set = |s: &mut Shape, f: &aikart_sim::track::Frame, centre: Vec2, out: Vec2, size: Vec3, push: f32, c: Vec4| {

@@ -3,14 +3,15 @@
 use super::grove::Canopy;
 use super::materials::*;
 use super::shape::Shape;
-use super::textures::Layer;
+use super::textures::{Layer, Summits};
 use super::Library;
 use crate::game::{Level, Race};
 use aikart_sim::noise::{fbm, lerp, smoothstep};
 use aikart_sim::crossing::Crossing;
 use aikart_sim::terrain::{Terrain, GROUND_CELL, OUTER_Y};
-use aikart_sim::track::{bank_profile, wrap, Track, BANK_DROP, BANK_REACH, SHOULDER_DROP};
+use aikart_sim::track::{bank_profile, wrap, Style, Track, BANK_DROP, BANK_REACH, SHOULDER_DROP};
 use bevy::prelude::*;
+use std::f32::consts::TAU;
 
 const TILE: usize = 60;
 
@@ -31,6 +32,8 @@ pub fn ground_material(library: &Library, layers: [Layer; 4], scale: [f32; 4], v
             albedo: library.albedo.clone(),
             surface: library.surface.clone(),
             noise: library.noise.clone(),
+            contact: library.contact.clone(),
+            bounce: library.bounce.clone(),
             settings: GroundSettings {
                 climate: default(),
                 layers: UVec4::from_array(layers.map(|l| l as u32)),
@@ -101,6 +104,73 @@ pub fn spawn(commands: &mut Commands, race: &Race, canopy: &Canopy, library: &Li
     for mesh in horizon(terrain, far_seed(track, terrain), track.land.as_ref(), bare) {
         commands.spawn((Level, Mesh3d(meshes.add(mesh)), MeshMaterial3d(far.clone()), bevy::light::NotShadowCaster));
     }
+}
+
+/// Far enough for the foothills to stand before them, in metres
+const SUMMITS: f32 = 10_700.0;
+
+/// The ranges that close the view, painted, on a ring around the country; an island has them on its landward side only
+pub fn summits(commands: &mut Commands, race: &Race, meshes: &mut Assets<Mesh>, images: &mut Assets<Image>, materials: &mut Assets<StandardMaterial>) {
+    let track = &race.world.track;
+    if track.arena {
+        return;
+    }
+    let which = if race.world.weather.winter() {
+        Summits::Snowy
+    } else if track.land.is_some() || super::season::country(race) == super::season::Country::Provence {
+        Summits::Limestone
+    } else if track.style == Style::Mountain {
+        Summits::High
+    } else {
+        Summits::Wooded
+    };
+    let picture = images.add(super::textures::summits(which));
+    // The air between is added by `veil_summits`: the fog of the engine would drown them
+    let material = materials.add(StandardMaterial {
+        base_color_texture: Some(picture),
+        perceptual_roughness: 1.0,
+        reflectance: 0.0,
+        alpha_mode: AlphaMode::Mask(0.5),
+        cull_mode: None,
+        fog_enabled: false,
+        ..default()
+    });
+    const TILES: usize = 8;
+    const PARTS: usize = 24;
+    let spin = (track.spec.look() % 360) as f32 / 360.0;
+    let high = TAU * SUMMITS / TILES as f32 / 4.0;
+    for tile in 0..TILES {
+        let mut s = Shape::default();
+        for k in 0..=PARTS {
+            let part = k as f32 / PARTS as f32;
+            let turn = ((tile as f32 + part) / TILES as f32 + spin) * TAU;
+            let out = Vec3::new(turn.cos(), 0.0, turn.sin());
+            let p = out * SUMMITS;
+            let inland = track.land.as_ref().map_or(1.0, |land| land.inland(p.x, p.z) * land.inland(p.x * 0.55, p.z * 0.55));
+            let u = if tile % 2 == 0 { part } else { 1.0 - part };
+            let n = (Vec3::Y * 0.80 - out * 0.60).normalize();
+            s.vertex(p.with_y(-260.0), n, Vec2::new(u, 1.0), Vec4::ONE);
+            s.vertex(p.with_y(-260.0 + high * inland), n, Vec2::new(u, 0.0), Vec4::ONE);
+        }
+        for k in 0..PARTS as u32 {
+            let a = k * 2;
+            s.quad(a, a + 2, a + 3, a + 1);
+        }
+        commands.spawn((Level, Mesh3d(meshes.add(s.textured())), MeshMaterial3d(material.clone()), bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+    }
+    commands.insert_resource(Painted(material));
+}
+#[derive(Resource)]
+pub struct Painted(Handle<StandardMaterial>);
+
+/// The haze in front of the painted summits follows the weather
+pub fn veil_summits(painted: Option<Res<Painted>>, haze: Res<super::Haze>, camera: Query<&bevy::camera::Exposure, With<Camera3d>>, mut materials: ResMut<Assets<StandardMaterial>>) {
+    let Some(mut m) = painted.and_then(|p| materials.get_mut(&p.0)) else { return };
+    // The picture holds the blue of a fine day already
+    let share = 1.0 - (-(haze.1 - 0.00027).max(0.0) * 7_000.0).exp();
+    // Deferred rendering leaves the exposure out of what a material emits
+    let air = haze.0 * share * camera.iter().next().map_or(0.0, |e| e.exposure());
+    (m.base_color, m.emissive) = (Color::linear_rgb(1.0 - share, 1.0 - share, 1.0 - share), LinearRgba::rgb(air.x, air.y, air.z));
 }
 
 /// Colours that add up to more than one: the excess is the share of dead leaves
@@ -234,7 +304,8 @@ pub fn horizon_height(seed: i32, size: f32, land: Option<&Crossing>, x: f32, z: 
     let range = smoothstep(-0.3, 0.4, fbm(x / 3600.0, z / 3600.0, seed + 203, 2));
     // They rise slowly with the distance: nothing may loom over the valley like a wall
     let foot = smoothstep(1300.0, 7800.0, r);
-    let mountains = if foot > 0.0 { ridges(x, z, seed + 202).powf(1.12) * 2150.0 * foot * lerp(0.35, 1.0, range) * lerp(0.50, 1.18, smoothstep(-0.28, 0.30, fbm(x / 1450.0, z / 1450.0, seed + 207, 2))) } else { 0.0 };
+    // (the true summits are those of the picture that closes the view, see `summits`)
+    let mountains = if foot > 0.0 { ridges(x, z, seed + 202).powf(1.12) * 560.0 * foot * lerp(0.35, 1.0, range) * lerp(0.50, 1.18, smoothstep(-0.28, 0.30, fbm(x / 1450.0, z / 1450.0, seed + 207, 2))) } else { 0.0 };
     match land {
         // An island has the open sea on one side
         Some(land) => land.outer(x, z) + (smoothstep(0.0, 700.0, d) * hills + mountains) * land.inland(x, z) + land.islands(x, z) * 1.05,

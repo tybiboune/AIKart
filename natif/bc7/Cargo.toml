@@ -1,0 +1,5 @@
+[package]
+name = "bc7"
+version = "0.1.0"
+edition = "2024"
+description = "Compression BC7 des textures, sans bibliothèque extérieure"

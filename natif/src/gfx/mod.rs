@@ -1,8 +1,12 @@
 //! Everything that is drawn.
 
 pub mod boards;
+pub mod bounce;
 pub mod camera;
 pub mod coast;
+pub mod contact;
+pub mod willow;
+pub mod greens;
 pub mod lake;
 pub mod country;
 pub mod feet;
@@ -10,6 +14,7 @@ pub mod fx;
 pub mod kart;
 pub mod land;
 pub mod lens;
+pub mod loose;
 pub mod life;
 pub mod folk;
 pub mod market;
@@ -48,6 +53,10 @@ pub struct Library {
     pub albedo: Handle<Image>,
     pub surface: Handle<Image>,
     pub noise: Handle<Image>,
+    /// Shadows of closeness on the ground of the circuit, filled when it is laid
+    pub contact: Handle<Image>,
+    /// Light sent back by the sunlit walls and rocks of the circuit, filled at the same time
+    pub bounce: Handle<Image>,
     pub cloud_shape: Handle<Image>,
     pub cloud_detail: Handle<Image>,
     pub foliage: Handle<Image>,
@@ -65,6 +74,7 @@ pub struct Library {
     pub skirt_surface: Handle<Image>,
     pub walls: Handle<Image>,
     pub walls_surface: Handle<Image>,
+    pub hanging: Handle<Image>,
     pub autumn: Handle<Image>,
     pub autumn_surface: Handle<Image>,
     pub provence: Handle<Image>,
@@ -88,6 +98,12 @@ pub struct Library {
     pub fir: Handle<Image>,
     pub fir_surface: Handle<Image>,
     pub bark: Handle<Image>,
+    pub plane: Handle<Image>,
+    pub plane_surface: Handle<Image>,
+    pub signs: Handle<Image>,
+    pub signs_surface: Handle<Image>,
+    pub veils: Handle<Image>,
+    pub foam: Handle<Image>,
     pub bark_surface: Handle<Image>,
     pub mossy: Handle<Image>,
     pub birch: Handle<Image>,
@@ -107,6 +123,8 @@ impl FromWorld for Library {
             albedo: images.add(set.albedo),
             surface: images.add(set.surface),
             noise: images.add(set.noise),
+            contact: images.add(contact::blank()),
+            bounce: images.add(bounce::blank()),
             cloud_shape: images.add(set.cloud_shape),
             cloud_detail: images.add(set.cloud_detail),
             foliage: images.add(set.foliage),
@@ -123,6 +141,7 @@ impl FromWorld for Library {
             skirt_surface: images.add(set.skirt_surface),
             walls: images.add(set.walls),
             walls_surface: images.add(set.walls_surface),
+            hanging: images.add(textures::plate_color(include_bytes!("../../art/textures/planche-lianes.png"))),
             autumn: images.add(set.autumn),
             autumn_surface: images.add(set.autumn_surface),
             provence: images.add(set.provence),
@@ -146,6 +165,12 @@ impl FromWorld for Library {
             fir: images.add(set.fir),
             fir_surface: images.add(set.fir_surface),
             bark: images.add(set.bark),
+            plane: images.add(set.plane),
+            plane_surface: images.add(set.plane_surface),
+            signs: images.add(set.signs),
+            signs_surface: images.add(set.signs_surface),
+            veils: images.add(textures::veils()),
+            foam: images.add(textures::foam()),
             bark_surface: images.add(set.bark_surface),
             mossy: images.add(set.mossy),
             birch: images.add(set.birch),
@@ -240,7 +265,7 @@ impl Plugin for GraphicsPlugin {
                 MaterialPlugin::<sky::CloudMaterial>::default(),
             ))
             .add_systems(Update, sky::clear_sky.run_if(|s: Res<crate::capture::Script>| s.off.iter().any(|o| o == "clouds")))
-            .add_systems(Update, (spare_reflections, lens::update.after(camera::chase), lens::develop.after(camera::chase), glints::update.after(camera::chase), shafts::update.after(sky::follow_weather), season::fly.after(camera::chase), camera::keep_sky_light.after(sky::follow_weather)))
+            .add_systems(Update, (spare_reflections, lens::update.after(camera::chase), lens::develop.after(camera::chase), glints::update.after(camera::chase), shafts::update.after(sky::follow_weather), (season::fly, season::flutter).after(camera::chase), sky::sort_shadows, camera::keep_sky_light.after(sky::follow_weather), land::veil_summits.after(sky::follow_weather)))
             .add_systems(Startup, (prepare, camera::spawn, fx::setup).chain())
             .add_systems(
                 Update,
@@ -248,7 +273,7 @@ impl Plugin for GraphicsPlugin {
                     build_level.run_if(resource_exists::<Race>).run_if(|mut pictures: Local<u32>| { *pictures += 1; *pictures > 4 }),
                     trickle,
                     redress.run_if(resource_exists_and_changed::<Redress>),
-                    ((kart::pose, kart::dull).chain(), (kart::cast, kart::bounce).chain(), camera::chase, plants::mow, nursery::tend, sky::follow_weather, props::animate, powers::animate, life::animate, village::animate, village::furnish, country::vehicles, country::creatures, coast::rock, fx::update).chain(),
+                    ((kart::pose, kart::dull).chain(), (kart::cast, kart::bounce).chain(), camera::chase, plants::mow, nursery::tend, sky::follow_weather, (props::animate, loose::animate), powers::animate, life::animate, village::animate, village::furnish, country::vehicles, country::creatures, coast::rock, fx::update).chain(),
                     (weather_materials::<GroundMaterial>, weather_materials::<RoadMaterial>, weather_materials::<GrassMaterial>, weather_materials::<WaterMaterial>, weather_materials::<FoliageMaterial>, weather_materials::<BuildingMaterial>, weather_materials::<CarMaterial>),
                 )
                     .chain()
@@ -278,8 +303,47 @@ fn trickle(
     holders: Query<(Entity, &Mesh3d), With<Level>>,
     race: Option<Res<Race>>,
     mut scenery: ResMut<Scenery>,
+    solid: Query<(&Mesh3d, &Transform, Option<&ChildOf>, Option<&MeshMaterial3d<GroundMaterial>>, Has<MeshMaterial3d<BuildingMaterial>>), (Or<(With<MeshMaterial3d<BuildingMaterial>>, With<MeshMaterial3d<GroundMaterial>>, With<MeshMaterial3d<FoliageMaterial>>)>, Without<bevy::light::NotShadowCaster>, Without<loose::Loose>)>,
+    places: Query<&Transform>,
+    (library, mut images, grounds): (Res<Library>, ResMut<Assets<Image>>, Res<Assets<GroundMaterial>>),
+    (daylight, look, script): (Res<sky::Daylight>, Res<camera::Look>, Res<crate::capture::Script>),
 ) {
     if fresh.is_some() {
+        if let Some(race) = &race {
+            let start = std::time::Instant::now();
+            let placed = |at: &Transform, parent: Option<&ChildOf>| parent.and_then(|p| places.get(p.parent()).ok()).map_or(*at, |p| *p * *at).compute_affine();
+            let pieces: Vec<_> = solid.iter().map(|(mesh, at, parent, ..)| (placed(at, parent), mesh.0.id())).collect();
+            let map = contact::bake(&race.world.track, &race.world.terrain, &pieces, &meshes);
+            let _ = images.insert(library.contact.id(), map);
+            info!("shadows of closeness: {} pieces in {:.2} s", pieces.len(), start.elapsed().as_secs_f32());
+            let start = std::time::Instant::now();
+            let map = if script.off.iter().any(|o| o == "bounce") { bounce::blank() } else {
+                let tones = |m: &GroundMaterial| {
+                    let s = &m.extension.settings;
+                    let mut all = s.layers.to_array().map(bounce::tone);
+                    all[3] *= s.rock.truncate();
+                    all
+                };
+                // Leaves let the light through: only what is built and what is laid sends it back
+                let hard: Vec<_> = solid
+                    .iter()
+                    .filter_map(|(mesh, at, parent, ground, built)| {
+                        let matter = match ground {
+                            Some(m) => bounce::Matter::Laid(tones(grounds.get(&m.0)?)),
+                            None if built => bounce::Matter::Built,
+                            None => return None,
+                        };
+                        Some((placed(at, parent), mesh.0.id(), matter))
+                    })
+                    .collect();
+                let snow = race.world.weather.snow_cover;
+                let land = tones(&land::country_material(race, &library)).map(|c| c.lerp(Vec3::new(0.80, 0.83, 0.88), snow));
+                let sun = bounce::Sunshine { to: daylight.to_sun(), light: daylight.sunlight(look.air) };
+                bounce::bake(&race.world.track, &race.world.terrain, &hard, land, sun, &meshes)
+            };
+            let _ = images.insert(library.bounce.id(), map);
+            info!("light sent back: {:.2} s", start.elapsed().as_secs_f32());
+        }
         commands.remove_resource::<Fresh>();
         waiting.clear();
         scenery.built = race.map_or(0, |r| r.id);
@@ -383,16 +447,23 @@ fn build_level(
     let woods = grove.passages.clone();
     commands.insert_resource(plants::Passages { list: woods.clone(), depth: 0.0 });
     land::spawn(&mut commands, &race, &grove.floor, &library, &mut meshes, &mut grounds);
+    land::summits(&mut commands, &race, &mut meshes, &mut images, &mut standard);
     if on("road") {
         road::spawn(&mut commands, &race, &library, &mut meshes, &mut images, &mut roads, &mut grounds, &mut standard, &masonry);
     }
     commands.remove_resource::<nursery::Nursery>();
     if on("plants") {
-        season::spawn(&mut commands, &race, &sight, &grove.fields, &library, &mut meshes, &mut foliage);
+        season::floors(&mut commands, &race, &grove.fields, &library, &mut meshes, &mut grounds);
+        season::spawn(&mut commands, &race, &sight, &grove.fields, &library, &mut meshes, &mut images, &mut foliage);
+        greens::spawn(&mut commands, &race, &site, &sight, &library, &mut meshes, &mut images, &mut foliage);
+        willow::spawn(&mut commands, &race, &sight, &library, &mut meshes, &mut images, &mut foliage);
         plants::spawn(&mut commands, &race, &site, grove, &library, &mut meshes, &mut images, &mut foliage, &mut grass, &mut water, &mut grounds);
     }
     if on("props") {
         props::spawn(&mut commands, &race, &shine, &mut meshes, &mut standard);
+    }
+    if on("loose") {
+        loose::spawn(&mut commands, &race, &mut meshes, &masonry);
     }
     if on("karts") {
         kart::spawn(&mut commands, &race, &library, &finishes, &shine, &mut meshes, &mut standard);

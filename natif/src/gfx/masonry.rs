@@ -27,8 +27,11 @@ pub const FLAME: f32 = 17.0;
 pub const PAVING: f32 = 18.0;
 /// Dressed stone, with the marks of the tool
 pub const DRESSED: f32 = 19.0;
+pub const STRAW: f32 = 22.0;
 /// Rough stones that stand out of the wall, inside a tunnel
 pub const VAULT: f32 = 20.0;
+/// Striped cloth of an awning
+pub const CLOTH: f32 = 21.0;
 
 pub fn hex(c: u32, kind: f32) -> Vec4 {
     Color::srgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8).to_linear().to_vec3().extend(kind)
@@ -95,9 +98,15 @@ impl Shape {
     /// A box whose edges are broken, for what is seen close
     pub fn block(&mut self, size: Vec3, t: Transform, c: Vec4) {
         let mut s = Shape::rounded_box(size, (size.min_element() * 0.12).min(0.03));
+        // A quoin or a lintel is one dressed stone, not a small wall with its joints
+        let middle = size.element_sum() - size.max_element() - size.min_element();
+        let c = if c.w == STONE && middle < 0.75 { (c.truncate() * Vec3::new(0.76, 0.73, 0.69)).extend(DRESSED) } else { c };
+        // Each one is cut from another place of the picture, above the damp foot of the walls
+        let p = t.translation;
+        let place = Vec2::new((p.x * 3.17 + p.y * 7.31 + p.z * 1.93).rem_euclid(5.0), 2.0 + (p.x * 2.11 + p.y * 1.37 + p.z * 5.53).rem_euclid(5.0));
         for v in &mut s.vertices {
             let a = v.normal.abs();
-            v.uv = if a.y > a.x && a.y > a.z { Vec2::new(v.pos.x, v.pos.z) } else if a.x > a.z { Vec2::new(v.pos.z, v.pos.y) } else { Vec2::new(v.pos.x, v.pos.y) } + size.xy() * 0.5;
+            v.uv = if a.y > a.x && a.y > a.z { Vec2::new(v.pos.x, v.pos.z) } else if a.x > a.z { Vec2::new(v.pos.z, v.pos.y) } else { Vec2::new(v.pos.x, v.pos.y) } + size.xy() * 0.5 + place;
             v.color = c;
         }
         self.add(&s, t);
@@ -197,7 +206,8 @@ impl Shape {
     pub fn window(&mut self, t: Transform, o: Opening, room: f32, lit: bool, frame: Vec4, shutters: Option<Vec4>, sill: Vec4, near: bool) {
         let c = Vec3::new(o.x + o.w / 2.0, o.y + o.h / 2.0, 0.0);
         let put = |x: f32, y: f32, z: f32| t * Transform::from_translation(c + Vec3::new(x, y, z));
-        let pane = Vec4::new(room, lit as u32 as f32, 0.0, GLASS);
+        // The shader needs the size of the opening to hang the curtains
+        let pane = Vec4::new(room, lit as u32 as f32, o.w * 0.2, GLASS - 0.4 + (o.h / 3.0).min(1.0) * 0.8);
         let (w, h) = (o.w / 2.0, o.h / 2.0);
         let q = [(-w, -h), (w, -h), (w, h), (-w, h)];
         self.face(q.map(|(x, y)| put(x, y, -0.13).translation), q.map(|(x, y)| Vec2::new(x, y)), pane);
@@ -208,7 +218,6 @@ impl Shape {
                 self.beam(Vec3::new(o.w, 0.06, 0.07), put(0.0, s * (h - 0.03), -0.11), frame);
             }
             self.beam(Vec3::new(0.05, o.h, 0.06), put(0.0, 0.0, -0.11), frame);
-            self.beam(Vec3::new(o.w, 0.035, 0.05), put(0.0, h * 0.28, -0.11), frame);
         }
         if let Some(color) = shutters {
             for s in [-1.0f32, 1.0] {

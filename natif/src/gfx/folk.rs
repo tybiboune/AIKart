@@ -316,7 +316,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, folk: Folk, site: &Site, libr
     ];
     let pictures: Vec<Option<Image>> = std::thread::scope(|scope| bytes.map(|b| b.map(|b| scope.spawn(move || plate_color(b)))).into_iter().map(|h| h.map(|h| h.join().expect("a plate"))).collect());
     let surface = images.add(plain_surface());
-    // People were photographed in full light: under the sun of the game they would burn out
+    // People are painted in full light: under the sun of the game they would burn out
     let mut sheets = pictures.into_iter().zip([0.92, 1.16, 0.84, 1.0, 1.16, 1.16]).map(|(p, tint)| {
         foliage.add(FoliageMaterial {
             base: StandardMaterial { double_sided: true, cull_mode: None, alpha_mode: AlphaMode::Mask(0.5), ..default() },

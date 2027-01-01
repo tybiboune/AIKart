@@ -8,7 +8,7 @@ import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_view_bindings::globals;
 @if(PREPASS_PIPELINE)
 import bevy_render::globals::Globals;
-import package::gfx::shaders::common::{Climate, hash21, hash22, tangent_normal, ripples, soak, glint, glitter, storm_place, storm_sky};
+import package::gfx::shaders::common::{open_sky, surroundings, Climate, hash21, hash22, tangent_normal, ripples, soak, glint, glitter, storm_place, storm_sky};
 
 @if(PREPASS_PIPELINE)
 import bevy_pbr::{prepass::io::{VertexOutput, FragmentOutput}, deferred::functions::deferred_output};
@@ -38,6 +38,9 @@ struct RoadSettings {
 @group(3) @binding(105) var<uniform> settings: RoadSettings;
 @group(3) @binding(106) var puddle_map: texture_2d<f32>;
 @group(3) @binding(107) var puddle_sampler: sampler;
+@group(3) @binding(108) var contact_map: texture_2d<f32>;
+@group(3) @binding(109) var contact_sampler: sampler;
+@group(3) @binding(110) var bounce_map: texture_3d<f32>;
 
 /// Antialiased band: 1 inside [a, b]
 fn band(x: f32, a: f32, b: f32, w: f32) -> f32 {
@@ -261,7 +264,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         var depth = 0.66 - ruts * (0.42 + 0.30 * streak.x) - (fibre.x - 0.5) * 0.75 - (streak.z - 0.5) * 0.35 + (fine.x - 0.5) * 0.3 + side * 0.55 - night * 0.25 * (1.0 - side);
         depth += (grain.z - 0.5) * 0.30 - (relief - 0.5) * 0.30;
         // The kerbs show in pieces between the patches of snow
-        let patch_ = 0.33 + (fine.y - 0.5) * 1.5 + (grain.x - 0.5) * 0.8 + smoothstep(kerb * 0.45, 0.0, edge) * 0.5 - (grain.z - 0.5) * 0.4;
+        // The snow creeps over both of their edges, and no patch keeps the square outline of a block
+        let creep = smoothstep(kerb * 0.45, 0.0, edge) * 0.5 + smoothstep(kerb * 0.62, kerb, edge) * 0.45;
+        let patch_ = 0.37 + (fine.y - 0.5) * 1.3 + (grain.x - 0.5) * 1.1 + (streak.w - 0.5) * 0.7 + creep - (grain.z - 0.5) * 0.5;
         depth = mix(depth, patch_, on_kerb);
         let held = smoothstep(0.34, 0.54, depth * (0.25 + 0.75 * snow_level) + (snow_level - 1.0) * 0.2);
 
@@ -290,13 +295,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         rough = mix(rough, 0.16, crystal.w);
     }
 
+    let shelter = open_sky(contact_map, contact_sampler, p.xz, climate.season.z);
+    color *= mix(0.50, 1.0, smoothstep(0.25, 1.0, shelter));
+    ao *= shelter;
     pbr_input.material.base_color = vec4(color, 1.0);
     pbr_input.material.perceptual_roughness = clamp(rough, 0.03, 1.0);
     pbr_input.material.metallic = 0.0;
     pbr_input.material.reflectance = vec3(mix(0.42, 0.5, wet));
     // Deep in a tunnel the lamps and the walls replace the sky
     let deep = in.color.b;
-    pbr_input.diffuse_occlusion = vec3(ao * (1.0 - deep));
+    // The sunlit walls on both sides light the road too; between them the sky is narrow
+    let around = surroundings(bounce_map, contact_sampler, p, n, climate.season.z);
+    let sky_seen = mix(0.42, 1.0, around.sky);
+    pbr_input.diffuse_occlusion = vec3(ao * (1.0 - deep) * sky_seen);
     pbr_input.specular_occlusion = 1.0 - deep;
     // The packed surface has no room for the line above: without this the sky would shine in the tunnel
     pbr_input.material.reflectance *= 1.0 - deep;
@@ -310,7 +321,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.reflectance *= 1.0 - 0.62 * wet * climate.wind.w;
     pbr_input.material.emissive = vec4((color * ao * 165.0 + 0.30) * settings.bounce.rgb * deep * view.exposure, 0.0);
     // By a fine day the whole blue sky lights the road: its shade is cool and readable, never a black hole
-    pbr_input.material.emissive += vec4(color * ao * vec3(0.66, 0.86, 1.16) * 4600.0 * climate.sun.w * (1.0 - climate.wind.w) * (1.0 - deep) * view.exposure, 0.0);
+    pbr_input.material.emissive += vec4(color * ao * vec3(0.66, 0.86, 1.16) * 4600.0 * sky_seen * climate.sun.w * (1.0 - climate.wind.w) * (1.0 - deep) * view.exposure, 0.0);
+    pbr_input.material.emissive += vec4(color * ao * around.light * 0.3183 * climate.sun.w * (1.0 - deep) * view.exposure, 0.0);
     pbr_input.N = normalize(mix(vec3(n.x + tn.x, n.y * tn.z, n.z + tn.y), crystal.xyz, crystal.w));
 
     // The lamps in the wet road: broken streaks on the grain of the asphalt, clean images in the puddles

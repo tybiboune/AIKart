@@ -227,7 +227,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         var metal = (plain * 0.42 + bands) * vec3(1.05, 1.0, 0.93) * grain_;
         // Polished steel is made of blacks as much as of whites: without them it is grey plastic
         let level = dot(metal, vec3(0.30, 0.59, 0.11)) / max(dot(ceiling, vec3(0.30, 0.59, 0.11)), 0.001);
-        metal *= mix(0.24, 1.15, smoothstep(0.12, 0.90, level));
+        metal *= mix(0.15, 1.24, smoothstep(0.16, 0.92, level));
         // Oil and burnt dust stay in the hollows and low down on the engine
         if place_.y > -5.0 {
             let soot = textureSampleLevel(noise_map, noise_sampler, place_ * vec2(1.9, 1.5) + n.xy * 0.23, 0.5);
@@ -249,7 +249,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // The ribs of the tread, each polished in its own way by the road
         let rib = mix(1.0, clamp(pow(tint.g / 0.066, 1.4), 0.12, 1.25), black);
         // Rolled snow stays caught in the grooves of the tread
-        let caught = black * step(place_.y, -5.0) * smoothstep(0.35, 0.8, climate.ground.y) * (0.72 * smoothstep(0.62, 0.30, tint.g / 0.066) + 0.10);
+        let caught = black * step(place_.y, -5.0) * smoothstep(0.35, 0.8, climate.ground.y) * (0.86 * smoothstep(0.62, 0.30, tint.g / 0.066) + 0.02);
         pbr_input.material.base_color = vec4(mix(pbr_input.material.base_color.rgb, vec3(0.74, 0.79, 0.86), caught), 1.0);
         pbr_input.material.metallic = 0.0;
         pbr_input.material.perceptual_roughness = 0.72;
@@ -259,7 +259,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.specular_occlusion *= worn;
         pbr_input.diffuse_occlusion *= mix(0.35, 1.0, worn);
         glow = (tint * 1.1 + 0.006) * (lift * 1.6 + under * mix(1.0, 0.55, black)) + (tint * 1.5 + 0.022) * wash + spark * 0.11 + world(r, p, 0.55) * (0.014 + 0.115 * pow(slant, 2.6)) + (ceiling * show.x * vec3(1.05, 1.0, 0.95) * mix(0.025, 0.050, black) + strip * show.y * 0.030) * rib * rib + rim * mix(0.34, 0.15, night);
-        glow *= mix(0.32, 1.08, worn) * mix(1.0, 0.66, black * vault);
+        glow *= mix(0.32, 1.08, worn) * mix(1.0, 0.66, black * max(vault, 0.85 * climate.ground.y));
     } else {
         // Struck gold: polished reliefs, duller hollows
         pbr_input.material.base_color = vec4(vec3(1.0, 0.56, 0.10) * tint * 0.42, 1.0);
@@ -274,6 +274,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.specular_occlusion *= 1.0 - vault;
     pbr_input.N = n;
     glow *= steady;
+    // and the lanterns behind it would burn its red to salmon
+    pbr_input.material.base_color *= vec4(vec3(mix(1.0, steady * steady, 0.9)), 1.0);
     pbr_input.material.emissive = vec4(glow * view.exposure, 0.0);
 
 @if(PREPASS_PIPELINE)

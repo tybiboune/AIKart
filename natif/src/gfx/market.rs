@@ -34,6 +34,11 @@ fn card(s: &mut Shape, t: Transform, wide: f32, cell: usize, sway: f32, phase: f
     s.quad(ids[0], ids[1], ids[2], ids[3]);
 }
 
+/// The board of each shop, in the order of their fronts: bread, rose, book, cutlery, cup, lemon, grapes, candle
+const SIGNS: [usize; 8] = [0, 4, 5, 10, 3, 11, 7, 13];
+/// Fish, key, boot, scissors, hammer, horseshoe, clock, violin
+const WORKSHOPS: [usize; 8] = [1, 2, 6, 8, 9, 12, 14, 15];
+
 /// Corners of the pennants on the plate of linen (left, right, tip), in 1536ths; two sets of five
 const PENNANTS: [[f32; 6]; 10] = [
     [41.0, 48.0, 88.0, 72.0, 33.0, 125.0],
@@ -102,6 +107,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, library: &Librar
         })
     };
     let (fronts, market, linen) = (plate(&library.fronts, &library.fronts_surface), plate(&library.market, &library.market_surface), plate(&library.linen, &library.linen_surface));
+    let signs = plate(&library.signs, &library.signs_surface);
     let mut put = |commands: &mut Commands, origin: Vec3, s: Shape, material: &Handle<FoliageMaterial>, far: f32| {
         if !s.is_empty() {
             commands.spawn((Level, Transform::from_translation(origin), Mesh3d(meshes.add(s.textured())), MeshMaterial3d(material.clone()), VisibilityRange::abrupt(0.0, far)));
@@ -124,6 +130,21 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, library: &Librar
             card(&mut shown, here * Transform::from_xyz(door, 0.05, front + 0.19), super::street::SHOP_CELL, sort, 0.0, 0.0, false);
         }
         put(commands, origin, shown, &fronts, 260.0);
+        // A painted board hangs across the pavement: that of the trade, or of a workshop behind a plain door
+        let trade = match shop {
+            Some(sort) => Some(SIGNS[sort - 8]),
+            None => rng.chance(0.28).then(|| *rng.pick(&WORKSHOPS)),
+        };
+        if let Some(cell) = trade {
+            let away = if door > 0.0 { -1.0 } else { 1.0 };
+            let wide = rng.range(0.98, 1.12);
+            let x = (door + away * if shop.is_some() { 1.98 } else { 1.18 }).clamp(0.3 - half, half - 0.3);
+            let mut board = Shape::default();
+            // Its iron arm is on the left of the picture, against the wall
+            let t = here * Transform::from_xyz(x, if shop.is_some() { 2.72 } else { 2.50 }, front + 0.02 + wide * 0.5).with_rotation(Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2));
+            card(&mut board, t, wide, cell, 0.0, 0.0, false);
+            put(commands, origin, board, &signs, 120.0);
+        }
         // Goods on both sides of the door
         let mut goods = Shape::default();
         for side in [-1.0f32, 1.0] {

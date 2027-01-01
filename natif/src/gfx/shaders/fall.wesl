@@ -79,12 +79,16 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
         let threads = textureSample(noise_map, noise_sampler, vec2(in.uv.x * 0.62 + seed, in.uv.y * 0.035 - time * 0.16)).x;
         let drops = textureSample(noise_map, noise_sampler, vec2(in.uv.x * 0.9 - seed, in.uv.y * 0.30 - time * 1.9)).y;
         var body = max(a.a * smoothstep(0.20, 0.60, threads + 0.14), b.a * 0.72 * smoothstep(0.42, 0.66, threads));
+        // The sheet is made of drops: beaten fine as it falls, it frays into strings and bursts
+        let beaten = textureSample(noise_map, noise_sampler, vec2(in.uv.x * 2.3 + seed, in.uv.y * 0.36 - time * 1.9)).x * 0.55 + textureSample(noise_map, noise_sampler, vec2(in.uv.x * 4.9 - seed, in.uv.y * 0.80 - time * 2.6)).z * 0.45;
+        let burst = smoothstep(0.34, 0.66, beaten);
+        body = max(body * mix(0.52, 1.18, burst), 0.46 * smoothstep(0.44, 0.70, beaten) * smoothstep(0.24, 0.52, threads));
         // Where it strikes the steps it is all foam
         body = max(body, broken * smoothstep(0.40, 0.72, drops + broken * 0.12));
         alpha = saturate(body * 1.15) * in.data.z;
         alpha *= mix(0.72, 0.97, saturate(body));
         // Thin water lets the dark rock through, thick water is white
-        let vein = mix(a.r, b.r, 0.4) * (0.45 + 0.95 * smoothstep(0.30, 0.68, threads)) * (0.75 + 0.5 * drops);
+        let vein = mix(a.r, b.r, 0.4) * (0.45 + 0.95 * smoothstep(0.30, 0.68, threads)) * (0.75 + 0.5 * drops) * mix(0.66, 1.16, burst);
         let white = mix(vec3(0.17, 0.25, 0.29), vec3(0.95, 0.98, 1.0), smoothstep(0.30, 1.05, body * vein * 1.25));
         colour = white * light;
         colour = mix(colour, vec3(0.55, 0.74, 0.88) * (0.55 + 0.6 * threads) * light, frozen);

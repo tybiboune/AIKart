@@ -903,6 +903,7 @@ pub fn spawn(
             Species::Birch => (&library.birch, &library.birch_surface),
             Species::Pine => (&library.pine, &library.pine_surface),
             Species::Fir => (&library.fir, &library.fir_surface),
+            Species::Oak if country == super::season::Country::Provence => (&library.plane, &library.plane_surface),
             _ => (&library.bark, &library.bark_surface),
         };
         foliage.add(FoliageMaterial {
@@ -984,6 +985,7 @@ pub fn spawn(
         })
     };
     let (floor, flowers) = (plate(&library.floor, &library.floor_surface, foliage), plate(&library.flowers, &library.flowers_surface, foliage));
+    let creepers = plate(&library.hanging, &images.add(super::textures::plain_surface()), foliage);
     let (wreath, walls) = (plate(&library.skirt, &library.skirt_surface, foliage), plate(&library.walls, &library.walls_surface, foliage));
     let dressings: Vec<(Soil, Vec<usize>)> = [Soil::Leaves, Soil::Needles, Soil::Meadow, Soil::South]
         .into_iter()
@@ -1110,29 +1112,34 @@ pub fn spawn(
         }
         for group in spots.chunks(24) {
             let origin = group[0].0;
-            let mut s = Shape::default();
-            for (p, out, size, sort) in group {
-                perch(&mut s, *p - origin, *out, *size, *sort, &mut rng);
+            for (skin, creeping) in [(&walls, false), (&creepers, true)] {
+                let mut s = Shape::default();
+                for (p, out, size, sort) in group.iter().filter(|g| (g.3 == Perch::Moss) == creeping) {
+                    perch(&mut s, *p - origin, *out, *size * if creeping { 1.35 } else { 1.0 }, *sort, &mut rng);
+                }
+                if !s.vertices.is_empty() {
+                    commands.spawn((Level, Transform::from_translation(origin), Mesh3d(meshes.add(s.textured())), MeshMaterial3d(skin.clone()), VisibilityRange::abrupt(0.0, if creeping { 110.0 } else { 75.0 }), NotShadowCaster));
+                }
             }
-            commands.spawn((Level, Transform::from_translation(origin), Mesh3d(meshes.add(s.textured())), MeshMaterial3d(walls.clone()), VisibilityRange::abrupt(0.0, 75.0), NotShadowCaster));
         }
     }
     // Ferns and moss along the foot of the walls, in the tunnels
     if !winter {
         for tunnel in &track.tunnels {
             let metres = tunnel.len * track.length;
-            for k in 0..(metres * 2.4) as usize {
-                let d = metres * (k as f32 + rng.f()) / (metres * 2.4);
-                // Little grows where daylight never comes
-                // and by the lanterns
-                let dark = smoothstep(2.0, 16.0, d.min(metres - d)) * 0.80;
-                if rng.chance(dark) {
+            for k in 0..(metres * 4.0) as usize {
+                let d = metres * (k as f32 + rng.f()) / (metres * 4.0);
+                let side = if rng.chance(0.5) { 1.0 } else { -1.0 };
+                // It grows by the daylight and under the lanterns, in clumps with bare stone between them
+                let light = (1.0 - smoothstep(2.0, 18.0, d.min(metres - d))).max(super::tunnel::lantern_light(d));
+                let clump = smoothstep(-0.10, 0.30, aikart_sim::noise::fbm(d * 0.21, side * 31.0, 77, 2));
+                if !rng.chance(clump * (0.22 + 0.78 * light)) {
                     continue;
                 }
                 let f = track.frame(wrap(tunnel.start + d / track.length));
-                let side = if rng.chance(0.5) { 1.0 } else { -1.0 };
-                let p = f.pos + f.left * side * (super::tunnel::foot() - rng.range(0.10, 0.55)) + Vec3::Y * 0.08;
-                let at = Transform::from_translation(p).with_rotation(Quat::from_rotation_y(rng.f() * TAU)).with_scale(Vec3::splat(rng.range(0.30, 0.72)));
+                let p = f.pos + f.left * side * (super::tunnel::foot() - 0.06 - 0.52 * rng.f().powi(2)) + Vec3::Y * 0.06;
+                let size = rng.range(0.34, 0.62) * (0.75 + 0.55 * clump * light);
+                let at = Transform::from_translation(p).with_rotation(Quat::from_rotation_y(rng.f() * TAU)).with_scale(Vec3::splat(size));
                 settled.push((at, tufts[k % tufts.len()]));
             }
         }
@@ -1242,6 +1249,18 @@ pub fn spawn(
     // Boulders on the slopes and in the meadows
     let mut stone = ground_material(library, [Layer::Grass, Layer::Meadow, Layer::Dirt, super::land::rock_layer(track)], [0.34, 0.27, 0.3, 0.42], 0.0, 1.0);
     stone.extension.settings.rock = super::land::rock_tint(track);
+    if !mountain && super::land::rock_layer(track) == Layer::Rock {
+        // Split boulders, with moss in their cracks: their own colours are kept
+        stone.extension.settings.layers.w = Layer::Boulder as u32;
+        stone.extension.settings.scale.w = 0.46;
+        stone.extension.settings.rock = Vec4::ONE;
+    }
+    if mountain && super::land::rock_layer(track) == Layer::Rock {
+        // Granite of the heights, spotted with lichen: its own colours are kept
+        stone.extension.settings.layers.w = Layer::Lichen as u32;
+        stone.extension.settings.scale.w = 0.5;
+        stone.extension.settings.rock = Vec4::ONE;
+    }
     let stone = grounds.add(stone);
     let stones: Vec<Handle<Mesh>> = (0..6).map(|k| meshes.add(boulder(40 + k, 0.0).mesh())).collect();
     let cushion = grounds.add(ground_material(library, [Layer::Moss, Layer::Meadow, Layer::Dirt, Layer::Boulder], [0.9, 0.27, 0.3, 0.42], 0.0, 1.0));
@@ -1338,6 +1357,7 @@ pub fn spawn(
         heights,
         growth: images.add(growth),
         noise: library.noise.clone(),
+        contact: library.contact.clone(),
         settings: GrassSettings { climate: default(), land: Vec4::new(terrain.size, GRASS_TILE, 0.0085, 110.0), karts: [Vec4::new(0.0, -900.0, 0.0, 0.0); 8] },
     };
     let material = grass.add(GrassMaterial {

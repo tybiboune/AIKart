@@ -56,6 +56,8 @@ impl Mode {
 
 #[derive(Clone, Debug)]
 pub enum Event {
+    /// A thing beside the road was run into
+    Knock { point: Vec3, vel: Vec3, sort: crate::loose::Sort, strength: f32, player: bool },
     Scrape { point: Vec3, away: Vec3, vel: Vec3, strength: f32 },
     Bump { point: Vec3, strength: f32, player: bool },
     BoxTaken { pos: Vec3, player: bool },
@@ -192,6 +194,8 @@ pub struct World {
     pub terrain: Terrain,
     pub features: Features,
     pub items: Items,
+    /// Cones, bales, crates and tyres, without any effect on the race
+    pub loose: crate::loose::Loose,
     pub karts: Vec<Kart>,
     pub weather: Weather,
     pub phase: Phase,
@@ -230,6 +234,7 @@ impl World {
         let mut world = World {
             karts: vec![],
             items: Items::default(),
+            loose: crate::loose::Loose::plan(&track, &terrain, seed),
             phase: Phase::Intro,
             time: 0.0,
             clock: 0.0,
@@ -412,6 +417,7 @@ impl World {
         self.collide();
         self.pick_up();
         self.update_items(dt);
+        self.loose.step(&self.track, &self.terrain, &self.karts, &mut self.events, dt);
         if self.phase == Phase::Racing {
             self.referee(dt);
         }

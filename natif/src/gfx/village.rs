@@ -137,7 +137,7 @@ fn house(seed: u32, chalet: bool, near: bool) -> (Shape, Vec<Vec3>) {
     let mut s = Shape::default();
     let plaster = *rng.pick(&[0xf3e8d2u32, 0xeed9b4, 0xe7c9a0, 0xf0e4e0, 0xe0c0a8, 0xdfe3dc, 0xf6efe2]);
     let shutter = hex(*rng.pick(&[0x4f7a5a, 0x4a6d93, 0x8d3a35, 0x6b5a44, 0x5c8a90, 0x7d8a92]), WOOD);
-    let roof = hex(if chalet { *rng.pick(&[0x6d6a6a, 0x7a6455, 0x5c5450]) } else { *rng.pick(&[0xc9694a, 0xb9583c, 0xd07c55, 0xa85540]) }, TILES);
+    let roof = hex(if chalet { *rng.pick(&[0x6d6a6a, 0x7a6455, 0x5c5450]) } else { *rng.pick(&[0xb0705a, 0x9c5f4c, 0xbb846a, 0x8f6150, 0xa8796a]) }, TILES);
     let timber = hex(if chalet { *rng.pick(&[0x9a6a42, 0x7c4e2e, 0xb27c4c]) } else { 0x7a5a40 }, WOOD);
     let stone = hex(0xffffff, STONE);
     let dressed = hex(0xcfc6b4, DRESSED) * Vec4::new(1.15, 1.15, 1.15, 1.0);
@@ -355,7 +355,7 @@ fn church(seed: u32) -> Shape {
     let mut s = Shape::default();
     let stone = hex(0xffffff, STONE) * Vec4::new(1.55, 1.4, 1.14, 1.0);
     let dressed = hex(0xe8dcc2, DRESSED) * Vec4::new(1.15, 1.15, 1.15, 1.0);
-    let slate = hex(0xd0704a, TILES);
+    let slate = hex(0xa9705a, TILES);
     let oak = hex(0x6a4a30, WOOD);
     let glass = |rng: &mut Rng| Vec4::new(rng.f(), 1.0, 1.0, GLASS);
     let mut nave = |s: &mut Shape, w: f32, d: f32, h: f32, rise: f32, z: f32, bays: usize| {
@@ -538,6 +538,8 @@ pub fn building_material(library: &Library) -> BuildingMaterial {
             albedo: library.albedo.clone(),
             surface: library.surface.clone(),
             noise: library.noise.clone(),
+            contact: library.contact.clone(),
+            bounce: library.bounce.clone(),
             settings: BuildingSettings { climate: default(), options: Vec4::ZERO, glints: [Vec4::ZERO; super::materials::GLINTS * 2] },
         },
     }

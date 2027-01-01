@@ -39,7 +39,8 @@ const LEAVES: [usize; 2] = [12, 13];
 const BRAMBLES: [usize; 2] = [14, 15];
 /// Pictures of the plate of what grows on walls
 const FERNS: [usize; 6] = [0, 1, 2, 3, 6, 7];
-const HANGING_MOSS: [usize; 4] = [4, 5, 14, 15];
+/// Pictures of the plate of creepers: ivy, roots, long ferns, garlands
+const CREEPERS: [usize; 15] = [0, 2, 4, 5, 15, 2, 0, 8, 9, 6, 7, 10, 11, 14, 12];
 const STONECROP: [usize; 2] = [8, 9];
 const WALLFLOWERS: [usize; 4] = [10, 11, 12, 13];
 
@@ -58,18 +59,19 @@ pub enum Perch {
 pub fn perch(s: &mut Shape, at: Vec3, out: Vec3, size: f32, sort: Perch, rng: &mut Rng) {
     let k = match sort {
         Perch::Fern => *rng.pick(&FERNS),
-        Perch::Moss => *rng.pick(&HANGING_MOSS),
+        Perch::Moss => *rng.pick(&CREEPERS),
         Perch::Sun if rng.chance(0.4) => *rng.pick(&STONECROP),
         Perch::Sun => *rng.pick(&WALLFLOWERS),
     };
     let uv = plate_cell(k);
-    let hangs = sort == Perch::Moss || STONECROP.contains(&k);
+    let creeps = sort == Perch::Moss;
+    let hangs = creeps || STONECROP.contains(&k);
     // Where the roots are, from the bottom of the picture
-    let root = if hangs { 0.84 } else if k < 4 { 0.36 } else { 0.08 };
+    let root = if creeps { 0.95 } else if hangs { 0.84 } else if k < 4 { 0.36 } else { 0.08 };
     let along = Vec3::Y.cross(out).normalize_or(Vec3::X);
     let phase = rng.f();
     let flip = rng.chance(0.5);
-    let turns: &[f32] = if hangs { &[0.0] } else { &[-0.55, 0.55] };
+    let turns: &[f32] = if creeps { &[-0.22, 0.26] } else if hangs { &[0.0] } else { &[-0.55, 0.55] };
     for turn in turns {
         let side = (along * turn.cos() + out * turn.sin()) * size * 0.5;
         let lean = if hangs { Vec3::ZERO } else { out * size * 0.30 };
@@ -77,7 +79,9 @@ pub fn perch(s: &mut Shape, at: Vec3, out: Vec3, size: f32, sort: Perch, rng: &m
         let high = low + Vec3::Y * size + lean;
         let (l, r) = if flip { (uv.max.x, uv.min.x) } else { (uv.min.x, uv.max.x) };
         let sway = if hangs { 0.0 } else { 0.15 };
-        let ids = [(low - side, l, uv.max.y, 0.0, 0.75), (low + side, r, uv.max.y, 0.0, 0.75), (high + side, r, uv.min.y, sway, 1.0), (high - side, l, uv.min.y, sway, 1.0)]
+        // Creepers swing by their lower end
+        let loose = if creeps { 0.35 } else { 0.0 };
+        let ids = [(low - side, l, uv.max.y, loose, 0.75), (low + side, r, uv.max.y, loose, 0.75), (high + side, r, uv.min.y, sway, 1.0), (high - side, l, uv.min.y, sway, 1.0)]
             .map(|(p, u, v, free, shade)| s.vertex(p, (out + Vec3::Y * 0.6).normalize(), Vec2::new(u, v), Vec4::new(free, shade, phase, 1.0)));
         s.quad(ids[0], ids[1], ids[2], ids[3]);
     }

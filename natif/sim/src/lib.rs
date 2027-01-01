@@ -5,6 +5,7 @@ pub mod curve;
 pub mod features;
 pub mod follow;
 pub mod items;
+pub mod loose;
 pub mod noise;
 pub mod physics;
 pub mod profile;

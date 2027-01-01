@@ -28,6 +28,7 @@ struct CloudSettings {
 @group(3) @binding(4) var<uniform> settings: CloudSettings;
 @group(3) @binding(5) var heap_map: texture_2d<f32>;
 @group(3) @binding(6) var heap_sampler: sampler;
+@group(3) @binding(7) var veil_map: texture_2d<f32>;
 
 const PLANET: f32 = 6360000.0;
 
@@ -133,6 +134,30 @@ fn heaps(dir: vec3<f32>, sun: vec3<f32>, pixel: f32) -> vec4<f32> {
         let ends = smoothstep(0.0, 0.07, at.x) * smoothstep(1.0, 0.93, at.x);
         let cover = one.a * ends * mix(0.22, 1.0, smoothstep(0.34, 0.94, heart + ragged.y * 0.5)) * far * mix(1.0, 0.72, settings.night.x);
         sum = vec4(light * cover + sum.rgb * (1.0 - cover), cover + sum.a * (1.0 - cover));
+    }
+    return sum;
+}
+
+/// Ice clouds, drawn beforehand: two rows of wisps, feathers and scales, far above the heaps
+fn veils(dir: vec3<f32>, pixel: f32) -> f32 {
+    let turn = atan2(dir.x, dir.z) / 6.2831853 + 0.5;
+    let rise = asin(clamp(dir.y, -1.0, 1.0));
+    var sum = 0.0;
+    for (var k = 0; k < 2; k++) {
+        let row = f32(k);
+        let count = 6.0 - row;
+        let place = fract(turn + settings.drift.x / 5200000.0 + row * 0.27) * count;
+        let cell = floor(place);
+        let a = fract(sin(vec3(cell + row * 19.0 + 3.0) * vec3(12.9898, 78.233, 37.719)) * 43758.547);
+        if a.x > 0.82 { continue; }
+        let middle = 0.34 + row * 0.34 + (a.y - 0.5) * 0.16;
+        let wide = 6.2831853 / count * mix(0.85, 1.0, a.z) * max(cos(middle), 0.2);
+        let off = (fract(place) - 0.5) * 6.2831853 / count * max(cos(rise), 0.1);
+        var at = vec2(0.5 - off / wide, 0.5 - (rise - middle) / (wide * 0.5));
+        if at.x < 0.01 || at.x > 0.99 || at.y < 0.01 || at.y > 0.99 { continue; }
+        let kind = floor(fract(a.x * 7.7 + a.z) * 7.99);
+        let uv = (vec2(kind % 2.0, floor(kind * 0.5)) + at) / vec2(2.0, 4.0);
+        sum += textureSampleLevel(veil_map, heap_sampler, uv, max(log2(pixel / wide * 512.0), 0.0)).r;
     }
     return sum;
 }
@@ -292,7 +317,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let pc = (dir * tc).xz + settings.drift.xy * 0.6;
     let streak = textureSampleLevel(noise_map, shape_sampler, vec2(pc.x / 46000.0, pc.y / 15000.0), 0.0);
     let wisps = textureSampleLevel(noise_map, shape_sampler, pc / 9000.0, 1.0);
-    let cirrus = smoothstep(0.5, 0.85, streak.x * 0.75 + wisps.y * 0.3) * settings.ambient.w * smoothstep(0.02, 0.2, dir.y);
+    let drawn = veils(dir, max(length(dpdx(dir)), length(dpdy(dir)))) * 3.0;
+    let cirrus = (smoothstep(0.5, 0.85, streak.x * 0.75 + wisps.y * 0.3) * 0.28 + drawn) * settings.ambient.w * smoothstep(0.02, 0.2, dir.y);
     let ice = (settings.sun.rgb * (0.06 + henyey(c, 0.7) * 0.5) + settings.ambient.rgb * 0.5) * cirrus * transmittance;
 
     var alpha = 1.0 - transmittance;

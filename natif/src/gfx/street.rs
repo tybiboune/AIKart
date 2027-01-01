@@ -580,12 +580,12 @@ pub fn townhouse(seed: u32, size: Vec3, near: bool, coast: bool) -> Built {
     let joinery = [0x4f8a7cu32, 0x5f8f7e, 0x4a7f86, 0x3f6f92, 0x6f8f5c, 0x7d3a33, 0x6d7f8c, 0xd8d2c0, 0x5a6f4e, 0x8a5a34, 0x6f97a6];
     let blind = hex(*rng.pick(&joinery), PAINT);
     let entrance = hex(*rng.pick(&[0x8c5228, 0x8c5228, 0x3c6484, 0x7c2e2a, 0x5f7d4c, 0x7a4a28, 0x3f7a78, 0x4f6a5a]), WOOD);
-    let roof = hex(*rng.pick(&[0xd8764a, 0xcf6c42, 0xdd8556, 0xb8603e, 0xc4805c, 0x9c6a54]), TILES);
+    let roof = hex(*rng.pick(&[0xb9775c, 0xa9694f, 0xc08d72, 0x9a6350, 0xae8470, 0x8c6a5c]), TILES);
     let shop = shop(seed, size).is_some();
     let timber = hex(0x7a4e2c, WOOD);
     let stone = hex(0xffffff, STONE) * Vec4::new(1.5, 1.34, 1.08, 1.0);
     let dressed = hex(0xe8dabc, DRESSED) * Vec4::new(1.15, 1.15, 1.15, 1.0);
-    let frame = hex(0x8a5a34, WOOD);
+    let frame = hex(*rng_pick(seed, &[0xbdb7a9, 0xc9c2b2, 0xa9b0ad, 0xb7ab97]), PAINT);
     let storeys = [2.95f32, 2.75, 2.6];
     let base = 0.08;
     let height = base + storeys[..floors].iter().sum::<f32>() + 0.15;
@@ -671,12 +671,10 @@ pub fn townhouse(seed: u32, size: Vec3, near: bool, coast: bool) -> Built {
             // The joinery of the shop stands out of the wall; a striped awning shades it
             s.block(Vec3::new(3.16, 2.86, 0.16), t * at(door, 1.45, 0.08), hex(0x5a4632, WOOD));
             if rng.chance(0.62) {
-                let cloth = hex(*rng.pick(&[0xb8392e, 0x2f6a8a, 0x3f7a4c, 0xd09a2c, 0x7a3550]), MATT);
-                let cream = hex(0xf0e6d0, MATT);
-                let (top, low, out, long, strips) = (2.98f32, 2.42f32, 1.18f32, 3.3f32, 12);
-                for k in 0..strips {
-                    let c = if k % 2 == 0 { cloth } else { cream };
-                    let (a, b) = (door + long * (k as f32 / strips as f32 - 0.5), door + long * ((k + 1) as f32 / strips as f32 - 0.5));
+                let cloth = hex(*rng.pick(&[0xb8392e, 0x2f6a8a, 0x3f7a4c, 0xd09a2c, 0x7a3550]), CLOTH);
+                let (top, low, out, long) = (2.98f32, 2.42f32, 1.18f32, 3.3f32);
+                {
+                    let (c, a, b) = (cloth, door - long / 2.0, door + long / 2.0);
                     let p = |x: f32, y: f32, z: f32| t.transform_point(Vec3::new(x, y, z));
                     s.board([p(a, low, out), p(b, low, out), p(b, top, 0.2), p(a, top, 0.2)], c);
                     s.board([p(b, low - 0.012, out), p(a, low - 0.012, out), p(a, top - 0.012, 0.2), p(b, top - 0.012, 0.2)], c * Vec4::new(0.7, 0.7, 0.7, 1.0));
@@ -772,6 +770,9 @@ pub fn townhouse(seed: u32, size: Vec3, near: bool, coast: bool) -> Built {
         }
     }
     Built { shape: s, smoke: Vec3::new(x, top + 0.5, -d * 0.1), lanterns, panes }
+}
+fn rng_pick<T>(seed: u32, from: &[T]) -> &T {
+    Rng::new(seed ^ 0x77a1).pick(from)
 }
 fn rng_range(seed: u32, a: f32, b: f32) -> f32 {
     Rng::new(seed ^ 0x1f35).range(a, b)

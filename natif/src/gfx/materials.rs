@@ -13,7 +13,7 @@ pub struct Climate {
     pub wind: Vec4,
     /// xyz: towards the sun, w: how much of it comes through the clouds
     pub sun: Vec4,
-    /// x: autumn, y: dry country of the south
+    /// x: autumn, y: dry country of the south, z: one over the size of the land, in metres
     pub season: Vec4,
 }
 
@@ -38,6 +38,13 @@ pub struct Ground {
     pub noise: Handle<Image>,
     #[uniform(105)]
     pub settings: GroundSettings,
+    /// What the things around take away from the sky, see contact.rs
+    #[texture(106)]
+    #[sampler(107)]
+    pub contact: Handle<Image>,
+    /// Light sent back by what stands around, see bounce.rs
+    #[texture(108, dimension = "3d")]
+    pub bounce: Handle<Image>,
 }
 impl MaterialExtension for Ground {
     fn fragment_shader() -> ShaderRef {
@@ -74,6 +81,13 @@ pub struct Road {
     pub noise: Handle<Image>,
     #[uniform(105)]
     pub settings: RoadSettings,
+    /// What the things around take away from the sky, see contact.rs
+    #[texture(108)]
+    #[sampler(109)]
+    pub contact: Handle<Image>,
+    /// Light sent back by what stands around, see bounce.rs
+    #[texture(110, dimension = "3d")]
+    pub bounce: Handle<Image>,
     #[texture(106)]
     #[sampler(107)]
     pub puddles: Handle<Image>,
@@ -108,7 +122,7 @@ pub fn weather_materials<M: Asset + Weathered>(climate: Res<super::WorldClimate>
     // Each material written to makes the engine sort, measure and send again everything that wears it:
     // nothing that changes with every picture may go through here (shaders have their own clock)
     let now = climate.0;
-    let moved = (now.sun - last.sun).abs().max_element() > 0.004 || (now.ground - last.ground).abs().max_element() > 0.002 || (now.wind - last.wind).abs().max_element() > 0.01;
+    let moved = (now.sun - last.sun).abs().max_element() > 0.004 || now.season != last.season || (now.ground - last.ground).abs().max_element() > 0.002 || (now.wind - last.wind).abs().max_element() > 0.01;
     if !moved && !materials.is_added() {
         return;
     }
@@ -136,6 +150,10 @@ pub struct Grass {
     pub noise: Handle<Image>,
     #[uniform(105, visibility(vertex, fragment))]
     pub settings: GrassSettings,
+    /// What the things around take away from the sky, see contact.rs
+    #[texture(106)]
+    #[sampler(107)]
+    pub contact: Handle<Image>,
 }
 const GRASS: &str = "embedded://aikart/gfx/shaders/grass.wesl";
 impl MaterialExtension for Grass {
@@ -306,6 +324,13 @@ pub struct Building {
     pub noise: Handle<Image>,
     #[uniform(105)]
     pub settings: BuildingSettings,
+    /// What the things around take away from the sky, see contact.rs
+    #[texture(106)]
+    #[sampler(107)]
+    pub contact: Handle<Image>,
+    /// Light sent back by what stands around, see bounce.rs
+    #[texture(108, dimension = "3d")]
+    pub bounce: Handle<Image>,
 }
 impl MaterialExtension for Building {
     fn fragment_shader() -> ShaderRef {

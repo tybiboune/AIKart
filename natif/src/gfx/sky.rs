@@ -41,6 +41,8 @@ pub struct CloudMaterial {
     #[texture(5)]
     #[sampler(6)]
     pub heaps: Handle<Image>,
+    #[texture(7)]
+    pub veils: Handle<Image>,
 }
 impl Material for CloudMaterial {
     fn fragment_shader() -> ShaderRef {
@@ -92,6 +94,10 @@ impl Daylight {
         let (se, ce) = self.elevation.sin_cos();
         let (sa, ca) = self.azimuth.sin_cos();
         Vec3::new(sa * ce, se, ca * ce)
+    }
+    /// What the disc of the sun, or of the moon, gives through a clear sky (lux)
+    pub fn sunlight(self, air: f32) -> Vec3 {
+        sun_colour(self.elevation, air) * lux::RAW_SUNLIGHT * lerp(1.0, 1.0e-4, self.night)
     }
 }
 
@@ -180,6 +186,7 @@ pub fn spawn(
             noise: library.noise.clone(),
             settings: default(),
             heaps: library.heaps.clone(),
+            veils: library.veils.clone(),
         })),
         Transform::from_scale(Vec3::splat(18_000.0)),
         NoFrustumCulling,
@@ -198,6 +205,17 @@ pub fn spawn(
 fn sun_colour(elevation: f32, thickness: f32) -> Vec3 {
     let air = 1.0 / (elevation.sin().max(0.0) + 0.15 * (elevation.to_degrees().max(-2.0) + 3.885).powf(-1.253));
     (Vec3::new(0.045, 0.108, 0.265) * -air.min(38.0) * thickness).exp()
+}
+
+/// What a wall or a hill already hides from the sun needs not be drawn in its shadow maps.
+/// (The picture itself cannot be sorted in this way: the engine does not allow it with its deferred rendering)
+pub fn sort_shadows(mut commands: Commands, suns: Query<Entity, Added<Sun>>, script: Res<crate::capture::Script>) {
+    if script.off.iter().any(|o| o == "sort") {
+        return;
+    }
+    for sun in &suns {
+        commands.entity(sun).insert(bevy::render::occlusion_culling::OcclusionCulling);
+    }
 }
 
 /// Hides the clouds, for tests
@@ -238,7 +256,7 @@ pub fn follow_weather(
         // In steps: every change is written to all the materials
         wind: Vec4::new(blow.x, blow.y, (s.storm * (1.0 - s.snow) * 24.0).round() / 24.0, daylight.night),
         sun: daylight.to_sun().extend(1.0 - overcast(s)),
-        season: super::season::tone(&race),
+        season: super::season::tone(&race).with_z(1.0 / race.world.terrain.size),
     };
 
     let overcast = overcast(s);
@@ -321,10 +339,12 @@ pub fn follow_weather(
     dome.translation = camera.0.translation();
 
     let (fog, at) = &mut *air;
+    // On a fine day too the air takes its share: each range of hills stands a little paler than the one before it
+    let fair = (1.0 - overcast) * (1.0 - mist) * (1.0 - daylight.night);
     *haze = Haze(
-        veil,
-        mist * 0.0070 * (1.0 - overcast) + overcast * (s.fog * lerp(0.0026, 0.00020, thunder) + s.rain * lerp(0.0014, 0.00014, thunder) + s.storm * 0.00006 + s.snow * (0.0022 + 0.0110 * s.storm)),
-        spread / (lux::RAW_SUNLIGHT * through),
+        veil.lerp(clear * 1.25, fair),
+        fair * 0.00034 + mist * 0.0070 * (1.0 - overcast) + overcast * (s.fog * lerp(0.0026, 0.00020, thunder) + s.rain * lerp(0.0014, 0.00014, thunder) + s.storm * 0.00006 + s.snow * (0.0022 + 0.0110 * s.storm)),
+        (spread + Vec3::new(1.0, 0.74, 0.46) * 3_200.0 * fair * height.powf(0.35)) / (lux::RAW_SUNLIGHT * through),
     );
     // Only a trace of it in the mist: over hundreds of metres this volume takes away more light than it gives
     let thick = (s.fog * 0.0009 + s.rain * 0.0015 + s.snow * s.snow * 0.006) * (1.0 - smoothstep(0.3, 0.7, overcast));

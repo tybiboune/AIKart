@@ -164,6 +164,7 @@ pub fn rumble(race: Option<Res<Race>>, happened: Res<Happened>, paused: Res<Paus
         match e {
             Event::Bump { strength, player: true, .. } => shake(0.25 + strength * 0.07, 0.2, 0.18),
             Event::Land { kart: 0, strength } => shake(strength * 0.09, 0.1, 0.14),
+            Event::Knock { strength, player: true, .. } => shake(0.12 + strength * 0.18, 0.25, 0.10),
             Event::MiniTurbo { kart: 0 } | Event::Pad { kart: 0 } | Event::Slipstream { kart: 0 } | Event::Launch { kart: 0, .. } => shake(0.3, 0.7, 0.3),
             Event::Boost { kart: 0 } => shake(0.5, 0.9, 0.6),
             Event::Spin { kart: 0 } | Event::Fall { kart: 0 } => shake(0.9, 0.6, 0.5),

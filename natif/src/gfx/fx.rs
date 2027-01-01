@@ -27,6 +27,10 @@ pub struct Particle {
     noise: Handle<Image>,
     #[uniform(102)]
     settings: ParticleSettings,
+    /// Sixteen splashes, for puffs whose seed is two and more
+    #[texture(103)]
+    #[sampler(104)]
+    foam: Handle<Image>,
 }
 impl MaterialExtension for Particle {
     fn fragment_shader() -> ShaderRef {
@@ -154,7 +158,7 @@ pub fn setup(
     let mut material = |glow: f32| {
         particles.add(ParticleMaterial {
             base: StandardMaterial { alpha_mode: AlphaMode::Premultiplied, double_sided: true, cull_mode: None, ..default() },
-            extension: Particle { noise: library.noise.clone(), settings: ParticleSettings { options: Vec4::new(glow, 0.0, 0.0, 0.0) } },
+            extension: Particle { foam: library.foam.clone(), noise: library.noise.clone(), settings: ParticleSettings { options: Vec4::new(glow, 0.0, 0.0, 0.0) } },
         })
     };
     let still = (NoFrustumCulling, NotShadowCaster);
@@ -245,6 +249,23 @@ impl Effects {
                     }
                 }
                 Event::Bump { point, strength, .. } => self.burst(*point, Vec3::ZERO, (4.0 + strength * 14.0) as usize, 3.5, gold * 1.4, 0.022),
+                Event::Knock { point, vel, sort, strength, .. } => {
+                    use aikart_sim::loose::Sort;
+                    // Straw, splinters, or only the dust it stood in
+                    let (chips, tint, size) = match sort {
+                        Sort::Bale => (30.0, Vec3::new(0.62, 0.43, 0.15), 0.030),
+                        Sort::Crate => (12.0, Vec3::new(0.40, 0.26, 0.13), 0.026),
+                        _ => (0.0, Vec3::ZERO, 0.0),
+                    };
+                    for _ in 0..(chips * (0.35 + strength)) as usize {
+                        let (d, k, seed) = (self.dir(), self.rng.range(0.6, 1.4), self.rng.f());
+                        self.emit(Puff { pos: *point + d * 0.2, vel: *vel * 0.55 + d * 2.6 + Vec3::Y * 1.8, color: (tint * k).extend(0.95), size: size * k, grow: 0.0, age: 0.0, life: 1.1 * k, gravity: 7.0, drag: 1.5, seed, glow: false, stretch: 0.02 });
+                    }
+                    for _ in 0..(2.0 + strength * 5.0) as usize {
+                        let d = self.dir() * Vec3::new(1.6, 0.4, 1.6);
+                        self.smoke(*point + d * 0.2, *vel * 0.25 + d, Vec4::new(0.46, 0.40, 0.31, 0.30), 0.28, 0.8);
+                    }
+                }
                 Event::BoxTaken { pos, .. } => {
                     self.burst(*pos, Vec3::ZERO, 26, 4.5, Vec3::new(0.62, 0.25, 1.0) * 55_000.0, 0.035);
                     self.burst(*pos, Vec3::ZERO, 14, 3.0, Vec3::new(0.3, 0.6, 1.0) * 55_000.0, 0.03);
@@ -362,6 +383,13 @@ impl Effects {
                         }
                     }
                     if grounded && (wet > 0.25 || b.puddle > 0.2) && drops > 0 && self.rng.chance(pace * (0.35 + wet * 0.4 + b.puddle)) {
+                        // Torn sheets of water, drawn: they give the plume its body, the drops its edge
+                        let force = (0.35 + wet * 0.35 + b.puddle).min(1.0) * pace;
+                        if self.rng.chance(0.75) {
+                            let cell = *self.rng.pick(&[2usize, 7, 9, 11, 12, 1, 15]);
+                            let (seed, k, carried) = (self.rng.f(), self.rng.range(0.7, 1.3), self.rng.range(0.45, 0.72));
+                            self.emit(Puff { pos: beside + up * (0.06 + 0.10 * k), vel: b.vel * carried + up * (1.3 + 1.9 * k) * force + left * s * (0.9 + 1.5 * k), color: Vec4::new(0.90, 0.94, 0.98, 0.72 * force), size: 0.17 + 0.16 * k * force, grow: 1.5, age: 0.0, life: 0.30 + 0.16 * k, gravity: 7.5, drag: 0.9, seed: 2.0 + cell as f32 + seed * 0.98, glow: false, stretch: 0.0 });
+                        }
                         let throw = up * (1.4 + b.puddle * 2.2) * pace + left * s * b.puddle * 2.4;
                         // Born well behind the tyre: on it, the mist would whiten the rubber down to a hard line on the road
                         self.smoke(beside + up * 0.22 + back * 0.6, b.vel * 0.42 + throw + left * s * 1.1, Vec4::new(0.76, 0.81, 0.86, 0.05 + wet * 0.09 + b.puddle * 0.10), 0.30 + wet * 0.16, 0.75 + wet * 0.45);

@@ -403,6 +403,18 @@ fn notes(e: &Event, race: &Race) -> Option<(Vec<Note>, Option<Vec3>)> {
     use Wave::*;
     Some(match e {
         Event::Bump { point, strength, .. } => (thump((strength / 10.0).clamp(0.15, 1.0), 75.0), Some(*point)),
+        Event::Knock { point, sort, strength, .. } => {
+            use aikart_sim::loose::Sort;
+            let s = 0.25 + 0.75 * strength;
+            let v = match sort {
+                // Hollow plastic, straw, boards, rubber
+                Sort::Cone => vec![tone(Triangle, 620.0, 410.0, 0.0, 0.07, 0.30 * s), noise(Band, 1500.0, 900.0, 3.0, 0.0, 0.002, 0.06, 0.34 * s)],
+                Sort::Bale => vec![tone(Sine, 110.0, 60.0, 0.0, 0.16, 0.42 * s), noise(Band, 2600.0, 1100.0, 0.8, 0.0, 0.006, 0.26, 0.40 * s)],
+                Sort::Crate => vec![tone(Triangle, 240.0, 170.0, 0.0, 0.09, 0.42 * s), noise(Band, 900.0, 600.0, 4.0, 0.0, 0.002, 0.09, 0.50 * s), noise(Band, 1250.0, 800.0, 5.0, 0.055, 0.002, 0.07, 0.28 * s)],
+                Sort::Tyre => vec![tone(Sine, 170.0, 85.0, 0.0, 0.18, 0.55 * s), noise(Low, 700.0, 300.0, 1.0, 0.0, 0.003, 0.10, 0.30 * s)],
+            };
+            (v, Some(*point))
+        }
         Event::BoxTaken { pos, player } => {
             let mut v = melody(Triangle, &[1047.0, 1319.0, 1568.0, 2093.0, 2637.0], 0.0, 0.04, 0.2, 0.16);
             v.push(noise(High, 6000.0, 6000.0, 1.0, 0.0, 0.005, 0.25, 0.06));

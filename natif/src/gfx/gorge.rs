@@ -76,11 +76,11 @@ pub struct Gorge {
     /// Place of its beginning along the circuit
     pub start: f32,
     /// A point of the road every metre, and the direction towards the mountain
-    line: Vec<(Vec3, Vec3)>,
+    pub line: Vec<(Vec3, Vec3)>,
     /// How high the mountain stands behind the near wall, every metre
     shoulder: Vec<f32>,
     /// From the middle of the road to the foot of the rock
-    inner: f32,
+    pub inner: f32,
     seed: i32,
 }
 

@@ -2,11 +2,11 @@
 //! and the dead leaves that lie along the road or fly over it.
 
 use super::feet::stand;
-use super::materials::{Foliage, FoliageMaterial, FoliageSettings};
+use super::materials::{Foliage, FoliageMaterial, FoliageSettings, GroundMaterial};
 use super::shape::Shape;
 use super::sight::Sight;
 use super::site::Site;
-use super::textures::plate_cell;
+use super::textures::{plate_cell, Layer};
 use super::Library;
 use crate::game::{Level, Race};
 use aikart_sim::noise::fbm;
@@ -153,7 +153,7 @@ impl Field {
     }
 }
 
-fn plate(color: &Handle<Image>, surface: &Handle<Image>, light: f32, library: &Library, foliage: &mut Assets<FoliageMaterial>) -> Handle<FoliageMaterial> {
+pub fn plate(color: &Handle<Image>, surface: &Handle<Image>, light: f32, library: &Library, foliage: &mut Assets<FoliageMaterial>) -> Handle<FoliageMaterial> {
     foliage.add(FoliageMaterial {
         base: StandardMaterial { double_sided: true, cull_mode: None, alpha_mode: AlphaMode::Mask(0.5), ..default() },
         extension: Foliage {
@@ -175,7 +175,7 @@ fn card(s: &mut Shape, at: Vec3, eye: Vec3, size: f32, uv: Rect, sway: f32, phas
     s.quad(ids[0], ids[1], ids[2], ids[3]);
 }
 
-pub fn spawn(commands: &mut Commands, race: &Race, sight: &Sight, fields: &[Field], library: &Library, meshes: &mut Assets<Mesh>, foliage: &mut Assets<FoliageMaterial>) {
+pub fn spawn(commands: &mut Commands, race: &Race, sight: &Sight, fields: &[Field], library: &Library, meshes: &mut Assets<Mesh>, images: &mut Assets<Image>, foliage: &mut Assets<FoliageMaterial>) {
     let (track, terrain) = (&race.world.track, &race.world.terrain);
     let crops = plate(&library.crops, &library.crops_surface, 0.92, library, foliage);
     let mut rng = Rng::new(track.spec.look() ^ 0x1f37);
@@ -222,6 +222,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, sight: &Sight, fields: &[Fiel
         }
     }
     animals(commands, race, sight, library, meshes, foliage);
+    butterflies(commands, race, sight, library, meshes, images, foliage);
     drifts(commands, race, sight, fields, library, meshes, foliage);
     if country(race) != Country::Autumn {
         return;
@@ -272,6 +273,96 @@ pub fn spawn(commands: &mut Commands, race: &Race, sight: &Sight, fields: &[Fiel
     for k in 0..220 {
         let place = Vec3::new(rng.f(), rng.f(), rng.f());
         commands.spawn((Level, Flying { place, seed: rng.f() }, Transform::from_scale(Vec3::splat(rng.range(0.075, 0.145))), Mesh3d(shapes[k % 16].clone()), MeshMaterial3d(leaves.clone()), NotShadowCaster));
+    }
+}
+
+/// A butterfly that goes from flower to flower around one place
+#[derive(Component)]
+pub struct Butterfly {
+    home: Vec3,
+    seed: f32,
+}
+/// One of its wings: 1 on the left, -1 on the right
+#[derive(Component)]
+pub struct Flap(f32);
+
+/// On fine days, in small companies over the flowers of the verge
+fn butterflies(commands: &mut Commands, race: &Race, sight: &Sight, library: &Library, meshes: &mut Assets<Mesh>, images: &mut Assets<Image>, foliage: &mut Assets<FoliageMaterial>) {
+    let (track, terrain, weather) = (&race.world.track, &race.world.terrain, &race.world.weather);
+    if weather.winter() || track.arena || weather.sky.rain > 0.1 || weather.sky.storm > 0.2 || weather.wet > 0.4 {
+        return;
+    }
+    let (color, surface) = (images.add(super::textures::butterflies()), images.add(super::textures::plain_surface()));
+    let skin = plate(&color, &surface, 1.25, library, foliage);
+    let mut rng = Rng::new(track.spec.look() ^ 0x6b1d);
+    let wings: Vec<[Handle<Mesh>; 2]> = (0..16)
+        .map(|k| {
+            let uv = plate_cell(k);
+            let middle = uv.center().x;
+            [(1.0f32, uv.max.x), (-1.0, uv.min.x)].map(|(side, edge)| {
+                let mut s = Shape::default();
+                let ids = [(0.0, 1.0, middle, uv.max.y), (side, 1.0, edge, uv.max.y), (side, -1.0, edge, uv.min.y), (0.0, -1.0, middle, uv.min.y)]
+                    .map(|(x, z, u, v)| s.vertex(Vec3::new(x, 0.0, z), Vec3::Y, Vec2::new(u, v), Vec4::new(0.0, 1.0, 0.5, 1.0)));
+                s.quad(ids[0], ids[1], ids[2], ids[3]);
+                meshes.add(s.textured())
+            })
+        })
+        .collect();
+    let half = track.width() / 2.0;
+    let mut d = 15.0;
+    while d < track.length {
+        let t = wrap(d / track.length);
+        d += rng.range(13.0, 30.0);
+        if track.in_tunnel(t) || track.on_bridge(t) || track.on_street(t) {
+            continue;
+        }
+        let f = track.frame(t);
+        let side = |k: f32| f.pos + f.left * k * (half + 2.6);
+        let (a, b) = (side(1.0), side(-1.0));
+        let p = if sight.score(a.x, a.z) > sight.score(b.x, b.z) { a } else { b };
+        let y = terrain.ground(track, p.x, p.z);
+        if y < WATER_LEVEL + 0.3 || (y - f.pos.y).abs() > 2.0 {
+            continue;
+        }
+        let kind = rng.below(16);
+        for _ in 0..1 + rng.below(3) {
+            let home = p.with_y(y) + Vec3::new(rng.centered() * 2.4, rng.range(0.75, 1.35), rng.centered() * 2.4);
+            let size = rng.range(0.13, 0.18);
+            commands.spawn((Level, Butterfly { home, seed: rng.f() }, Transform::from_translation(home).with_scale(Vec3::splat(size)), Visibility::default())).with_children(|c| {
+                for (wing, side) in wings[kind].iter().zip([1.0f32, -1.0]) {
+                    c.spawn((Flap(side), Mesh3d(wing.clone()), MeshMaterial3d(skin.clone()), VisibilityRange::abrupt(0.0, 42.0), NotShadowCaster));
+                }
+            });
+        }
+    }
+}
+
+/// They wander, flap in bursts and glide
+#[allow(clippy::type_complexity)]
+pub fn flutter(
+    time: Res<Time>,
+    camera: Single<&GlobalTransform, With<Camera3d>>,
+    mut all: Query<(&Butterfly, &mut Transform, &Children), Without<Flap>>,
+    mut flaps: Query<(&Flap, &mut Transform), Without<Butterfly>>,
+) {
+    let (now, eye) = (time.elapsed_secs(), camera.translation());
+    for (b, mut at, wings) in &mut all {
+        if b.home.distance_squared(eye) > 50.0 * 50.0 {
+            continue;
+        }
+        let a = b.seed * TAU;
+        let path = |t: f32| b.home + Vec3::new((t * 0.63 + a).sin() * 1.1 + (t * 1.9 + a * 3.0).sin() * 0.35, (t * 2.3 + a * 2.0).sin() * 0.22 + (t * 5.1).sin() * 0.06, (t * 0.51 + a * 1.7).cos() * 1.1 + (t * 1.6 + a).cos() * 0.35);
+        let (here, next) = (path(now), path(now + 0.08));
+        at.translation = here;
+        let way = next - here;
+        at.rotation = Quat::from_rotation_y((-way.x).atan2(-way.z)) * Quat::from_rotation_x(0.35);
+        let burst = ((now * 1.1 + a).sin() * 2.0 + 1.2).clamp(0.0, 1.0);
+        let open = 0.35 + 0.85 * burst * (now * 46.0 + a * 9.0).sin();
+        for wing in wings {
+            if let Ok((side, mut turn)) = flaps.get_mut(*wing) {
+                turn.rotation = Quat::from_rotation_z(side.0 * open);
+            }
+        }
     }
 }
 
@@ -371,6 +462,43 @@ fn drifts(commands: &mut Commands, race: &Race, sight: &Sight, fields: &[Field],
         }
     }
     info!("{} drifts of flowers", kept.len());
+}
+
+/// Between the stalks of a wheat field the eye meets other stalks, never the soil: a golden floor lies at half their height
+pub fn floors(commands: &mut Commands, race: &Race, fields: &[Field], library: &Library, meshes: &mut Assets<Mesh>, grounds: &mut Assets<GroundMaterial>) {
+    let (track, terrain) = (&race.world.track, &race.world.terrain);
+    let wheat: Vec<&Field> = fields.iter().filter(|f| matches!(f.crop, Crop::Wheat)).collect();
+    if wheat.is_empty() {
+        return;
+    }
+    let gold = grounds.add(super::land::ground_material(library, [Layer::Wheat, Layer::Wheat, Layer::Wheat, Layer::Wheat], [0.34, 0.34, 0.34, 0.34], 0.0, 0.0));
+    for field in wheat {
+        let (n, m) = ((field.size.x / 2.0).ceil() as usize, (field.size.y / 2.0).ceil() as usize);
+        let tall = field.crop.habit().1;
+        let mut rng = Rng::new(field.at.x.to_bits() ^ 0x7a);
+        let rows: Vec<Vec<Vec3>> = (0..=m)
+            .map(|j| {
+                (0..=n)
+                    .map(|i| {
+                        let p = field.at + field.along * (i as f32 / n as f32 - 0.5) * field.size.x + field.across * (j as f32 / m as f32 - 0.5) * field.size.y;
+                        // The edge falls to the ground
+                        let rim = i == 0 || j == 0 || i == n || j == m;
+                        p.with_y(terrain.ground(track, p.x, p.z) + if rim { -0.05 } else { tall * rng.range(0.34, 0.50) })
+                    })
+                    .collect()
+            })
+            .collect();
+        let mut s = Shape::grid(&rows, false);
+        for v in &mut s.vertices {
+            (v.color, v.normal) = (Vec4::new(1.0, 0.0, 0.0, 0.0), Vec3::Y);
+        }
+        let up = {
+            let [a, b, c] = [0, 1, 2].map(|k| s.vertices[s.indices[k] as usize].pos);
+            (b - a).cross(c - a).y > 0.0
+        };
+        let s = if up { s } else { s.flipped() };
+        commands.spawn((Level, Mesh3d(meshes.add(s.mesh())), MeshMaterial3d(gold.clone()), VisibilityRange::abrupt(0.0, 600.0), NotShadowCaster));
+    }
 }
 
 /// Small animals beside the road, where the eye falls

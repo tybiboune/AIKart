@@ -76,6 +76,8 @@ pub fn spawn(commands: &mut Commands, race: &Race, shine: &super::materials::Shi
     let (track, features) = (&race.world.track, &race.world.features);
     // What stands out in full sun would blind at night
     let g = 1.0 - race.daylight.night * 0.9975;
+    // By night the signs must keep their colour: brighter, they would burn to white
+    let dimmed = 1.0 - race.daylight.night * 0.58;
     let coin = meshes.add(coin().mesh());
     for (i, c) in features.coins.iter().enumerate() {
         commands.spawn((Level, CoinMark(i), Mesh3d(coin.clone()), MeshMaterial3d(shine.gold.clone()), Transform::from_translation(c.pos)));
@@ -88,12 +90,12 @@ pub fn spawn(commands: &mut Commands, race: &Race, shine: &super::materials::Shi
         alpha_mode: AlphaMode::Blend,
         perceptual_roughness: 1.0,
         reflectance: 0.0,
-        emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(420.0, 180.0, 1700.0) * g,
+        emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(420.0, 180.0, 1700.0) * g * dimmed,
         ..default()
     });
-    let light = materials.add(StandardMaterial { base_color: Color::srgb(0.75, 0.45, 1.0), emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(9000.0, 2600.0, 16000.0) * g, perceptual_roughness: 0.3, ..default() });
+    let light = materials.add(StandardMaterial { base_color: Color::srgb(0.75, 0.45, 1.0), emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(9000.0, 2600.0, 16000.0) * g * dimmed, perceptual_roughness: 0.3, ..default() });
     let rail = materials.add(StandardMaterial { base_color: Color::srgb(0.20, 0.07, 0.42), perceptual_roughness: 0.36, reflectance: 0.6, ..default() });
-    let mark = materials.add(StandardMaterial { base_color: Color::srgb(1.0, 0.60, 0.05), emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(15000.0, 8600.0, 700.0) * g, perceptual_roughness: 0.3, ..default() });
+    let mark = materials.add(StandardMaterial { base_color: Color::srgb(1.0, 0.60, 0.05), emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(15000.0, 8600.0, 700.0) * g * dimmed, perceptual_roughness: 0.3, ..default() });
     let cube = meshes.add(Shape::rounded_box(Vec3::splat(0.96), 0.1).mesh());
     // Bevelled rails of dark violet, a thread of light along each of them, and steel corners that close the frame
     let (mut frame, mut rails, mut corners) = (Shape::default(), Shape::default(), Shape::default());

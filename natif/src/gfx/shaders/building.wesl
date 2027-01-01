@@ -8,7 +8,7 @@ import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_view_bindings::globals;
 @if(PREPASS_PIPELINE)
 import bevy_render::globals::Globals;
-import package::gfx::shaders::common::{Climate, hash21, hash22, tangent_normal, soak, glint, glitter, sink, overshadow};
+import package::gfx::shaders::common::{open_sky, surroundings, Climate, hash21, hash22, tangent_normal, soak, glint, glitter, sink, overshadow};
 
 @if(PREPASS_PIPELINE)
 import bevy_pbr::{prepass::io::{VertexOutput, FragmentOutput}, deferred::functions::deferred_output};
@@ -33,6 +33,9 @@ struct BuildingSettings {
 @group(3) @binding(103) var noise_map: texture_2d<f32>;
 @group(3) @binding(104) var noise_sampler: sampler;
 @group(3) @binding(105) var<uniform> settings: BuildingSettings;
+@group(3) @binding(106) var contact_map: texture_2d<f32>;
+@group(3) @binding(107) var contact_sampler: sampler;
+@group(3) @binding(108) var bounce_map: texture_3d<f32>;
 
 const PLASTER = 1;
 const STONE = 2;
@@ -54,6 +57,34 @@ const FLAME = 17;
 const PAVING = 18;
 const DRESSED = 19;
 const VAULT = 20;
+const CLOTH = 21;
+const STRAW = 22;
+
+/// Between two lanterns of a tunnel, and the length of its lining from one foot to the other, in metres (see tunnel.rs)
+const BAY = 10.5;
+const GIRTH = 24.307;
+
+struct Rubble {
+    /// How far the stone stands out at this point, 0 in the joints to 1
+    high: f32,
+    /// Distance to the edge of the stone, in metres
+    edge: f32,
+    /// Three numbers that belong to the stone
+    own: vec3<f32>,
+}
+
+/// How many times the picture of the lining is laid in a metre
+const QUARRY = 0.26;
+
+/// The lining: roughly squared stones, whose relief is in the picture. `at`: metres on the wall. `dx`, `dy`: size of a pixel there
+fn rubble(at: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> Rubble {
+    var out: Rubble;
+    // Their shape only: seen too sharp, the grain would bristle with needles
+    out.high = textureSampleGrad(albedo_maps, albedo_sampler, at * QUARRY, 29u, max(abs(dx), vec2(0.006)) * sign(dx + 1e-9) * QUARRY * 1.5, max(abs(dy), vec2(0.006)) * sign(dy + 1e-9) * QUARRY * 1.5).a;
+    out.edge = out.high * 0.16;
+    out.own = textureSampleLevel(noise_map, noise_sampler, at / 6.7, 0.0).xyz;
+    return out;
+}
 
 /// The room behind a pane: a box seen through the window, whatever the angle
 fn room(pane: vec2<f32>, ray: vec3<f32>, id: f32, stained: f32) -> vec3<f32> {
@@ -123,6 +154,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     var layer = 8u;
     var scale = 0.4;
+    if kind == PLASTER {
+        // Every house has its own coat: sound, scaling, or washed out by the rain
+        let coat = fract(tint.r * 37.1 + tint.g * 91.7 + tint.b * 13.3);
+        layer = select(select(8u, 24u, coat > 0.40), 23u, coat > 0.68);
+        scale = 0.34;
+    }
+    if kind == CLOTH { layer = 25u; scale = 0.5; }
+    if kind == STRAW { layer = 28u; scale = 0.62; }
     if kind == STONE { layer = 9u; scale = 0.42; }
     if kind == PAVING { layer = 16u; scale = 0.5; }
     if kind == DRESSED { layer = 18u; scale = 0.8; }
@@ -130,20 +169,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if kind == WOOD { layer = 11u; scale = 0.55; }
     if kind == GRAVEL { layer = 5u; scale = 0.4; }
     if kind == ASPHALT { layer = 4u; scale = 0.3; }
-    if kind == VAULT { layer = 9u; scale = 0.47; }
-    // Above the string course the vault is made of cut stones, in long even rows; the walls are rubble
-    let hewn = kind == VAULT && n.y < -0.183;
-    if hewn { layer = 17u; scale = 0.42; }
     var uv = in.uv * scale;
     // Thickness of the relief, in metres
     var thick = 0.0;
-    if kind == VAULT { thick = select(0.085, 0.035, hewn); }
     if kind == STONE { thick = 0.11; }
     if kind == PAVING { thick = 0.055; }
     if kind == TILES { thick = 0.075; }
     if kind == GRAVEL { thick = 0.05; }
     if kind == DRESSED { thick = 0.03; }
     if kind == WOOD { thick = 0.025; }
+    if kind == STRAW { thick = 0.05; }
     let far = length(view.world_position - p);
     thick *= smoothstep(42.0, 24.0, far);
     var lit = 1.0;
@@ -154,7 +189,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let slant = vec3(dot(eye, t), dot(eye, b), max(dot(eye, n), 0.18));
         let run = slant.xy / slant.z * thick * scale;
         // Only the shape of the stones: their grain would turn into pits, and the wall into a sponge
-        let broad_ = select(1.0, 4.0, kind == VAULT || kind == STONE);
+        let broad_ = select(1.0, 4.0, kind == STONE);
         deep = sink(albedo_maps, albedo_sampler, uv, layer, s1 * scale * mip * broad_, s2 * scale * mip * broad_, run, select(8, 14, far < 14.0));
         uv -= run * deep;
         let sun = settings.climate.sun;
@@ -163,6 +198,55 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let slide = vec2(dot(sun.xyz, t), dot(sun.xyz, b)) / max(up, 0.22) * thick * scale;
             lit = mix(1.0, overshadow(albedo_maps, albedo_sampler, uv, layer, s1 * scale * mip, s2 * scale * mip, slide, deep), sun.w * (1.0 - night) * smoothstep(0.05, 0.2, up) * smoothstep(42.0, 24.0, far));
         }
+    }
+    // The lining of a tunnel: every stone has its own volume, that the eye goes around and the lantern lights from one side
+    var stone: Rubble;
+    var swell = vec2(0.0);
+    var seen_ = 1.0;
+    if kind == VAULT {
+        scale = QUARRY;
+        let near = smoothstep(48.0, 20.0, far);
+        let deepness = 0.17 * near;
+        let gx = s1 * mip;
+        let gy = s2 * mip;
+        let pixel = max(length(gx), length(gy));
+        var spot = in.uv;
+        if near > 0.01 {
+            let eye = normalize(view.world_position - p);
+            let run = vec2(dot(eye, t), dot(eye, b)) / max(dot(eye, n), 0.26) * deepness;
+            let steps = select(8, 14, far < 16.0);
+            var last = 0.0;
+            var above = 1.0 - rubble(in.uv, gx, gy).high;
+            for (var i = 1; i <= steps; i++) {
+                let level = f32(i) / f32(steps);
+                let gap = 1.0 - rubble(in.uv - run * level, gx, gy).high - level;
+                if gap <= 0.0 { last = mix(last, level, saturate(above / max(above - gap, 0.0001))); break; }
+                above = gap;
+                last = level;
+            }
+            spot = in.uv - run * last;
+        }
+        stone = rubble(spot, gx, gy);
+        let step_ = max(pixel * 1.2, 0.014);
+        swell = (vec2(rubble(spot + vec2(step_, 0.0), gx, gy).high, rubble(spot + vec2(0.0, step_), gx, gy).high) - stone.high) / step_ * 0.17 * smoothstep(0.16, 0.03, pixel);
+        // The nearest lantern, seen from this stone: it hangs on the pier, out of the wall
+        let bay = (spot.x + 0.85) / BAY;
+        let hung = vec2(round(bay) * BAY - 0.85, select(GIRTH - 3.3, 3.3, spot.y < GIRTH * 0.5));
+        let to = (hung - spot) / 1.7;
+        let slide = to * min(1.0, 2.8 / max(length(to), 0.001)) * deepness;
+        if near > 0.01 {
+            var hidden = 0.0;
+            for (var i = 1; i <= 6; i++) {
+                let up = f32(i) / 6.0;
+                let rest = 1.0 - stone.high;
+                hidden = max(hidden, (rubble(spot + slide * rest * up, gx, gy).high - (stone.high + rest * up)) * (1.25 - up * 0.5));
+            }
+            // Half way between two lanterns both of them light it
+            let alone = smoothstep(0.5, 0.30, abs(bay - round(bay)));
+            seen_ = 1.0 - smoothstep(0.01, 0.16, hidden) * alone * near;
+        }
+        uv = spot * scale;
+        layer = 29u;
     }
     let texel = textureSampleGrad(albedo_maps, albedo_sampler, uv, layer, s1 * scale * mip, s2 * scale * mip);
     let surface = textureSampleGrad(surface_maps, albedo_sampler, uv, layer, s1 * scale * mip, s2 * scale * mip);
@@ -175,14 +259,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var tn = vec3(0.0, 0.0, 1.0);
     var glow = vec3(0.0);
     var porosity = 0.3;
-    if kind == PLASTER || kind == STONE || kind == PAVING || kind == DRESSED || kind == VAULT || kind == TILES || kind == WOOD || kind == GRAVEL || kind == ASPHALT {
+    if kind == PLASTER || kind == STONE || kind == PAVING || kind == DRESSED || kind == VAULT || kind == TILES || kind == WOOD || kind == GRAVEL || kind == ASPHALT || kind == CLOTH || kind == STRAW {
         color = tint * texel.rgb;
         rough = surface.b;
         ao = surface.a;
         tn = tangent_normal(surface);
         porosity = 0.8;
         // The bottom of the joints is dark, and the stones shade each other
-        let relief = smoothstep(0.001, 0.02, thick) * select(1.0, 0.55, kind == VAULT);
+        let relief = smoothstep(0.001, 0.02, thick) * select(1.0, 0.0, kind == VAULT);
         color *= mix(1.0, mix(1.10, 0.50, smoothstep(0.25, 0.85, deep)) * mix(0.42, 1.0, lit), relief);
         tn = normalize(vec3(tn.xy * mix(1.0, 1.35, relief), tn.z));
         // Weather: every wall is a little different from one place to the next
@@ -205,45 +289,31 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
     }
     if kind == VAULT {
-        // Dark joints, stones of several quarries, and water that seeps down the wall
-        let round_ = textureSampleGrad(albedo_maps, albedo_sampler, uv, layer, s1 * scale * mip * 4.0, s2 * scale * mip * 4.0).a;
-        // Lime mortar in the joints: darker than the stones, never black
-        let joint = 1.0 - smoothstep(0.18, 0.55, round_);
-        color = mix(color * 1.08, mix(color * 0.55, vec3(0.26, 0.23, 0.19), 0.60) * 0.90, joint * select(1.0, 0.6, hewn)) * mix(vec3(0.62, 0.56, 0.54), vec3(0.60, 0.57, 0.57), f32(hewn));
+        // Stones of several quarries: brown, grey, a few of ochre. From one place to the next one sort leads
+        let even = textureSampleLevel(albedo_maps, albedo_sampler, uv, layer, 7.0).rgb;
+        let grain = clamp(dot(texel.rgb, vec3(0.30, 0.59, 0.11)) / max(dot(even, vec3(0.30, 0.59, 0.11)), 0.02), 0.30, 1.90);
         let quarry = textureSample(noise_map, noise_sampler, in.uv / 5.3);
-        let sorts = mix(vec3(1.10, 0.96, 0.80), vec3(0.66, 0.68, 0.76), smoothstep(0.38, 0.60, quarry.x)) * (0.58 + quarry.y * 0.76);
-        if hewn {
-            // Courses along the tunnel, joints broken from one to the next
-            let wave = (textureSample(noise_map, noise_sampler, in.uv / 0.9).xy - 0.5) * 0.045;
-            let size = vec2(0.78, 0.40);
-            let row = floor((in.uv.y + wave.y) / size.y);
-            let spot = vec2((in.uv.x + wave.x) / size.x + fract(row * 0.618) * 0.9 + 0.5 * (row - 2.0 * floor(row * 0.5)), (in.uv.y + wave.y) / size.y);
-            let cell = fract(spot);
-            let gap = min(cell, 1.0 - cell) * size;
-            let soft = fwidth(in.uv.x) + fwidth(in.uv.y);
-            let seam = (1.0 - smoothstep(0.008, 0.026 + soft, min(gap.x, gap.y))) * smoothstep(0.20, 0.03, soft);
-            let dice = fract(sin(dot(vec2(floor(spot.x), row), vec2(12.99, 78.23))) * vec2(43758.5, 24634.6));
-            color *= mix(vec3(0.74, 0.74, 0.78), vec3(1.20, 1.10, 0.94), dice.x) * mix(0.82, 1.16, dice.y) * mix(vec3(1.0), sorts, 0.25);
-            color *= 1.0 - 0.62 * seam;
-            // Each stone is rounded towards its joints
-            let fall = smoothstep(vec2(0.10), vec2(0.0), gap) * sign(0.5 - cell);
-            tn = normalize(tn + vec3(-fall.x, fall.y, 0.0) * 0.55 * smoothstep(0.12, 0.02, soft));
-        } else {
-            color *= sorts;
-        }
-        // Moss at the foot and where the water runs
-        let moss = smoothstep(0.50, 0.68, quarry.z * 0.6 + fine.y * 0.4 + 0.24 * smoothstep(2.0, 0.2, in.uv.y)) * smoothstep(4.2, 0.6, in.uv.y);
-        color = mix(color, color * vec3(0.62, 0.92, 0.36), moss * 0.75);
-        // (from the springing down: at the crown it would draw rings)
-        let seep = smoothstep(0.56, 0.74, textureSample(noise_map, noise_sampler, vec2(in.uv.x / 7.0, in.uv.y / 38.0)).y + (fine.x - 0.5) * 0.30) * smoothstep(0.55, 0.15, -n.y);
-        color *= 1.0 - 0.30 * seep;
-        // A film of water fills the grain of the stone: a soft sheen, not a dust of sparks
-        rough = mix(rough, 0.62, seep * 0.7);
-        // The stone is grey-beige, the gold comes from the lanterns; between two of them the cold light of the mouths lingers
-        color = mix(vec3(dot(color, vec3(0.30, 0.59, 0.11))), color, 0.68);
-        glow = color * ao * vec3(0.52, 0.74, 1.12) * mix(1000.0, 1.4, night);
-        reflectance = mix(reflectance, 0.22, seep);
-        tn = normalize(vec3(tn.xy * 0.95 * (1.0 - 0.75 * seep), tn.z));
+        let tone = dot(texel.rgb, vec3(0.30, 0.59, 0.11));
+        let body = mix(vec3(tone), texel.rgb, mix(0.62, 1.12, smoothstep(0.35, 0.65, stone.own.x)));
+        color = tint * 1.45 * body * mix(0.78, 1.20, stone.own.z) * (0.78 + quarry.y * 0.44);
+        // Old mortar, deep between them: nearly black where no light goes
+        let joint = smoothstep(0.045, 0.004, stone.edge);
+        color = mix(color, tint * vec3(0.085, 0.072, 0.058), joint * 0.88);
+        ao = mix(0.26, 1.0, smoothstep(0.02, 0.62, stone.high)) * mix(1.0, surface.a, 0.6);
+        color *= mix(0.16, 1.0, seen_) * mix(0.62, 1.0, smoothstep(0.0, 0.5, stone.high));
+        // Moss in the joints, from the foot of the wall up, and where the water runs
+        let moss = smoothstep(0.46, 0.66, quarry.z * 0.6 + fine.y * 0.4 + 0.22 * smoothstep(2.0, 0.2, in.uv.y) + 0.16 * joint) * smoothstep(4.6, 0.6, min(in.uv.y, GIRTH - in.uv.y));
+        color = mix(color, vec3(0.060, 0.085, 0.022) * (0.5 + grain * 0.8) * mix(0.4, 1.0, seen_), moss * mix(0.38, 0.92, 1.0 - smoothstep(0.1, 0.5, stone.high)));
+        // Water seeps through (from the springing down: at the crown it would draw rings): the stone turns dark and glistens
+        let seep = smoothstep(0.50, 0.66, textureSample(noise_map, noise_sampler, vec2(in.uv.x / 7.0, in.uv.y / 38.0)).y + (fine.x - 0.5) * 0.30) * smoothstep(0.55, 0.15, -n.y);
+        color *= 1.0 - 0.46 * seep;
+        rough = mix(clamp(surface.b, 0.55, 0.95), 0.30 + 0.22 * (1.0 - grain * 0.5), seep);
+        reflectance = mix(0.34, 0.62, seep) * mix(0.15, 1.0, seen_);
+        // Between two lanterns the cold light of the mouths lingers
+        glow = color * ao * vec3(0.52, 0.74, 1.12) * mix(620.0, 1.0, night);
+        // Its own shape first, then the marks of the tools
+        tn = normalize(vec3(-swell * 1.15 + tangent_normal(surface).xy * 0.75, 1.0));
+        porosity = 0.8;
     }
     if kind == STONE && in.uv.y > 1.2 {
         // The tones of a wall of bare stone change from one end to the other
@@ -252,6 +322,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     if kind == TILES {
         color *= 0.8 + fine.y * 0.4;
+    }
+    if kind == CLOTH {
+        // The red stripe takes the colour of the shop, the pale one keeps its weave
+        let stripe = smoothstep(0.10, 0.30, texel.r - texel.g);
+        let weave = mix(1.0, texel.r / 0.45, 0.6);
+        color = mix(texel.rgb * 1.05, tint * weave, stripe) * (0.90 + fine.y * 0.14);
+        rough = 0.92;
+        reflectance = 0.2;
     }
     if kind == METAL { metal = 1.0; rough = 0.42 + fine.z * 0.2; }
     if kind == LACQUER {
@@ -280,8 +358,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if kind == FLAME {
         // Frosted panes: bright around the flame, amber towards the iron
         let heart = exp(-dot(in.uv, in.uv) * 90.0);
-        glow = tint * mix(vec3(1.0, 0.44, 0.11), vec3(1.0, 0.74, 0.36), heart) * (0.16 + 1.25 * heart) * mix(4300.0, 34.0, night);
-        color = vec3(0.7);
+        glow = tint * mix(vec3(1.0, 0.44, 0.11), vec3(1.0, 0.74, 0.36), heart) * (0.34 + 1.90 * heart) * mix(4300.0, 34.0, night);
+        // (nearly black by itself: its own lamp burns just behind, and would bleach it)
+        color = vec3(0.03);
         rough = 0.3;
     }
     if kind == TAIL {
@@ -307,9 +386,24 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         } else {
             let ray = vec3(dot(-to_eye, t), dot(-to_eye, b), dot(-to_eye, -n));
             let inside = room(in.uv, normalize(ray), tint.r, 0.0);
-            color = inside * 0.10;
+            // What hangs behind it: lace, or a lamp on its table. The picture fills the opening
+            let size = vec2(tint.b * 5.0, (in.color.a - 4.6) / 0.8 * 3.0);
+            var hung = vec4(0.0);
+            if tint.b > 0.02 {
+                let pick = fract(tint.r * 7.3);
+                let lamps = tint.g > 0.5 && fract(tint.r * 11.9) < 0.62;
+                let cell = floor(pick * 3.99);
+                let at = clamp(vec2(in.uv.x / size.x + 0.5, 0.5 - in.uv.y / size.y), vec2(0.015), vec2(0.985));
+                let fit = vec2(1.0, -1.0) / size / vec2(4.0, 2.0) * mip;
+                let pane = textureSampleGrad(albedo_maps, albedo_sampler, (vec2(cell, select(0.0, 1.0, lamps)) + at) / vec2(4.0, 2.0), 27u, s1 * fit, s2 * fit).rgb;
+                hung = vec4(pane, smoothstep(0.015, 0.09, dot(pane, vec3(0.3, 0.6, 0.1))));
+            }
+            color = mix(inside * 0.10, hung.rgb * 0.62, hung.a);
             let warm = mix(vec3(1.0, 0.34, 0.06), vec3(1.0, 0.50, 0.15), fract(tint.r * 5.7));
-            glow = inside * warm * (10.0 * night + 2100.0 * gloom) * max(tint.g, 0.9 * gloom * step(0.45, fract(tint.r * 13.7)));
+            // A lamp stands somewhere in the room: its light falls off towards the corners of the pane
+            let lamp = in.uv - vec2((fract(tint.r * 3.1) - 0.5) * 0.5, 0.18);
+            let pool = mix(1.0, 0.30 + 1.55 * exp(-dot(lamp, lamp) * 2.8), night);
+            glow = mix(inside * warm, hung.rgb * mix(vec3(1.5, 0.92, 0.48), vec3(1.35), smoothstep(0.05, 0.30, hung.r - hung.b)), hung.a) * pool * (21.0 * night + 2100.0 * gloom) * max(tint.g, 0.9 * gloom * step(0.45, fract(tint.r * 13.7)));
             // The sky, its clouds and the sunlit houses across the street, on the panes
             let mirror = reflect(-to_eye, normalize(n + (t * bow.x + b * bow.y) * 1.6));
             let at = textureSampleLevel(noise_map, noise_sampler, mirror.xz / (max(mirror.y, 0.0) + 0.35) * 0.24 + p.xz / 300.0, 1.0);
@@ -327,7 +421,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // Snow on the roofs, the sills and the ledges
     let settle = settings.climate.ground.y;
     var crystal = vec4(n, 0.0);
-    if settle > 0.001 && kind != LAMP && kind != GLASS && kind != TAIL && (kind < PATCH_BLACK || kind == MATT || kind == PAVING || kind == DRESSED) {
+    if settle > 0.001 && kind != LAMP && kind != GLASS && kind != TAIL && (kind < PATCH_BLACK || kind == MATT || kind == PAVING || kind == DRESSED || kind == CLOTH) {
         var snow = smoothstep(0.0, 0.3, settle * 1.3 - (1.0 - smoothstep(0.30, 0.70, n.y)) * 1.35 - fine.x * 0.25);
         // The green of the garden is dull in the cold
         if kind == MATT {
@@ -368,14 +462,28 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     rough = mix(rough, 0.16, crystal.w);
 
+    // Floors are dark against the walls; walls are dark at their foot, more where something stands before them
+    let level_ = smoothstep(0.45, 0.85, n.y);
+    let foot = exp(-max(in.uv.y, 0.0) / 0.55) * f32(kind == PLASTER || kind == STONE || kind == DRESSED || kind == VAULT) * (1.0 - abs(n.y));
+    let shelter = open_sky(contact_map, contact_sampler, p.xz + n.xz * 0.45, settings.climate.season.z);
+    let shade = mix(1.0, shelter, max(level_ * f32(kind == PAVING || kind == GRAVEL || kind == ASPHALT || kind == STONE), foot)) * (1.0 - 0.30 * foot);
+    color *= mix(0.42, 1.0, smoothstep(0.25, 1.0, shade));
+    ao *= shade;
     pbr_input.material.base_color = vec4(color, 1.0);
     pbr_input.material.perceptual_roughness = clamp(rough, 0.04, 1.0);
     pbr_input.material.metallic = metal;
     pbr_input.material.reflectance = vec3(reflectance);
     pbr_input.diffuse_occlusion = vec3(ao);
     pbr_input.specular_occlusion = ao;
-    pbr_input.material.emissive = vec4(glow * view.exposure, 0.0);
     pbr_input.N = normalize(mix(t * tn.x + b * tn.y + n * tn.z, crystal.xyz, crystal.w));
+    // The sunlit walls and ground across the street light this one; the sky between them is narrow
+    if kind != VAULT && kind != LAMP && kind != FLAME && kind != GLASS {
+        let around = surroundings(bounce_map, contact_sampler, p, n, settings.climate.season.z);
+        let facing = max(0.35, 1.0 + 0.8 * (dot(pbr_input.N, n) - 1.0) * 3.0);
+        glow += color * (1.0 - metal) * ao * around.light * facing * 0.3183 * settings.climate.sun.w;
+        pbr_input.diffuse_occlusion *= mix(0.42, 1.0, around.sky);
+    }
+    pbr_input.material.emissive = vec4(glow * view.exposure, 0.0);
     // Wet pavement
     if wet > 0.02 && n.y > 0.8 && (kind == STONE || kind == PAVING) && settings.glints[1].w > 0.0 {
         let eye = normalize(view.world_position - p);

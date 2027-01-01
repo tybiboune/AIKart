@@ -18,6 +18,8 @@ struct ParticleSettings {
 @group(3) @binding(100) var noise_map: texture_2d<f32>;
 @group(3) @binding(101) var noise_sampler: sampler;
 @group(3) @binding(102) var<uniform> settings: ParticleSettings;
+@group(3) @binding(103) var foam_map: texture_2d<f32>;
+@group(3) @binding(104) var foam_sampler: sampler;
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
@@ -37,6 +39,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let puff = n.x * 0.55 + curl.y * 0.45;
     let body = (1.0 - r * r) * 1.3 - (1.0 - puff) * (0.95 + age * 0.6);
     var alpha = smoothstep(0.0, 0.62, body);
+    if in.uv_b.x >= 2.0 {
+        // A splash from the plate: upright, one in two seen in a mirror, torn by the noise as it falls back
+        let cell = floor(in.uv_b.x - 2.0);
+        let own = fract(in.uv_b.x);
+        var at = in.uv;
+        if own > 0.5 { at.x = 1.0 - at.x; }
+        let uv = (vec2(cell % 4.0, floor(cell / 4.0)) + clamp(at, vec2(0.02), vec2(0.98))) * 0.25;
+        let sheet = textureSampleGrad(foam_map, foam_sampler, uv, dpdx(in.uv) * 0.25, dpdy(in.uv) * 0.25);
+        alpha = sheet.a * smoothstep(1.02, 0.80, r) * smoothstep(age * 0.9 - 0.25, age * 0.9 + 0.25, curl.y + 0.15) * (1.0 - age * age);
+    }
     var heat = in.color.rgb;
     if flame {
         // A tongue of fire: blue where it leaves the pipe, white hot inside, torn into orange shreds at its tip

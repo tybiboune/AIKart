@@ -93,7 +93,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let net = pow(1.0 - min(abs(a - b) * 5.0, 1.0), 4.0) * exp(-depth * 0.35);
         sand *= 0.88 + net * 0.75 * (1.0 - climate.wind.z) * (1.0 - smoothstep(25.0, 90.0, distance));
     }
-    let deep = mix(vec3(0.006, 0.046, 0.078), vec3(0.004, 0.052, 0.125), sea);
+    // Turquoise over the shelf, then the blue of the open sea
+    let open_sea = mix(vec3(0.010, 0.175, 0.200), vec3(0.003, 0.050, 0.150), smoothstep(3.0, 34.0, depth));
+    let deep = mix(vec3(0.006, 0.046, 0.078), open_sea, sea);
     var color = mix(deep, sand, through);
 
     let pattern = textureSample(noise_map, noise_sampler, p.xz / 5.0 + slope * 0.2).x;
@@ -112,10 +114,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let surge = 0.55 + 0.45 * sin(time * 0.7 + (p.x + p.z) * 0.09);
         foam = max(foam, smoothstep(1.3, 0.1, close) * smoothstep(0.62 - surge * 0.2, 0.80 - surge * 0.16, lace * 0.6 + pattern * 0.5));
         // Crests that turn white offshore when the wind rises
-        foam = max(foam, smoothstep(0.80, 0.90, lace * 0.55 + pattern * 0.5) * smoothstep(3.0, 9.0, depth) * smoothstep(0.7, 2.2, force) * 0.6);
+        foam = max(foam, smoothstep(0.80, 0.90, lace * 0.55 + pattern * 0.5) * smoothstep(3.0, 9.0, depth) * smoothstep(0.3, 2.0, force) * 0.75);
         // Dark and light water in long bands
         let band = textureSample(noise_map, noise_sampler, vec2(dot(p.xz, along) / 95.0, dot(p.xz, vec2(-along.y, along.x)) / 310.0) + time * 0.002).x;
-        color *= 0.62 + 0.76 * band;
+        color *= 0.50 + 1.00 * smoothstep(0.25, 0.75, band);
     }
     color = mix(color, vec3(0.72, 0.76, 0.77), foam * 0.75);
 
@@ -147,6 +149,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.base_color = vec4(mix(pbr_input.material.base_color.rgb, vec3(0.034, 0.054, 0.032) * (0.6 + trees), shore * 0.85), 1.0);
     // At the very edge a film of water over the mud: no hard line between the two
     pbr_input.material.reflectance *= mix(smoothstep(0.0, 0.22, depth + (pattern - 0.5) * 0.12), 1.0, ice);
+    if sea > 0.0 && climate.sun.w > 0.3 {
+        // The sun breaks into sparks on the crests, thicker under it
+        let below = pow(saturate(dot(reflect(-V, vec3(0.0, 1.0, 0.0)), climate.sun.xyz)), 5.0);
+        let size = 1.0 + distance / 60.0;
+        let one = textureSampleLevel(noise_map, noise_sampler, p.xz / (1.9 * size) + along * time * 0.11, 0.0).x;
+        let two = textureSampleLevel(noise_map, noise_sampler, p.xz / (2.7 * size) - vec2(along.y, along.x) * time * 0.09, 0.0).y;
+        let spark = smoothstep(0.62, 0.72, one * 0.5 + two * 0.5) * (0.06 + below) * sea * (1.0 - climate.wind.w) * climate.sun.w * (1.0 - ice);
+        pbr_input.material.emissive = vec4(vec3(1.0, 0.93, 0.80) * 42000.0 * spark * view.exposure, 0.0);
+    }
     // A stormy sky lies dark on the water
     pbr_input.material.reflectance *= 1.0 - 0.18 * climate.wind.z * (1.0 - climate.wind.w);
 @if(PREPASS_PIPELINE)

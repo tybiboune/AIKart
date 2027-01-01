@@ -5,12 +5,13 @@ edition = "2024"
 description = "AI Kart, version native PC"
 
 [workspace]
-members = ["sim"]
+members = ["sim", "bc7"]
 
 [dependencies]
 aikart-sim = { path = "sim" }
+bc7 = { path = "bc7" }
 bevy = { version = "0.20.1", default-features = false, features = [
-    "3d", "ui", "audio", "bevy_solari", "experimental_pbr_pcss",
+    "3d", "ui", "audio", "experimental_pbr_pcss",
     "area_light_luts", "bluenoise_texture", "jpeg",
 ] }
 
@@ -23,6 +24,8 @@ incremental = true
 opt-level = 3
 
 # Exécutable livré : tout est optimisé d'un bloc
+[profile.dev.package.bc7]
+opt-level = 3
 [profile.dev.package.aikart-sim]
 opt-level = 3
 

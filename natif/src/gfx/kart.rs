@@ -185,11 +185,12 @@ impl Model {
     fn driver(&mut self, at: Vec3, size: f32, suit: Vec4, accent: Vec4) {
         let place = Transform::from_translation(at).with_scale(Vec3::splat(size));
         let put = |m: &mut Self, f: Finish, s: Shape, c: Vec4| m.put(f, Bone::Body, s.moved(place), c);
-        // Bucket seat: a shell that wraps the back
+        // Bucket seat: a shell that wraps the back, and stops under the shoulder blades: from behind, one sees someone drive
+        const TALL: f32 = 0.52;
         let shell: Vec<Vec<Vec3>> = (0..=10)
             .map(|j| {
                 let f = j as f32 / 10.0;
-                let (y, z) = (f * 0.78 - 0.08, -0.16 - f * 0.24 - (f * PI).sin() * 0.03);
+                let (y, z) = (f * TALL - 0.08, -0.16 - f * 0.17 - (f * PI).sin() * 0.03);
                 (0..=12)
                     .map(|i| {
                         let a = (i as f32 / 12.0 - 0.5) * 2.5;
@@ -210,10 +211,10 @@ impl Model {
         put(self, Finish::Matt, back, CARBON);
         put(self, Finish::Matt, block((0.56, 0.14, 0.52), 0.06).at(0.0, -0.08, 0.05), grey(0.04));
         // Quilted padding on its back, where the eye of the follower falls
-        for (f, wide, high) in [(0.22f32, 0.50, 0.19), (0.47, 0.49, 0.20), (0.72, 0.46, 0.20), (0.945, 0.40, 0.15)] {
+        for (f, wide, high) in [(0.30f32, 0.50, 0.17), (0.63, 0.48, 0.17), (0.92, 0.43, 0.13)] {
             for s in [-1.0f32, 1.0] {
                 let pad = block((wide * 0.5 - 0.006, high - 0.008, 0.07), 0.032);
-                let at = Transform::from_xyz(s * wide * 0.25, f * 0.78 - 0.08, -0.20 - f * 0.24 - (f * PI).sin() * 0.03).with_rotation(Quat::from_rotation_x(-0.30));
+                let at = Transform::from_xyz(s * wide * 0.25, f * TALL - 0.08, -0.20 - f * 0.17 - (f * PI).sin() * 0.03).with_rotation(Quat::from_rotation_x(-0.30));
                 put(self, Finish::Matt, pad.moved(at), grey(0.115));
             }
         }
@@ -228,6 +229,11 @@ impl Model {
             // Panels of another cloth on the flanks
             let flank = smoothstep(0.62, 0.80, p.normal.normalize_or(Vec3::Z).x.abs());
             p.color = suit.lerp(accent, flank * 0.9);
+            // The yoke between the shoulders has the colour of the vehicle, over a white line
+            if p.normal.y < 0.2 || p.pos.z < -0.2 {
+                let (yoke, line) = (smoothstep(0.415, 0.425, p.pos.y), smoothstep(0.395, 0.403, p.pos.y) * smoothstep(0.425, 0.417, p.pos.y));
+                p.color = p.color.lerp(accent, yoke).lerp(WHITE, line * 0.9);
+            }
         }
         self.lay(Finish::Matt, Bone::Body, torso.moved(place));
         put(self, Finish::Matt, pipe(&[v(0.0, 0.50, -0.165), v(0.0, 0.36, -0.065), v(0.0, 0.20, -0.012), v(0.0, 0.10, 0.0)], 0.0055), grey(0.45));
@@ -400,7 +406,7 @@ fn striped(mut shape: Shape, to: Vec3, cloth: Vec4, band: Vec4) -> Shape {
     shape
 }
 
-/// Channels around the tread of a road tyre, as shares of its half width
+/// Fine channels around the tread of a slick tyre, as shares of its half width
 const CHANNELS: [f32; 4] = [-0.56, -0.19, 0.19, 0.56];
 
 /// Tyre, rim, hub and dark parts of a wheel that faces +x
@@ -414,8 +420,8 @@ fn wheel_shapes(radius: f32, width: f32, knobbly: bool) -> (Shape, Shape, Shape,
     } else {
         // Nearly slick: channels around the tread
         for c in CHANNELS {
-            let (a, b) = (h * (c - 0.082), h * (c + 0.082));
-            profile.extend([(a - 0.004, r), (a, r - 0.020), (b, r - 0.020), (b + 0.004, r)]);
+            let (a, b) = (h * (c - 0.022), h * (c + 0.022));
+            profile.extend([(a - 0.003, r), (a, r - 0.010), (b, r - 0.010), (b + 0.003, r)]);
         }
     }
     profile.extend([(h * 0.76, r * 0.99), (h * 0.9, r * 0.955), (h, rim + (r - rim) * 0.62), (h * 0.97, rim + (r - rim) * 0.35), (h * 0.8, rim)]);
@@ -436,16 +442,8 @@ fn wheel_shapes(radius: f32, width: f32, knobbly: bool) -> (Shape, Shape, Shape,
             p.normal = (out.normalize_or(Vec3::Y) + Vec3::X * p.pos.x / h * 0.42).normalize();
             // Each rib is worn in its own way
             let rib = CHANNELS.iter().filter(|c| **c * h < p.pos.x).count();
-            let worn = [0.92, 1.12, 1.0, 1.15, 0.90][rib];
-            p.color *= (Vec3::splat(if out.length() < r - 0.005 { 0.14 } else { worn })).extend(1.0);
-        }
-        // Slanting cuts from the channels to the shoulders
-        for i in 0..24 {
-            for side in [-1.0f32, 1.0] {
-                let a = (i as f32 + if side > 0.0 { 0.5 } else { 0.0 }) / 24.0 * TAU;
-                let cut = block((h * 0.32, 0.006, 0.036), 0.001).tinted(Vec4::new(0.16, 0.16, 0.16, 1.0)).moved(Transform::from_xyz(side * h * 0.375, r * 0.9982, 0.0).with_rotation(Quat::from_rotation_y(side * 0.45)));
-                tyre.add(&cut, Transform::from_rotation(Quat::from_rotation_x(a)));
-            }
+            let worn = [0.94, 1.08, 1.0, 1.10, 0.92][rib];
+            p.color *= (Vec3::splat(if out.length() < r - 0.005 { 0.42 } else { worn })).extend(1.0);
         }
         // A raised line of moulded marks on the sidewall
         for i in 0..44 {
@@ -486,7 +484,7 @@ fn outward(s: f32) -> Quat {
 
 fn kart(color: Vec4) -> Model {
     use Finish::*;
-    let mut m = Model::new(v(0.0, 1.4, -0.42), (v(0.0, 0.93, 0.2), 1.0));
+    let mut m = Model::new(v(0.0, 1.50, -0.42), (v(0.0, 0.98, 0.2), 1.0));
     // Chassis: floor, side rails, bumpers
     m.body(Matt, block((1.18, 0.05, 2.6), 0.02).at(0.0, 0.17, 0.0), CARBON);
     m.pair(Metal, pipe(&[v(0.52, 0.22, -1.3), v(0.5, 0.22, -0.4), v(0.42, 0.22, 0.6), v(0.3, 0.22, 1.35)], 0.035), grey(0.25));
@@ -547,16 +545,26 @@ fn kart(color: Vec4) -> Model {
     // Engine: block, cylinder with cooling fins, air box, chain guard
     m.body(Metal, block((0.5, 0.3, 0.46), 0.07).at(0.12, 0.48, -0.98), grey(0.55));
     // The cover of the crankcase, held by four bolts
-    m.body(Metal, block((0.40, 0.20, 0.02), 0.012).at(0.12, 0.48, -1.215), grey(0.74));
+    m.body(Metal, block((0.40, 0.20, 0.02), 0.012).moved(Transform::from_xyz(0.12, 0.48, -1.215).with_rotation(Quat::from_rotation_x(0.16))), grey(0.86));
     for (x, y) in [(-0.17, -0.07), (0.17, -0.07), (-0.17, 0.07), (0.17, 0.07)] {
         m.body(Metal, Shape::sphere(0.014, 10).at(0.12 + x, 0.48 + y, -1.226), grey(0.4));
     }
     // Thick round fins with a dark gap between them: each one draws its own line of light
-    for k in 0..5 {
-        m.body(Metal, block((0.37, 0.033, 0.39), 0.0162).at(0.12, 0.662 + k as f32 * 0.050, -0.98), grey(0.84));
+    for k in 0..6 {
+        let wide = 1.0 - 0.012 * (k as f32 - 2.0).abs();
+        let edge: Vec<Vec3> = (0..=48)
+            .map(|i| {
+                // A square with generous corners
+                let (s, c) = (i as f32 / 48.0 * TAU).sin_cos();
+                let round = |x: f32| x.signum() * x.abs().powf(0.42);
+                v(0.12 + round(c) * 0.178 * wide, 0.658 + k as f32 * 0.044, -0.98 + round(s) * 0.186 * wide)
+            })
+            .collect();
+        m.body(Metal, Shape::tube(&edge, |_| 0.0135, 10), grey(0.93));
+        m.body(Metal, block((0.345, 0.010, 0.36), 0.004).at(0.12, 0.658 + k as f32 * 0.044, -0.98), grey(0.55));
     }
     m.body(Matt, block((0.27, 0.24, 0.29), 0.02).at(0.12, 0.76, -0.98), grey(0.012));
-    m.body(Metal, block((0.30, 0.07, 0.32), 0.032).at(0.12, 0.915, -0.98), grey(0.82));
+    m.body(Metal, block((0.33, 0.062, 0.34), 0.029).at(0.12, 0.925, -0.98), grey(0.93));
     for x in [-0.07, 0.07] {
         m.body(Metal, Shape::sphere(0.022, 12).at(0.12 + x, 0.955, -1.06), grey(0.5));
     }
@@ -597,7 +605,7 @@ fn kart(color: Vec4) -> Model {
         m.body(Matt, block((0.013, 0.085, 0.34), 0.005).moved(Transform::from_xyz((k as f32 - 3.0) * 0.165, 0.222, -1.35).with_rotation(Quat::from_rotation_x(0.16))), grey(0.075));
     }
     // Roll hoop
-    m.body(Metal, pipe(&[v(-0.3, 0.3, -0.72), v(-0.28, 0.95, -0.76), v(-0.18, 1.3, -0.78), v(0.0, 1.38, -0.78), v(0.18, 1.3, -0.78), v(0.28, 0.95, -0.76), v(0.3, 0.3, -0.72)], 0.034), grey(0.82));
+    m.body(Metal, pipe(&[v(-0.3, 0.3, -0.72), v(-0.28, 0.85, -0.76), v(-0.18, 1.10, -0.80), v(0.0, 1.16, -0.81), v(0.18, 1.10, -0.80), v(0.28, 0.85, -0.76), v(0.3, 0.3, -0.72)], 0.034), grey(0.82));
     // Rear wing on swan-neck struts
     for (y, z, d, a) in [(1.13, -1.36, 0.36, -0.12f32), (1.22, -1.56, 0.215, -0.85)] {
         m.body(Paint, block((1.42, 0.034, d), 0.016).moved(Transform::from_xyz(0.0, y, z).with_rotation(Quat::from_rotation_x(a))), color);
@@ -644,7 +652,7 @@ fn kart(color: Vec4) -> Model {
     m.pair(Metal, pipe(&[v(0.34, 0.42, -1.2), v(0.34, 0.85, -1.3), v(0.34, 1.2, -1.26), v(0.34, 1.16, -1.36)], 0.034), grey(0.8));
     m.lamp(Headlamp, (0.17, 0.075, 0.04), v(0.24, 0.4, 1.36));
     m.lamp(Brake, (0.2, 0.06, 0.03), v(0.5, 0.42, -1.5));
-    m.driver(v(0.0, 0.52, -0.34), 1.12, SUIT, color);
+    m.driver(v(0.0, 0.62, -0.34), 1.12, SUIT, color);
     m.stripes(0.2, 0.05, WHITE);
     m.wheel(0.84, 0.98, 0.33, 0.29, 0.0, false);
     m.wheel(0.90, -0.95, 0.375, 0.47, 0.0, false);
@@ -1248,7 +1256,7 @@ pub fn pose(
     }
     for (head, mut at) in &mut heads {
         let b = &karts[head.0].body;
-        let look = Quat::from_euler(EulerRot::YXZ, b.wheel_angle * 0.8, -b.susp.pitch * 0.6, -b.susp.roll * 0.9);
+        let look = Quat::from_euler(EulerRot::YXZ, b.wheel_angle * 0.8, -b.susp.pitch * 0.6, -b.susp.roll * 0.9 - b.wheel_angle * 0.55);
         at.rotation = look;
     }
     for (wheel, mut at) in &mut steering {

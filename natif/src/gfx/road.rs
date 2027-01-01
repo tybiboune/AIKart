@@ -33,6 +33,8 @@ pub fn spawn(
             albedo: library.albedo.clone(),
             surface: library.surface.clone(),
             noise: library.noise.clone(),
+            contact: library.contact.clone(),
+            bounce: library.bounce.clone(),
             settings: RoadSettings {
                 climate: default(),
                 shape: Vec4::new(track.width(), track.length, track.arena as u32 as f32, KERB_FRACTION),
