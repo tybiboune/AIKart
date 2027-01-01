@@ -51,7 +51,7 @@ pub fn spawn(
     let concrete = grounds.add(concrete);
     let earth = grounds.add(ground_material(library, [Layer::Grass, Layer::Meadow, Layer::Dirt, Layer::Rock], [0.34, 0.27, 0.3, 0.13], 1.0, 1.0));
     // The lamps are dimmed at night, as in real tunnels
-    let dim = 1.0 - race.daylight.night * 0.994;
+    let dim = 1.0 - race.daylight.night * 0.9975;
     let rail = standard.add(StandardMaterial {
         base_color: Color::srgb(0.62, 0.64, 0.66),
         metallic: 1.0,
@@ -68,7 +68,7 @@ pub fn spawn(
             commands.spawn((
                 Level,
                 PointLight { color: Color::srgb(1.0, 0.79, 0.57), intensity: 3_700_000.0 * dim, range: 12.5, radius: 0.14, ..default() },
-                super::glints::Glint { light: Vec3::new(1.0, 0.46, 0.12) * lerp(880_000.0, 1400.0, race.daylight.night), radius: 0.2, kart: None },
+                super::glints::Glint { light: Vec3::new(1.0, 0.46, 0.12) * lerp(880_000.0, 620.0, race.daylight.night), radius: 0.2, kart: None },
                 Transform::from_translation(at),
             ));
         }
@@ -160,7 +160,7 @@ fn half(x: f32) -> u16 {
 
 /// Light that the walls of the tunnels send back to each other (cd/m2)
 fn bounce(race: &Race) -> Vec3 {
-    Vec3::new(1.0, 0.76, 0.50) * 42.0 * (1.0 - race.daylight.night * 0.994)
+    Vec3::new(1.0, 0.76, 0.50) * 42.0 * (1.0 - race.daylight.night * 0.9975)
 }
 
 /// How hidden from the sky a point of the road is: 0 outside and at the portals, 1 deep in a tunnel

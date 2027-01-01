@@ -238,7 +238,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if kind == FLAME {
         // Frosted panes: bright around the flame, amber towards the iron
         let heart = exp(-dot(in.uv, in.uv) * 90.0);
-        glow = tint * mix(vec3(1.0, 0.50, 0.15), vec3(1.0, 0.80, 0.46), heart) * (0.16 + 0.95 * heart) * mix(8200.0, 62.0, night);
+        glow = tint * mix(vec3(1.0, 0.50, 0.15), vec3(1.0, 0.80, 0.46), heart) * (0.22 + 1.25 * heart) * mix(15000.0, 46.0, night);
         color = vec3(0.7);
         rough = 0.3;
     }

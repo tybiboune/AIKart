@@ -695,7 +695,7 @@ fn ground_arrays() -> (Image, Image) {
             Layer::Grass => grass(LAYER_SIZE),
             Layer::Meadow => repainted(include_bytes!("../../art/textures/prairie-fleurie.jpg"), Vec3::new(0.40, 0.45, 0.20)),
             Layer::Dirt => dirt(LAYER_SIZE),
-            Layer::Rock => painted(include_bytes!("../../art/textures/falaise.jpg"), 0.9),
+            Layer::Rock => repainted(include_bytes!("../../art/textures/falaise-gorges.jpg"), Vec3::new(0.545, 0.515, 0.465)),
             Layer::Boulder => painted(include_bytes!("../../art/textures/roche-moussue.jpg"), 0.95),
             Layer::Asphalt => repainted(include_bytes!("../../art/textures/asphalte.jpg"), Vec3::new(0.235, 0.235, 0.24)),
             Layer::Limestone => repainted(include_bytes!("../../art/textures/falaise-calcaire.jpg"), Vec3::new(0.80, 0.745, 0.65)),

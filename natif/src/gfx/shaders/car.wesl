@@ -38,7 +38,7 @@ fn world(r: vec3<f32>, p: vec3<f32>, blur: f32) -> vec3<f32> {
 
     if settings.options.y > 0.5 {
         // Stones in the light of the lanterns, that pass one after the other on both sides
-        let dim = 1.0 - night * 0.994;
+        let dim = 1.0 - night * 0.9975;
         let height = smoothstep(-0.1, 0.35, r.y) * smoothstep(1.0, 0.45, r.y);
         var light = vec3(1.0, 0.70, 0.42) * (70.0 + 620.0 * height * (0.4 + close.x));
         let lamp = smoothstep(0.17 + blur * 0.2, 0.0, abs(r.y - 0.42)) * smoothstep(0.50, 0.58, far.x);
@@ -118,25 +118,25 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let vault = saturate(settings.options.y);
     let gloom = (1.0 - climate.sun.w) * (1.0 - night);
     // Stronger from above: a light without direction would flatten the shapes
-    let lift = (mix(110.0 * gloom, 300.0, vault) * (1.0 - night) + mix(0.42, 1.15, vault) * night) * mix(0.30, 1.35, saturate(n.y * 0.5 + 0.5));
+    let lift = (mix(110.0 * gloom, 430.0, vault) * (1.0 - night) + mix(0.42, 0.52, vault) * night) * mix(0.30, 1.35, saturate(n.y * 0.5 + 0.5));
     // Tyres and frame in the shade of the trees: what the sky and the road send under there. In the sun it does not show
     let under = vec3(0.90, 0.99, 1.10) * 720.0 * climate.sun.w * (1.0 - night) * (1.0 - vault) * mix(0.55, 1.25, saturate(n.y * 0.5 + 0.5));
-    let rim = slant * slant * slant * (vec3(0.55, 0.70, 1.0) * 0.95 * night + vec3(1.0, 0.80, 0.55) * 260.0 * vault * (1.0 - night));
+    let rim = slant * slant * slant * (vec3(0.55, 0.70, 1.0) * 0.95 * night + vec3(1.0, 0.86, 0.68) * 420.0 * vault * (1.0 - night));
     // Colours of the studio: those of the sky, of the lanterns in a tunnel, of the street lamps by night
     var ceiling = world(vec3(0.0, 1.0, 0.0), p, 1.0) * mix(1.25, 2.0, climate.sun.w);
     // Steel is neutral: of the blue of the sky it keeps a hint, and more contrast than colour
     ceiling = mix(vec3(dot(ceiling, vec3(0.30, 0.59, 0.11))) * vec3(1.03, 1.0, 0.96), ceiling, mix(0.22, 0.50, night));
     var strip = ceiling * 1.9 + vec3(1.0, 0.62, 0.28) * 5.5 * night;
     if vault > 0.5 {
-        ceiling = vec3(1.0, 0.78, 0.58) * 1750.0 * (1.0 - night * 0.994);
-        strip = vec3(1.0, 0.80, 0.58) * 5600.0 * (1.0 - night * 0.994);
+        ceiling = vec3(1.0, 0.78, 0.58) * 1750.0 * (1.0 - night * 0.9975);
+        strip = vec3(1.0, 0.80, 0.58) * 5600.0 * (1.0 - night * 0.9975);
     }
     let passing = textureSampleLevel(noise_map, noise_sampler, p.xz / 31.0, 2.0).x - 0.5;
     // In a tunnel the lanterns of both walls light the flanks, one after the other as they pass
     let aside = normalize(cross(vec3(0.0, 1.0, 0.0), eye));
     let left_ = saturate(dot(n, normalize(aside * 0.78 + vec3(0.0, 0.58, 0.0) + eye * 0.30)));
     let right_ = saturate(dot(n, normalize(aside * -0.78 + vec3(0.0, 0.58, 0.0) + eye * 0.30)));
-    let amber = vec3(1.0, 0.74, 0.50) * vault * (1.0 - night * 0.994);
+    let amber = vec3(1.0, 0.74, 0.50) * vault * (1.0 - night * 0.9975);
     let wash = amber * 1900.0 * (left_ * left_ * (0.62 + passing * 1.8) + right_ * right_ * (0.62 - passing * 1.8));
     let spark = amber * 5200.0 * (pow(left_, 26.0) * (0.7 + passing * 2.0) + pow(right_, 26.0) * (0.7 - passing * 2.0));
     // Sheets of metal are never quite flat, and their grain draws the light out

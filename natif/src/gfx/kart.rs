@@ -529,12 +529,11 @@ fn kart(color: Vec4) -> Model {
     for (x, y) in [(-0.10, 0.09), (0.10, 0.09), (-0.10, -0.09), (0.10, -0.09)] {
         m.body(Metal, Shape::sphere(0.012, 8).at(-0.32 + x, 0.62 + y, -1.112), grey(0.6));
     }
-    // Diffuser under the bumper, and the hook to tow it
+    // Diffuser under the bumper
     m.body(Matt, block((1.06, 0.022, 0.40), 0.008).moved(Transform::from_xyz(0.0, 0.235, -1.36).with_rotation(Quat::from_rotation_x(0.26))), grey(0.055));
     for k in 0..7 {
-        m.body(Matt, block((0.013, 0.13, 0.36), 0.005).moved(Transform::from_xyz((k as f32 - 3.0) * 0.165, 0.195, -1.37).with_rotation(Quat::from_rotation_x(0.16))), grey(0.075));
+        m.body(Matt, block((0.013, 0.085, 0.34), 0.005).moved(Transform::from_xyz((k as f32 - 3.0) * 0.165, 0.222, -1.35).with_rotation(Quat::from_rotation_x(0.16))), grey(0.075));
     }
-    m.body(Paint, Shape::torus(0.036, 0.010, 20, 8).moved(Transform::from_xyz(0.42, 0.225, -1.575).with_rotation(Quat::from_rotation_x(FRAC_PI_2))), Vec4::new(0.85, 0.32, 0.02, 1.0));
     // Roll hoop
     m.body(Metal, pipe(&[v(-0.3, 0.3, -0.72), v(-0.28, 0.95, -0.76), v(-0.18, 1.3, -0.78), v(0.0, 1.38, -0.78), v(0.18, 1.3, -0.78), v(0.28, 0.95, -0.76), v(0.3, 0.3, -0.72)], 0.034), grey(0.82));
     // Rear wing on swan-neck struts
@@ -545,10 +544,10 @@ fn kart(color: Vec4) -> Model {
     m.body(Matt, block((0.70, 0.165, 0.018), 0.008).at(0.0, 0.43, -1.545), CARBON);
     m.body(Metal, block((0.72, 0.012, 0.024), 0.005).at(0.0, 0.517, -1.545), grey(0.8));
     m.decals.push((Transform::from_xyz(0.0, 0.43, -1.557).with_rotation(Quat::from_rotation_x(-FRAC_PI_2)), Vec2::new(0.62, 0.14)));
-    // White edges, and the name of the race on the blade that the followers read
-    m.body(Paint, block((1.40, 0.016, 0.035), 0.006).moved(Transform::from_xyz(0.0, 1.262, -1.636).with_rotation(Quat::from_rotation_x(-0.5))), WHITE);
+    // A white line along the top of the blade, above the name of the race on the blade that the followers read
+    m.body(Paint, block((1.40, 0.016, 0.035), 0.006).moved(Transform::from_xyz(0.0, 1.2786, -1.4985).with_rotation(Quat::from_rotation_x(-0.5))), WHITE);
     m.pair(Paint, block((0.032, 0.05, 0.57), 0.012).at(0.7205, 1.285, -1.42), WHITE);
-    m.decals.push((Transform::from_xyz(0.0, 1.2385, -1.569).with_rotation(Quat::from_rotation_x(-0.5)), Vec2::new(0.55, 0.124)));
+    m.decals.push((Transform::from_xyz(0.0, 1.2332, -1.5786).with_rotation(Quat::from_rotation_x(-0.5)), Vec2::new(0.55, 0.124)));
     m.pair(Paint, block((0.03, 0.36, 0.56), 0.014).at(0.72, 1.12, -1.42), color);
     // The end plates carry the name too, over a skirt of carbon held by screws
     m.pair(Matt, block((0.012, 0.075, 0.57), 0.005).at(0.739, 0.975, -1.42), CARBON);
@@ -561,7 +560,7 @@ fn kart(color: Vec4) -> Model {
     m.pair(Metal, pipe(&[v(0.34, 0.42, -1.2), v(0.34, 0.85, -1.3), v(0.34, 1.2, -1.26), v(0.34, 1.16, -1.36)], 0.034), grey(0.8));
     m.lamp(Headlamp, (0.17, 0.075, 0.04), v(0.24, 0.4, 1.36));
     m.lamp(Brake, (0.2, 0.06, 0.03), v(0.5, 0.42, -1.5));
-    m.driver(v(0.0, 0.52, -0.34), 1.12, grey(0.09), color);
+    m.driver(v(0.0, 0.52, -0.34), 1.12, grey(0.50), color);
     m.stripes(0.2, 0.05, WHITE);
     m.wheel(0.84, 0.98, 0.33, 0.29, 0.0, false);
     m.wheel(0.90, -0.95, 0.375, 0.47, 0.0, false);
@@ -979,7 +978,7 @@ pub fn bounce(race: Option<Res<Race>>, view: Res<View>, time: Res<Time>, mut lam
     let Some(race) = race else { return };
     for (lamp, mut light) in &mut lamps {
         let inside = lamp.0 == view.kart && race.world.track.in_tunnel(race.world.karts[lamp.0].body.t);
-        let goal = if inside { 900_000.0 * lerp(1.0, 0.0032, race.daylight.night) } else { 0.0 };
+        let goal = if inside { 900_000.0 * lerp(1.0, 0.0015, race.daylight.night) } else { 0.0 };
         let ease = if view.snap { 1.0 } else { 1.0 - (-4.0 * time.delta_secs()).exp() };
         let next = light.intensity + (goal - light.intensity) * ease;
         if (next - light.intensity).abs() > goal.max(1.0) * 1e-3 {
@@ -1163,7 +1162,7 @@ pub fn pose(
         let pose = race.pose(beam.0);
         let ahead = pose.rot * Vec3::Z;
         let gap = (0..karts.len()).filter(|i| *i != beam.0).map(|i| race.pose(i).pos - pose.pos).filter(|d| d.dot(ahead) > 0.5 && d.normalize().dot(ahead) > 0.72).map(|d| d.length()).fold(16.0f32, f32::min);
-        light.intensity = full * (gap / 16.0).powi(2).max(0.02);
+        light.intensity = full * (gap / 16.0).powi(2).max(0.08);
         visible.set_if_neq(if night || (inside && beam.0 == 0) { Visibility::Inherited } else { Visibility::Hidden });
     }
 }

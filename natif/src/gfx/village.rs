@@ -619,7 +619,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, meshes: &mut Ass
                 Level,
                 Transform::from_translation(head.translation).looking_to(Vec3::NEG_Y, Vec3::X),
                 super::glints::Glint { light: Vec3::new(1.0, 0.40, 0.075) * 900.0, radius: 0.2, kart: None },
-                SpotLight { color: Color::srgb(1.0, 0.65, 0.30), intensity: 13_000.0, range: 30.0, radius: 0.15, outer_angle: 1.25, inner_angle: 0.6, shadow_maps_enabled: false, ..default() },
+                SpotLight { color: Color::srgb(1.0, 0.65, 0.30), intensity: 17_000.0, range: 32.0, radius: 0.15, outer_angle: 1.25, inner_angle: 0.6, shadow_maps_enabled: false, ..default() },
             ));
         }
     }

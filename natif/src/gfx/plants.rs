@@ -1399,6 +1399,8 @@ fn land_maps(track: &Track, terrain: &Terrain, site: &super::site::Site, canopy:
                 let edge = d - half;
                 let mut density = (s.x + s.y) * smoothstep(WATER_LEVEL + 0.3, WATER_LEVEL + 1.2, h);
                 let mut tall = (s.y * 0.75 + smoothstep(0.0, 0.5, fbm(x / 26.0, z / 26.0, terrain.seed + 51, 3)) * 0.5).min(1.0);
+                // No scythe goes up a steep slope: the grass stands high there, in tufts
+                tall = tall.max(smoothstep(0.97, 0.86, terrain.normal(x, z).y) * (0.52 + 0.9 * fbm(x / 7.0, z / 7.0, terrain.seed + 53, 2)).clamp(0.0, 1.0));
                 let mut lift = 0.0;
                 if edge < SHOULDER_WIDTH + BANK_REACH && !track.walled(t) {
                     let bank = terrain.ground(track, x, z) - h;

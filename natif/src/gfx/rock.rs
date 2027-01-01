@@ -152,7 +152,7 @@ pub fn cliffs(track: &Track, terrain: &Terrain, winter: bool) -> Vec<Shape> {
             let dress = |s: &mut Shape, p: Vec3, n: Vec3, dark: f32| -> u32 {
                     // Earth and grass on the ledges
                     let patch = fbm(p.x / 4.0, p.z / 4.0, terrain.seed + 61, 2) * 0.16;
-                    let green = smoothstep(0.80, 0.96, n.y + patch) * 0.82;
+                    let green = smoothstep(0.84, 0.97, n.y + patch) * 0.82;
                     let meadow = smoothstep(-0.1, 0.3, fbm(p.x / 21.0, p.z / 21.0, terrain.seed + 31, 2));
                     let soil = smoothstep(0.62, 0.84, n.y + patch) * (1.0 - green) * 0.6;
                     s.vertex(p, n, Vec2::ZERO, Vec4::new(green * (1.0 - meadow), green * meadow, soil, (1.0 - green - soil).max(0.0)) * (1.0 - dark * (1.0 - green * 0.6)))

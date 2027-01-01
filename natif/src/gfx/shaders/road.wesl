@@ -302,7 +302,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.reflectance *= 1.0 - 0.86 * film * climate.wind.w;
     // nor may the moon be the only light in the water: the shadow of a kart would be a black hole in it
     pbr_input.material.reflectance *= 1.0 - 0.62 * wet * climate.wind.w;
-    pbr_input.material.emissive = vec4((color * ao * 84.0 + 0.30) * settings.bounce.rgb * deep * view.exposure, 0.0);
+    pbr_input.material.emissive = vec4((color * ao * 118.0 + 0.30) * settings.bounce.rgb * deep * view.exposure, 0.0);
     pbr_input.N = normalize(mix(vec3(n.x + tn.x, n.y * tn.z, n.z + tn.y), crystal.xyz, crystal.w));
 
     // The lamps in the wet road: broken streaks on the grain of the asphalt, clean images in the puddles

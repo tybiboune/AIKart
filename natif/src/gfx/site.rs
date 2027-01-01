@@ -220,6 +220,25 @@ impl Site {
                 site.lamps.push(Transform::from_translation(foot).with_rotation(Quat::from_rotation_y(to_road.x.atan2(to_road.z))));
             }
         }
+        // A race by night is lit from end to end: pools of gold from one bend to the next, even in the woods
+        if race.daylight.night > 0.5 && !track.arena {
+            let count = (track.length / 34.0) as usize;
+            for k in 0..count {
+                let t = k as f32 / count as f32;
+                let side = if k % 2 == 0 { 1.0f32 } else { -1.0 };
+                let side = if track.cliff(t).0 > 0.0 { -track.cliff(t).1 } else { side };
+                let foot = track.road_point(t, side * (track.width() / 2.0 + SHOULDER_WIDTH + 0.55)) - Vec3::Y * 0.15;
+                let closed = [-9.0f32, 0.0, 9.0].iter().any(|d| {
+                    let u = aikart_sim::track::wrap(t + d / track.length);
+                    track.walled(u) || track.in_tunnel(u) || track.on_bridge(u) || track.street_level(u) > 0.0
+                });
+                if closed || t * track.length < 14.0 || site.lamps.iter().any(|l| l.translation.distance(foot) < 24.0) {
+                    continue;
+                }
+                let to_road = track.frame(t).left * -side;
+                site.lamps.push(Transform::from_translation(foot).with_rotation(Quat::from_rotation_y(to_road.x.atan2(to_road.z))));
+            }
+        }
         for side in [1.0f32, -1.0] {
             let count = (track.length / 1.6) as usize;
             let mut line: Vec<Vec3> = vec![];

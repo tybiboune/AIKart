@@ -280,7 +280,7 @@ pub fn build(track: &Track, start: f32, long: f32, seed: u32) -> Tunnel {
             let place = f.pos + Vec3::Y * (SPRING + 0.25) + f.left * side * (RADIUS - proud - 0.01);
             let look = Transform::from_translation(place).looking_to(f.left * side, Vec3::Y).with_scale(Vec3::splat(1.45));
             // The light is set a little before the pier, on the side of those who arrive: its face shows
-            lanterns.push(lamp(&mut s, look) - f.left * side * 0.55 - f.heading * 1.05);
+            lanterns.push(lamp(&mut s, look) - f.left * side * 0.50 - f.heading * 0.85);
         }
     }
 
@@ -290,10 +290,17 @@ pub fn build(track: &Track, start: f32, long: f32, seed: u32) -> Tunnel {
         while d < long - 1.2 {
             let len = rng.range(0.75, 1.55).min(long - 0.6 - d);
             let f = frame(d + len / 2.0);
-            let tall = rng.range(0.56, 0.72);
+            let tall = rng.range(0.60, 0.64);
+            let first = s.vertices.len();
             let dirt = rng.range(0.52, 0.80);
             let out = Vec2::new(side, 0.0);
             set(&mut s, &f, Vec2::new(side * (RADIUS + 0.10 - rng.range(0.0, 0.05)), 0.12 + tall / 2.0), out, Vec3::new(0.62, tall, len - JOINT), 0.0, grey(&mut rng) * Vec4::new(dirt, dirt * 1.01, dirt * 0.94, 1.0));
+            // The course follows the slope of the road: each block is cut askew, its top in line with its neighbours
+            let (low, high) = (frame(d).pos, frame(d + len).pos);
+            let grade = (high.y - low.y) / len;
+            for v in &mut s.vertices[first..] {
+                v.pos.y += (v.pos - f.pos).dot(f.heading) * grade;
+            }
             d += len;
         }
         let count = (long / 1.1) as usize;

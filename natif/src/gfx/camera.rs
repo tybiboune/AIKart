@@ -61,7 +61,7 @@ pub struct Chase {
     heading: Vec3,
     position: Vec3,
     fov: f32,
-    tunnel: f32,
+    pub tunnel: f32,
     /// In a street, under its lamps
     street: f32,
     /// Lean into the bends, and its speed
@@ -260,6 +260,13 @@ pub fn chase(
             eye = (middle + side * room).with_y(eye.y);
         }
         eye.y = eye.y.min(middle.y + 3.6);
+    } else if let Some(beyond) = track.barrier(t).filter(|_| (eye.y - middle.y).abs() < 7.0) {
+        // Nor does it go through a house or into the rock when a kart is turned round against them
+        let room = track.width() / 2.0 + (beyond - 0.35).max(0.5);
+        if d > room {
+            let side = (eye - middle).with_y(0.0).normalize_or(across);
+            eye = (middle + side * room).with_y(eye.y);
+        }
     }
     let target = chase.position + chase.heading * (3.2 + pace * 1.5) + Vec3::Y * (1.0 + chase.bob.x * 0.6 + chase.slope * (3.2 + pace * 1.5) * 0.9) + across * chase.look * 0.75 + across * tremor.y * 0.6;
     **at = Transform::from_translation(eye).looking_at(target, Vec3::Y);
@@ -282,7 +289,7 @@ pub fn chase(
         **tone = curve;
     }
     let dim = smoothstep(0.5, 1.0, world.weather.sky.cloud).max(super::sky::overcast(&world.weather.sky)) * 2.1;
-    exposure.ev100 = lerp(daylight.ev100 - dim * (1.0 - daylight.night), 13.2 - daylight.night * 8.4, chase.tunnel);
+    exposure.ev100 = lerp(daylight.ev100 - dim * (1.0 - daylight.night), 13.2 - daylight.night * 9.5, chase.tunnel);
     // The eye opens up in the shade of the trees
     exposure.ev100 -= woods.as_ref().map_or(0.0, |w| w.depth) * 0.22 * (1.0 - daylight.night) * (1.0 - chase.tunnel);
     // The mist under the trees is luminous

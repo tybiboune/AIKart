@@ -8,7 +8,7 @@ use super::site::{Building, Plot, Site};
 use aikart_sim::noise::smoothstep;
 use aikart_sim::rng::Rng;
 use aikart_sim::terrain::Terrain;
-use aikart_sim::track::{wrap, Style, Track, PAVEMENT};
+use aikart_sim::track::{bank_profile, wrap, Style, Track, BANK_DROP, BANK_REACH, PAVEMENT, SHOULDER_DROP};
 use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -812,6 +812,51 @@ pub fn pavement(track: &Track) -> Vec<Shape> {
                         let quad = [point(f, x), point(g, x), point(g, z), point(f, z)];
                         let uv = [Vec2::new(f * 6.5, x * edge), Vec2::new(g * 6.5, x * edge), Vec2::new(g * 6.5, z * edge), Vec2::new(f * 6.5, z * edge)];
                         if side * dir > 0.0 { s.face(quad, uv, gravel) } else { s.face([quad[1], quad[0], quad[3], quad[2]], [uv[1], uv[0], uv[3], uv[2]], gravel) }
+                    }
+                }
+            }
+            // Where the paving stops, it runs down on the verge, and a low wall keeps people from falling beside it
+            let paved = |k: usize| track.on_street(wrap(street.start + k as f32 / steps as f32 * street.len)) && track.on_street(wrap(street.start + (k + 1) as f32 / steps as f32 * street.len));
+            let ends = [((0..steps).find(|k| paved(*k)), -1.0f32), ((0..steps).rev().find(|k| paved(*k)).map(|k| k + 1), 1.0)];
+            for (k, dir) in ends.into_iter().filter_map(|(k, dir)| k.map(|k| (k, dir))) {
+                let t = street.start + k as f32 / steps as f32 * street.len;
+                let edge = PAVEMENT + SETBACK + 0.45;
+                const RUN: f32 = 6.0;
+                let point = |f: f32, x: f32, deep: f32| {
+                    let t = wrap(t + dir * (f * RUN - 0.03) / track.length);
+                    let shoulder = track.shoulder(t).max(0.3);
+                    let bank = if x < shoulder { SHOULDER_DROP * x / shoulder } else { SHOULDER_DROP + BANK_DROP * bank_profile(((x - shoulder) / BANK_REACH).min(1.0)) };
+                    let y = 0.045 + (-0.14 - bank - 0.045) * smoothstep(0.0, 1.0, f);
+                    track.road_point(t, (half + 0.02 + x) * side) + Vec3::Y * (y - deep)
+                };
+                let earth = hex(0xb3a184, GRAVEL);
+                let wall = hex(0xffffff, STONE) * Vec4::new(1.5, 1.34, 1.08, 1.0);
+                let mut lay = |p: [Vec3; 4], uv: [Vec2; 4], c: Vec4| if side * dir > 0.0 { s.face(p, uv, c) } else { s.face([p[1], p[0], p[3], p[2]], [uv[1], uv[0], uv[3], uv[2]], c) };
+                for i in 0..8 {
+                    let (f, g) = (i as f32 / 8.0, (i + 1) as f32 / 8.0);
+                    for j in 0..6 {
+                        let (x, z) = (j as f32 / 6.0 * edge, (j + 1) as f32 / 6.0 * edge);
+                        lay([point(f, x, 0.0), point(g, x, 0.0), point(g, z, 0.0), point(f, z, 0.0)], [Vec2::new(f * RUN, x), Vec2::new(g * RUN, x), Vec2::new(g * RUN, z), Vec2::new(f * RUN, z)], earth);
+                    }
+                    // Its side goes down into the bank
+                    lay([point(f, edge, 0.0), point(g, edge, 0.0), point(g, edge, 4.0), point(f, edge, 4.0)], [Vec2::new(f * RUN, 0.0), Vec2::new(g * RUN, 0.0), Vec2::new(g * RUN, 4.0), Vec2::new(f * RUN, 4.0)], wall);
+                }
+                // The wall: it begins against the last border and dies out in the slope
+                let stones = 9;
+                for i in 0..stones {
+                    let d = (i as f32 - 2.5) * 0.95;
+                    let at = wrap(t + dir * d / track.length);
+                    let f = track.frame(at);
+                    let sunk = 1.5 * smoothstep(2.5, 6.5, d);
+                    let tall = 2.6;
+                    let turn = Quat::from_mat3(&Mat3::from_cols(f.left, f.heading.cross(f.left), f.heading));
+                    let foot = track.road_point(at, (half + edge + 0.20) * side) + Vec3::Y * (0.72 - sunk);
+                    let first = s.vertices.len();
+                    s.block(Vec3::new(0.40, tall, 1.0), Transform::from_translation(foot - Vec3::Y * tall / 2.0).with_rotation(turn), wall);
+                    s.block(Vec3::new(0.52, 0.10, 1.0), Transform::from_translation(foot + Vec3::Y * 0.05).with_rotation(turn), hex(0xd8d0c0, DRESSED));
+                    let ahead = track.road_point(wrap(at + 0.5 / track.length), half * side).y - track.road_point(wrap(at - 0.5 / track.length), half * side).y;
+                    for v in &mut s.vertices[first..] {
+                        v.pos.y += (v.pos - foot).dot(f.heading) * ahead;
                     }
                 }
             }

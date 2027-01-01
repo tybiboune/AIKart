@@ -144,11 +144,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let trees = textureSampleLevel(noise_map, noise_sampler, across / 160.0, 0.0).x * 0.6 + textureSampleLevel(noise_map, noise_sampler, across / 38.0, 0.0).y * 0.4;
     let shore = smoothstep(0.10 + trees * 0.55, trees * 0.40 - 0.06, max(mirror.y, 0.0)) * (1.0 - sea) * (1.0 - ice) * (1.0 - foam);
     pbr_input.material.reflectance *= 1.0 - 0.80 * shore;
-    pbr_input.material.base_color = vec4(mix(pbr_input.material.base_color.rgb, vec3(0.020, 0.034, 0.018) * (0.6 + trees), shore * 0.85), 1.0);
+    pbr_input.material.base_color = vec4(mix(pbr_input.material.base_color.rgb, vec3(0.034, 0.054, 0.032) * (0.6 + trees), shore * 0.85), 1.0);
     // At the very edge a film of water over the mud: no hard line between the two
     pbr_input.material.reflectance *= mix(smoothstep(0.0, 0.22, depth + (pattern - 0.5) * 0.12), 1.0, ice);
     // A stormy sky lies dark on the water
-    pbr_input.material.reflectance *= 1.0 - 0.45 * climate.wind.z * (1.0 - climate.wind.w);
+    pbr_input.material.reflectance *= 1.0 - 0.18 * climate.wind.z * (1.0 - climate.wind.w);
 @if(PREPASS_PIPELINE)
     return deferred_output(in, pbr_input);
 @else {

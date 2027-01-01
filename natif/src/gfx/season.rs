@@ -9,6 +9,7 @@ use super::site::Site;
 use super::textures::plate_cell;
 use super::Library;
 use crate::game::{Level, Race};
+use aikart_sim::noise::fbm;
 use aikart_sim::rng::Rng;
 use aikart_sim::terrain::WATER_LEVEL;
 use aikart_sim::track::{wrap, Style};
@@ -347,11 +348,13 @@ fn drifts(commands: &mut Commands, race: &Race, sight: &Sight, fields: &[Field],
         let (long, wide, turn) = (rng.range(4.0, 8.5), rng.range(1.8, 3.6), Vec2::from_angle(rng.f() * TAU));
         let mut s = Shape::default();
         for _ in 0..(long * wide * 3.1 * many).min(110.0) as usize {
-            // Thick in the middle, thin at the edges
-            let q = Vec2::from_angle(rng.f() * TAU) * rng.f().powf(0.7);
+            // Thick in the middle, thinner and thinner outwards, and a few that the wind has sown far from it
+            let astray = rng.chance(0.16);
+            let q = Vec2::from_angle(rng.f() * TAU) * if astray { rng.range(0.9, 2.1) } else { rng.f() * rng.range(0.45, 1.25) };
             let q = turn.rotate(q * Vec2::new(long, wide));
             let (x, z) = (p.x + q.x, p.z + q.y);
-            if track.closest(x, z).1 < half + 3.2 {
+            // in clumps, with the grass between them
+            if track.closest(x, z).1 < half + 3.2 || !astray && fbm(x / 1.9, z / 1.9, 83, 2) < -0.10 {
                 continue;
             }
             let at = Vec3::new(x, terrain.ground(track, x, z), z) - p;
