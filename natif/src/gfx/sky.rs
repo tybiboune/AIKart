@@ -146,7 +146,7 @@ pub fn spawn(
             illuminance: lux::RAW_SUNLIGHT,
             shadow_maps_enabled: true,
             contact_shadows_enabled: true,
-            soft_shadow_size: Some(24.0),
+            soft_shadow_size: Some(9.0),
             shadow_depth_bias: 0.03,
             shadow_normal_bias: 1.2,
             ..default()
@@ -331,7 +331,9 @@ pub fn follow_weather(
     ambient.color = Color::linear_rgb(c.red * lerp(1.0, 0.95, green), c.green, c.blue * lerp(1.0, 0.78, green));
     fog.density_factor = thick + low + under * 0.0026 * (1.0 - overcast) * (1.0 - s.snow * 0.6);
     // Spots of sun keep their edges, though the leaves that draw them are high above the road
-    sun.0.soft_shadow_size = Some(lerp(24.0, 3.0, under));
+    // A wide sun drowns the shadow of a kart in the penumbra of the houses, and blurs the play of the leaves
+    // The moon keeps a wide one: on a wet road its shadows would cut black holes in the reflections
+    sun.0.soft_shadow_size = Some(lerp(lerp(9.0, 3.0, under), 30.0, daylight.night));
     ambient.brightness *= lerp(1.0, 0.60, green);
     fog.scattering_asymmetry = lerp(0.8, 0.42, under);
     // Milk-white in the open, gold under the leaves

@@ -316,6 +316,15 @@ impl Crossing {
             (world(Vec2::new(road - QUAY + 1.0, z)), world(Vec2::NEG_X), world(Vec2::Y))
         })
     }
+    /// How much the coast is a wall of rock at this latitude
+    fn headland(&self, z: f32) -> f32 {
+        smoothstep(75.0, 25.0, z) * smoothstep(-480.0, -410.0, z) * (1.0 - self.ledge(z).0)
+    }
+    /// 1 on the cliffs that drop into the sea, seen from the coast road
+    pub fn sea_wall(&self, x: f32, z: f32) -> f32 {
+        let p = self.to_local(Vec2::new(x, z));
+        self.headland(p.y) * smoothstep(-45.0, -25.0, self.offshore(p)) * smoothstep(45.0, 30.0, self.offshore(p))
+    }
     /// Positive in the sea, negative on land: distance to the shore, roughly
     fn offshore(&self, p: Vec2) -> f32 {
         let (much, road) = self.ledge(p.y);
@@ -372,9 +381,10 @@ impl Crossing {
             }
         }
         // Cliffs along the middle of the coast, beaches elsewhere
-        let sea = self.offshore(p);
         let ledge = self.ledge(z).0;
-        let cliff = smoothstep(75.0, 25.0, z) * smoothstep(-480.0, -410.0, z) * (1.0 - ledge);
+        let cliff = self.headland(z);
+        // Buttresses and gullies: no wall of rock runs straight above the sea
+        let sea = self.offshore(p) + cliff * (fbm(x / 21.0, z / 21.0, seed + 74, 3) * 13.0 + fbm(x / 7.5, z / 7.5, seed + 75, 2) * 3.5);
         if sea > -175.0 {
             h = h.max(19.0 * cliff * smoothstep(-175.0, -80.0, sea));
             let beach = WATER_LEVEL + 0.4 + (-sea).max(0.0) * 0.075;

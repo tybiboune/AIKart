@@ -98,7 +98,8 @@ pub fn spawn(mut commands: Commands, script: Res<crate::capture::Script>, canvas
                 radius: 0.9,
                 constant_object_thickness: 0.35,
             },
-            ContactShadows { linear_steps: 14, thickness: 0.10, length: 0.34 },
+            // Short: it only joins an object to the ground, its shadow is the business of the sun
+            ContactShadows { linear_steps: 12, thickness: 0.05, length: 0.10 },
             ScreenSpaceReflections {
                 min_perceptual_roughness: 0.0..0.0,
                 max_perceptual_roughness: 0.38..0.5,

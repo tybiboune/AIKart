@@ -13,6 +13,9 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 pub(crate) struct CoinMark(usize);
 #[derive(Component)]
 pub(crate) struct BoxMark(usize);
+/// The sign inside a box, that always faces the eye
+#[derive(Component)]
+pub(crate) struct BoxSign;
 #[derive(Component)]
 pub(crate) struct Chevron(f32);
 #[derive(Component, Clone, Copy, PartialEq)]
@@ -80,19 +83,24 @@ pub fn spawn(commands: &mut Commands, race: &Race, shine: &super::materials::Shi
 
     // Item boxes: a glass cube in a frame of light, around a question mark
     let glass = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.16, 0.12, 0.55, 0.42),
+        // Clear and dull: a mirror of the screen would put another landscape inside the box
+        base_color: Color::srgba(0.24, 0.13, 0.80, 0.34),
         alpha_mode: AlphaMode::Blend,
-        perceptual_roughness: 0.05,
-        reflectance: 0.8,
-        double_sided: true,
-        cull_mode: None,
-        emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(60.0, 50.0, 420.0) * g,
+        perceptual_roughness: 1.0,
+        reflectance: 0.0,
+        emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(420.0, 180.0, 1700.0) * g,
         ..default()
     });
     let light = materials.add(StandardMaterial { base_color: Color::srgb(0.75, 0.45, 1.0), emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(9000.0, 2600.0, 16000.0) * g, perceptual_roughness: 0.3, ..default() });
+    let rail = materials.add(StandardMaterial { base_color: Color::srgb(0.20, 0.07, 0.42), perceptual_roughness: 0.36, reflectance: 0.6, ..default() });
     let mark = materials.add(StandardMaterial { base_color: Color::srgb(1.0, 0.60, 0.05), emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(15000.0, 8600.0, 700.0) * g, perceptual_roughness: 0.3, ..default() });
     let cube = meshes.add(Shape::rounded_box(Vec3::splat(0.96), 0.1).mesh());
-    let mut frame = Shape::default();
+    // Bevelled rails of dark violet, a thread of light along each of them, and steel corners that close the frame
+    let (mut frame, mut rails, mut corners) = (Shape::default(), Shape::default(), Shape::default());
+    for k in 0..8 {
+        let at = Vec3::new((k & 1) as f32, (k >> 1 & 1) as f32, (k >> 2 & 1) as f32) * 0.92 - 0.46;
+        corners.add(&Shape::rounded_box(Vec3::splat(0.125), 0.032).tinted(grey(0.9)), Transform::from_translation(at));
+    }
     for axis in 0..3 {
         for (a, b) in [(1.0f32, 1.0f32), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
             let (a, b) = (a * 0.46, b * 0.46);
@@ -101,15 +109,21 @@ pub fn spawn(commands: &mut Commands, race: &Race, shine: &super::materials::Shi
                 1 => Vec3::new(a, c, b),
                 _ => Vec3::new(a, b, c),
             };
-            frame.add(&Shape::tube(&[edge(-0.44), edge(0.44)], |_| 0.026, 8), Transform::IDENTITY);
+            let out = edge(0.0).normalize();
+            frame.add(&Shape::tube(&[edge(-0.42) + out * 0.036, edge(0.42) + out * 0.036], |_| 0.013, 8), Transform::IDENTITY);
+            let size = match axis { 0 => Vec3::new(0.86, 0.068, 0.068), 1 => Vec3::new(0.068, 0.86, 0.068), _ => Vec3::new(0.068, 0.068, 0.86) };
+            rails.add(&Shape::rounded_box(size, 0.018), Transform::from_translation(edge(0.0)));
         }
     }
+    let (rails, corners) = (meshes.add(rails.mesh()), meshes.add(corners.mesh()));
     let (frame, question) = (meshes.add(frame.mesh()), meshes.add(question().mesh()));
     for (i, b) in features.boxes.iter().enumerate() {
         commands.spawn((Level, BoxMark(i), Transform::from_translation(b.pos), Visibility::default())).with_children(|p| {
             p.spawn((Mesh3d(cube.clone()), MeshMaterial3d(glass.clone()), NotShadowCaster));
             p.spawn((Mesh3d(frame.clone()), MeshMaterial3d(light.clone())));
-            p.spawn((Mesh3d(question.clone()), MeshMaterial3d(mark.clone()), Transform::from_scale(Vec3::splat(1.3))));
+            p.spawn((Mesh3d(rails.clone()), MeshMaterial3d(rail.clone())));
+            p.spawn((Mesh3d(corners.clone()), MeshMaterial3d(shine.chrome.clone())));
+            p.spawn((BoxSign, Mesh3d(question.clone()), MeshMaterial3d(mark.clone()), Transform::from_scale(Vec3::splat(1.62))));
         });
     }
 
@@ -277,11 +291,12 @@ pub fn animate(
     race: Option<Res<Race>>,
     arsenal: Res<Arsenal>,
     time: Res<Time>,
-    camera: Single<&Transform, (With<Camera3d>, Without<CoinMark>, Without<BoxMark>, Without<Thrown>)>,
-    mut coins: Query<(&CoinMark, &mut Transform, &mut Visibility), (Without<BoxMark>, Without<Thrown>)>,
-    mut boxes: Query<(&BoxMark, &mut Transform, &mut Visibility), (Without<CoinMark>, Without<Thrown>)>,
+    camera: Single<&Transform, (With<Camera3d>, Without<CoinMark>, Without<BoxMark>, Without<Thrown>, Without<BoxSign>)>,
+    mut coins: Query<(&CoinMark, &mut Transform, &mut Visibility), (Without<BoxMark>, Without<Thrown>, Without<BoxSign>)>,
+    mut boxes: Query<(&BoxMark, &mut Transform, &mut Visibility, &Children), (Without<CoinMark>, Without<Thrown>, Without<BoxSign>)>,
+    mut signs: Query<&mut Transform, (With<BoxSign>, Without<BoxMark>, Without<CoinMark>, Without<Thrown>, Without<Camera3d>)>,
     chevrons: Query<(&Chevron, &MeshMaterial3d<StandardMaterial>)>,
-    mut thrown: Query<(Entity, &Thrown, &mut Transform), (Without<CoinMark>, Without<BoxMark>)>,
+    mut thrown: Query<(Entity, &Thrown, &mut Transform), (Without<CoinMark>, Without<BoxMark>, Without<BoxSign>)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let Some(race) = race else { return };
@@ -297,12 +312,19 @@ pub fn animate(
         // A coin left behind shrinks before it fills the picture
         at.scale = Vec3::splat(0.86 * smoothstep(3.0, 7.0, at.translation.distance(camera.translation)).max(0.02));
     }
-    for (mark, mut at, mut visible) in &mut boxes {
+    for (mark, mut at, mut visible, parts) in &mut boxes {
         let b = &features.boxes[mark.0];
         visible.set_if_neq(show(b.timer <= 0.0));
         let turn = now * 0.9 + b.phase;
         at.rotation = Quat::from_euler(EulerRot::YXZ, turn, (turn * 0.7).sin() * 0.28, (turn * 0.6).cos() * 0.22);
         at.translation = b.pos + Vec3::Y * (now * 1.8 + b.phase).sin() * 0.09;
+        let to = camera.translation - at.translation;
+        let mut parts = signs.iter_many_mut(parts);
+        while let Some(sign) = parts.fetch_next() {
+            // The glass and the rails are not the sign
+            let Ok(mut sign) = sign else { continue };
+            sign.rotation = at.rotation.inverse() * Quat::from_rotation_y(to.x.atan2(to.z) + (now * 1.3 + b.phase).sin() * 0.30);
+        }
     }
     for (chevron, material) in &chevrons {
         if let Some(m) = materials.get_mut(&material.0) {

@@ -182,7 +182,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.material.reflectance = vec3(0.12);
         let flakes = rich * (world(normalize(mix(r, n, 0.35)), p, 1.0) * 0.16 + ceiling * show.x * 0.24 + strip * show.y * 0.30) * clean;
         // The lacquer is a clean mirror laid over the pigment: the line of the trees and the clouds run along it
-        let coat = (world(r, p, 0.26) * (0.085 + 0.70 * pow(slant, 3.2)) * mix(0.12, 1.0, clean) + strip * show.y * show.y * 0.11 * clean) * (1.0 - grime * 1.6);
+        let coat = (world(r, p, 0.17) * (0.105 + 0.74 * pow(slant, 3.2)) * mix(0.12, 1.0, clean) + strip * show.y * show.y * 0.11 * clean) * (1.0 - grime * 1.6);
         glow = ((flakes + coat) * (1.0 + edge * 0.7) + rich * lift + rim) * (1.0 - powder) * (1.0 - gap * 0.9);
         pbr_input.material.base_color *= vec4(vec3(1.0 - gap * 0.88), 1.0);
     } else if settings.options.x < 1.5 {
@@ -193,12 +193,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.material.perceptual_roughness = 0.60;
         pbr_input.material.reflectance = vec3(0.2);
         let bands = ceiling * show.x + strip * show.y * 1.5;
-        let place = world(r, p, mix(0.36, 0.05, worn));
-        let plain = mix(vec3(dot(place, vec3(0.30, 0.59, 0.11))), place, 0.55);
-        var metal = (plain * 0.50 + bands * 0.60) * grain_;
+        let place = world(r, p, mix(0.30, 0.04, worn));
+        let plain = mix(vec3(dot(place, vec3(0.30, 0.59, 0.11))), place, 0.62);
+        var metal = (plain * 0.80 + bands * 0.52) * grain_;
         // Polished steel is made of blacks as much as of whites: without them it is grey plastic
         let level = dot(metal, vec3(0.30, 0.59, 0.11)) / max(dot(ceiling, vec3(0.30, 0.59, 0.11)), 0.001);
-        metal *= mix(0.22, 1.18, smoothstep(0.16, 0.86, level));
+        metal *= mix(0.13, 1.34, smoothstep(0.22, 0.92, level));
         // Oil and burnt dust stay in the hollows and low down on the engine
         if place_.y > -5.0 {
             let soot = textureSampleLevel(noise_map, noise_sampler, place_ * vec2(1.9, 1.5) + n.xy * 0.23, 0.5);
@@ -214,7 +214,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.material.base_color = vec4(0.0, 0.0, 0.0, 1.0);
     } else if settings.options.x > 3.5 {
         // Rubber and dull parts: grey rather than black, with a broad sheen and the light of the place in their hollows
-        pbr_input.material.base_color = vec4(tint, 1.0);
+        // In full sun a tyre stays nearly black, and never turns brown
+        let black = smoothstep(0.13, 0.05, max(tint.r, max(tint.g, tint.b)));
+        pbr_input.material.base_color = vec4(tint * mix(vec3(1.0), vec3(0.58, 0.62, 0.68), black * (1.0 - night)), 1.0);
         pbr_input.material.metallic = 0.0;
         pbr_input.material.perceptual_roughness = 0.72;
         pbr_input.material.reflectance = vec3(0.24);

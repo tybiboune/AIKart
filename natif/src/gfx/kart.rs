@@ -220,28 +220,35 @@ impl Model {
             let fold = |f: f32| 1.0 + 0.05 * (f * 40.0).sin() * (-((f - 0.45) * 7.0).powi(2)).exp() + 0.04 * (f * 46.0).sin() * (-(f * 6.0).powi(2)).exp();
             put(self, Finish::Matt, Shape::tube(&curve(&leg, 14), |f| (0.095 - f * 0.03) * fold(f), 18), suit);
             // Stripe down the side, knee pad, boot
-            let side: Vec<Vec3> = curve(&leg, 7).into_iter().map(|p| p + v(s * 0.052, 0.012, 0.0)).collect();
-            put(self, Finish::Matt, Shape::tube(&side, |f| 0.045 - f * 0.012, 8), accent);
+            // The stripe follows the swelling of the leg, or it would dive into the cloth along a ragged line
+            let side = curve(&leg, 14);
+            let last = (side.len() - 1) as f32;
+            let side: Vec<Vec3> = side.into_iter().enumerate().map(|(k, p)| p + v(s * 0.97, 0.22, 0.0) * (0.095 - k as f32 / last * 0.03) * 0.52).collect();
+            put(self, Finish::Matt, Shape::tube(&side, |f| (0.095 - f * 0.03) * 0.60, 14), accent);
             put(self, Finish::Matt, Shape::sphere(0.062, 16).moved(Transform::from_xyz(s * 0.15, 0.195, 0.35).with_scale(v(1.0, 0.75, 1.25))), CARBON);
             put(self, Finish::Matt, block((0.1, 0.13, 0.24), 0.045).moved(Transform::from_xyz(s * 0.13, 0.03, 0.78).with_rotation(Quat::from_rotation_x(-0.5))), BLACK);
         }
         // Collar, and the padded shoulders
         put(self, Finish::Matt, Shape::lathe_y(&[(0.0, 0.1), (0.05, 0.088), (0.09, 0.08), (0.1, 0.07)], 20).smooth(0.8).moved(Transform::from_xyz(0.0, 0.53, -0.245)), accent);
         for s in [-1.0, 1.0] {
-            put(self, Finish::Matt, Shape::sphere(0.115, 20).moved(Transform::from_xyz(s * 0.262, 0.475, -0.235).with_scale(v(1.12, 0.86, 1.05))), suit);
+            put(self, Finish::Matt, Shape::sphere(0.100, 20).moved(Transform::from_xyz(s * 0.246, 0.462, -0.235).with_scale(v(1.10, 0.92, 1.06))), suit);
             // A quilted seam and the badge on the sleeve
-            put(self, Finish::Matt, Shape::torus(0.088, 0.008, 22, 6).moved(Transform::from_xyz(s * 0.318, 0.45, -0.228).with_rotation(Quat::from_rotation_z(s * 1.12))), grey(0.03));
-            put(self, Finish::Matt, block((0.07, 0.012, 0.05), 0.005).moved(Transform::from_xyz(s * 0.29, 0.572, -0.235).with_rotation(Quat::from_rotation_z(-s * 0.42))), WHITE);
+            put(self, Finish::Matt, Shape::torus(0.082, 0.006, 26, 6).moved(Transform::from_xyz(s * 0.296, 0.436, -0.222).with_rotation(Quat::from_rotation_z(s * 1.12))), grey(0.03));
+            put(self, Finish::Matt, block((0.07, 0.012, 0.05), 0.005).moved(Transform::from_xyz(s * 0.272, 0.552, -0.235).with_rotation(Quat::from_rotation_z(-s * 0.42))), WHITE);
         }
         // Arms to the steering wheel
         let hub = (self.steering.0 - at) / size;
         for s in [-1.0, 1.0] {
             let hand = hub + v(s * 0.165, 0.02, -0.01);
             let arm = [v(s * 0.27, 0.47, -0.24), v(s * 0.405, 0.29, -0.06), hand + v(s * 0.02, -0.02, -0.08)];
-            let fold = |f: f32| 1.0 + 0.07 * (f * 44.0).sin() * (-((f - 0.5) * 6.0).powi(2)).exp();
-            put(self, Finish::Matt, Shape::tube(&curve(&arm, 14), |f| (0.086 - f * 0.040) * fold(f), 18), suit);
-            let side: Vec<Vec3> = curve(&arm, 7).into_iter().map(|p| p + v(s * 0.026, 0.016, 0.0)).collect();
-            put(self, Finish::Matt, Shape::tube(&side[..side.len() - 2], |f| 0.05 - f * 0.018, 8), accent);
+            // A shoulder, an elbow and a forearm, rather than one tube; the cloth creases on both sides of the elbow
+            let limb = |f: f32| lerp(0.088, 0.050, f.powf(0.8)) + 0.007 * (-((f - 0.64) * 6.0).powi(2)).exp() - 0.006 * (-((f - 0.42) * 9.0).powi(2)).exp();
+            let fold = |f: f32| 1.0 + 0.06 * (f * 52.0).sin() * (-((f - 0.48) * 5.5).powi(2)).exp() + 0.035 * (f * 70.0).sin() * (-((f - 0.92) * 9.0).powi(2)).exp();
+            put(self, Finish::Matt, Shape::tube(&curve(&arm, 20), |f| limb(f) * fold(f), 20), suit);
+            let side = curve(&arm, 20);
+            let last = (side.len() - 1) as f32;
+            let side: Vec<Vec3> = side.into_iter().enumerate().map(|(k, p)| p + v(s * 0.85, 0.53, 0.0) * limb(k as f32 / last) * 0.54).collect();
+            put(self, Finish::Matt, Shape::tube(&side[2..side.len() - 3], |f| limb(0.05 + f * 0.88) * 0.58, 14), accent);
             // Glove: cuff, back of the hand, fingers and thumb closed on the rim
             let along = Quat::from_rotation_x(-self.steering.1) * Vec3::Z;
             let over = along.cross(Vec3::X).normalize();
@@ -268,8 +275,9 @@ impl Model {
         let h = Bone::Head;
         let shell = Shape::sphere(0.185, 36).moved(Transform::from_scale(v(0.93, 1.0, 1.12)));
         self.put(Finish::Paint, h, shell.moved(Transform::from_scale(Vec3::splat(size))), WHITE);
-        let chin = Shape::loft(&[(-0.02, 0.165, -0.17, -0.05, 2.6), (0.1, 0.155, -0.17, -0.055, 2.6), (0.19, 0.105, -0.155, -0.07, 2.5), (0.225, 0.05, -0.14, -0.085, 2.3)], 24);
-        self.put(Finish::Paint, h, chin.moved(Transform::from_scale(Vec3::splat(size))), accent);
+        let chin = Shape::loft(&[(-0.10, 0.140, -0.160, -0.02, 2.5), (0.02, 0.160, -0.165, -0.02, 2.5), (0.11, 0.140, -0.160, -0.035, 2.5), (0.165, 0.098, -0.150, -0.045, 2.4), (0.196, 0.050, -0.135, -0.06, 2.2)], 28);
+        // Of the same shell as the helmet: in another colour it seemed to float in front of the face
+        self.put(Finish::Paint, h, chin.moved(Transform::from_scale(Vec3::splat(size))), WHITE);
         let visor: Vec<Vec<Vec3>> = (0..=8)
             .map(|j| {
                 let b = (j as f32 / 8.0) * 0.62 - 0.22;
@@ -289,7 +297,7 @@ impl Model {
         for s in [-1.0f32, 1.0] {
             self.put(Finish::Metal, h, Shape::sphere(0.021, 14).moved(Transform::from_scale(Vec3::splat(size)) * Transform::from_xyz(s * 0.171, 0.012, 0.03).with_scale(v(0.5, 1.0, 1.0))), grey(0.3));
             for k in 0..2 {
-                self.put(Finish::Matt, h, block((0.036, 0.009, 0.012), 0.003).moved(Transform::from_scale(Vec3::splat(size)) * Transform::from_xyz(s * 0.045, -0.095 - k as f32 * 0.02, 0.172 - k as f32 * 0.004)), BLACK);
+                self.put(Finish::Matt, h, block((0.036, 0.009, 0.012), 0.003).moved(Transform::from_scale(Vec3::splat(size)) * Transform::from_xyz(s * 0.045, -0.088 - k as f32 * 0.02, 0.196 - k as f32 * 0.003)), BLACK);
             }
         }
         // The edge of the shell, trimmed with black rubber
@@ -994,14 +1002,14 @@ fn shade(model: &Model) -> Shape {
             let p = Vec2::new(i as f32 / cols as f32 * 2.0 - 1.0, j as f32 / rows as f32 * 2.0 - 1.0) * size;
             // Under the floor, soft towards the outside
             let out = (p.abs() - reach * Vec2::new(0.8, 0.86)).max(Vec2::ZERO).length();
-            let floor = 0.62 * smoothstep(0.62, 0.0, out);
+            let floor = 0.72 * smoothstep(0.66, 0.0, out);
             // Where the tyres touch, almost black
             let touch = model.wheels.iter().fold(0.0f32, |a, w| {
                 let d = (p - w.at.xz()).abs() - Vec2::new(w.width * 0.42, 0.10);
-                a.max(smoothstep(0.17, -0.02, d.max(Vec2::ZERO).length()))
+                a.max(smoothstep(0.26, -0.02, d.max(Vec2::ZERO).length()))
             });
             let edge = smoothstep(1.0, 0.8, (p / size).abs().max_element());
-            s.vertex(v(p.x, 0.0, p.y), Vec3::Y, Vec2::ZERO, Vec4::new(0.0, 0.0, 0.0, floor.max(touch * 0.88) * edge));
+            s.vertex(v(p.x, 0.0, p.y), Vec3::Y, Vec2::ZERO, Vec4::new(0.0, 0.0, 0.0, floor.max(touch * 0.92) * edge));
         }
     }
     let row = cols as u32 + 1;

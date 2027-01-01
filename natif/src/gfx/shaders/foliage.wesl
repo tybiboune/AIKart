@@ -235,6 +235,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let painted = abs(settings.tint.w - 0.4) < 0.02;
     if painted {
         color = mix(vec3(dot(texel.rgb, vec3(0.25, 0.65, 0.10))), texel.rgb, 0.84) * settings.tint.rgb * mix(0.42, 0.84, in.color.g) * (0.85 + own * 0.25);
+        // Under a closed sky nothing lights them but the clouds
+        color *= 1.0 + 0.85 * (1.0 - climate.sun.w) * (1.0 - climate.wind.w) * (1.0 - climate.ground.y);
         behind = 0.0;
         n = normalize(normalize(in.world_normal) + (t * tn.x + b * tn.y) * 0.5);
     }

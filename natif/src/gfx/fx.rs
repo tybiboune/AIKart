@@ -265,7 +265,7 @@ impl Effects {
                         if k % 2 == 0 {
                             self.spark(*pos + d * 0.5, d * 3.0 + Vec3::Y * 1.5, Vec3::new(1.0, 0.36, 0.06) * 22_000.0, 0.9, 0.35, 0.0);
                         }
-                        self.smoke(*pos + d * 0.6, d * 3.4 + Vec3::Y * 2.2, Vec4::new(0.09, 0.085, 0.08, 0.75), 0.8, 2.2);
+                        self.smoke(*pos + d * 0.6, d * 3.4 + Vec3::Y * 2.2, Vec4::new(0.13, 0.125, 0.12, 0.60), 0.8, 1.15);
                     }
                 }
                 Event::ShieldBreak { kart } => self.burst(world.karts[*kart].body.pos + Vec3::Y * 0.7, world.karts[*kart].body.vel * 0.6, 30, 5.0, Vec3::new(0.25, 0.7, 1.0) * 60_000.0, 0.035),
@@ -342,11 +342,11 @@ impl Effects {
                     let wheel = contact;
                     let contact = contact - b.vel * dt * (round as f32 + self.rng.f()) / rounds;
                     if grounded && b.slide > 0.35 && !b.off_road && wet < 0.4 && self.rng.chance(0.4 + b.slide * 0.6) {
-                        self.smoke(contact + up * 0.16, b.vel * 0.3 + up * 0.5 + left * s * 0.5, Vec4::new(0.74, 0.74, 0.76, 0.03 + b.slide * 0.09), 0.30, 0.85);
+                        self.smoke(contact + up * 0.16 + back * 0.55, b.vel * 0.3 + up * 0.5 + left * s * 0.5, Vec4::new(0.74, 0.74, 0.76, 0.03 + b.slide * 0.09), 0.30, 0.85);
                     }
                     if grounded && b.off_road && self.rng.chance(pace * 0.8) {
                         let dust = if snow > 0.3 { Vec4::new(0.85, 0.88, 0.94, 0.4) } else { Vec4::new(0.36, 0.29, 0.19, 0.34 * (1.0 - wet * 0.8)) };
-                        self.smoke(contact + up * 0.15, b.vel * 0.3 + up * 1.0, dust, 0.42, 1.25);
+                        self.smoke(contact + up * 0.15 + back * 0.55, b.vel * 0.3 + up * 1.0, dust, 0.42, 1.25);
                     }
                     // Powder thrown up by the wheels, and the grains that fall back
                     if grounded && snow > 0.3 && !sheltered && self.rng.chance(pace * (0.55 + b.slide * 0.6)) {
@@ -360,7 +360,8 @@ impl Effects {
                     }
                     if grounded && (wet > 0.25 || b.puddle > 0.2) && drops > 0 && self.rng.chance(pace * (0.35 + wet * 0.4 + b.puddle)) {
                         let throw = up * (1.4 + b.puddle * 2.2) * pace + left * s * b.puddle * 2.4;
-                        self.smoke(contact + up * 0.34 + back * 0.55, b.vel * 0.42 + throw, Vec4::new(0.72, 0.77, 0.82, 0.05 + wet * 0.07 + b.puddle * 0.3), 0.26 + wet * 0.10, 0.75 + wet * 0.45);
+                        // Born well behind the tyre: on it, the mist would whiten the rubber down to a hard line on the road
+                        self.smoke(contact + up * 0.30 + back * 1.15, b.vel * 0.42 + throw, Vec4::new(0.72, 0.77, 0.82, 0.04 + wet * 0.05 + b.puddle * 0.10), 0.26 + wet * 0.10, 0.75 + wet * 0.45);
                     }
                     // The fan of water torn from the road by the tyre: sheets first, then the drops they break into
                     if grounded && wet > 0.3 && !sheltered && pace > 0.25 {
@@ -476,12 +477,13 @@ pub fn update(
                 // The steam engine: thick puffs thrown up, that the wind then carries off
                 let d = fx.dir();
                 let (seed, k) = (fx.rng.f(), fx.rng.range(0.75, 1.25));
-                let grey = fx.rng.range(0.5, 0.8);
+                // Beyond one: steam in the open sky, that no shadow of the ground reaches
+                let grey = fx.rng.range(1.45, 1.80);
                 fx.emit(Puff { pos: t.translation + d * 0.12, vel: Vec3::new(0.9 * gust, 6.5, 0.5 * gust) + d * 0.7, color: Vec4::new(grey, grey, grey * 1.02, 0.42), size: 0.4, grow: 1.5, age: 0.0, life: 3.6 * k, gravity: -0.25, drag: 1.1, seed, glow: false, stretch: 0.0 });
             } else if away < 190.0 {
                 let d = fx.dir();
                 let (seed, k) = (fx.rng.f(), fx.rng.range(0.8, 1.2));
-                fx.emit(Puff { pos: t.translation + d * 0.06, vel: Vec3::new(0.5 * gust, 1.5, 0.3 * gust) + d * 0.16, color: Vec4::new(0.62, 0.62, 0.64, 0.12), size: 0.26, grow: 0.80, age: 0.0, life: 4.6 * k, gravity: -0.12, drag: 0.16, seed, glow: false, stretch: 0.0 });
+                fx.emit(Puff { pos: t.translation + d * 0.06, vel: Vec3::new(0.5 * gust, 1.5, 0.3 * gust) + d * 0.16, color: Vec4::new(1.28, 1.28, 1.32, 0.12), size: 0.26, grow: 0.80, age: 0.0, life: 4.6 * k, gravity: -0.12, drag: 0.16, seed, glow: false, stretch: 0.0 });
             }
         }
     }

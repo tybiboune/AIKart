@@ -21,6 +21,9 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let rest = 1.0 - c;
     c = 1.0 - 0.5 * (rest + sqrt(rest * rest + 0.0010));
     let l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    c = clamp(mix(vec3(l), c, print.levels.z), vec3(0.0), vec3(1.0));
+    c = mix(vec3(l), c, print.levels.z);
+    // The shade leans to the blue of the sky, and the lights keep their warmth without yellowing the whites
+    let shade = smoothstep(0.52, 0.08, l);
+    c = clamp(c * mix(vec3(0.988, 1.0, 1.030), vec3(0.935, 0.992, 1.105), shade), vec3(0.0), vec3(1.0));
     return vec4(mix(raw.rgb, pow(c, vec3(2.2)), print.levels.w), raw.a);
 }

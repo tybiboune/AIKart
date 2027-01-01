@@ -65,10 +65,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let suv = p.xz * 0.5;
     var asphalt = textureSample(albedo_maps, albedo_sampler, suv, 4u);
     var surface = textureSample(surface_maps, albedo_sampler, suv, 4u);
-    // Bitumen is a warm grey: it answers the blue of the sky instead of doubling it
-    var color = asphalt.rgb * mix(vec3(1.80, 1.75, 1.67), vec3(1.7, 1.74, 1.78), in.color.b) * (0.86 + broad.x * 0.3);
+    // Bitumen is a neutral grey, barely warm: the sun already gilds it, and the sky cools its shade
+    var color = asphalt.rgb * mix(vec3(1.68, 1.70, 1.70), vec3(1.7, 1.74, 1.78), in.color.b) * (0.86 + broad.x * 0.3);
     // Dry and by day the bitumen is a middle grey, never a black ribbon
-    color *= mix(1.0, 1.34, (1.0 - settings.climate.wind.w) * (1.0 - settings.climate.ground.x)) * mix(vec3(1.0), vec3(1.03, 1.0, 0.95), settings.climate.sun.w);
+    color *= mix(1.0, 1.34, (1.0 - settings.climate.wind.w) * (1.0 - settings.climate.ground.x)) * mix(vec3(1.0), vec3(0.90, 0.92, 0.93), settings.climate.sun.w);
     var rough = surface.b;
     // Stones smaller than a pixel sparkle: afar the bitumen is one even matter
     let blend = smoothstep(9.0, 34.0, distance);
@@ -206,7 +206,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // No water stands from the mouth of a tunnel inwards: it would mirror a sky that is not there
     let level = climate.ground.z * (1.0 - cover) * (1.0 - smoothstep(0.0, 0.25, in.color.b));
     // A puddle fills from its deepest point; stones and ribs break its shore
-    let film = smoothstep(0.0, 0.24, depth_map * level * 1.5 - 0.13 - relief * 0.12 - on_kerb * 0.5 + (fine.x - 0.5) * 0.22 + (textureSample(noise_map, noise_sampler, p.xz / 3.7).y - 0.5) * 0.42);
+    let film = smoothstep(-0.03, 0.36, depth_map * level * 1.5 - 0.13 - relief * 0.12 - on_kerb * 0.5 + (fine.x - 0.5) * 0.22 + (textureSample(noise_map, noise_sampler, p.xz / 3.7).y - 0.5) * 0.42);
     color = soak(color, wet, mix(0.95, 0.35, max(paint * wear, on_kerb)));
     rough = mix(rough, mix(0.34, 0.2, 1.0 - relief), wet * 0.85);
     tn = normalize(vec3(tn.xy * (1.0 - wet * 0.45), tn.z));
@@ -296,6 +296,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.reflectance *= 1.0 - deep;
     // A puddle far ahead mirrors the slopes and the houses, never the white of the sky alone
     pbr_input.material.reflectance *= 1.0 - 0.45 * film * smoothstep(12.0, 45.0, distance) * (1.0 - climate.wind.w);
+    // Its water is dark before it is a mirror: seen from above, the bitumen shows through
+    pbr_input.material.reflectance *= 1.0 - 0.40 * film * (1.0 - climate.wind.w) * saturate(dot(normalize(view.world_position - p), vec3(0.0, 1.0, 0.0)) * 3.0);
+    // and by night the even light of the engine's sky would make it a white stain
+    pbr_input.material.reflectance *= 1.0 - 0.86 * film * climate.wind.w;
     pbr_input.material.emissive = vec4((color * ao * 84.0 + 0.30) * settings.bounce.rgb * deep * view.exposure, 0.0);
     pbr_input.N = normalize(mix(vec3(n.x + tn.x, n.y * tn.z, n.z + tn.y), crystal.xyz, crystal.w));
 

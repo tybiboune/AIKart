@@ -16,7 +16,9 @@ const LONG: f32 = 0.95;
 /// Cells on the side of a piece
 const PIECE: usize = 12;
 /// The skin stops this far from the road
-const REACH: f32 = 62.0;
+const REACH: f32 = 78.0;
+/// The cliffs above the sea show from much further, across the bay
+const BAY: f32 = 240.0;
 
 fn hash(p: IVec3, seed: u32) -> Vec3 {
     let mut h = (p.x as u32).wrapping_mul(0x8da6_b343) ^ (p.y as u32).wrapping_mul(0xd816_3841) ^ (p.z as u32).wrapping_mul(0xcb1a_b31f) ^ seed.wrapping_mul(0x9e37_79b9);
@@ -78,13 +80,16 @@ pub fn cliffs(track: &Track, terrain: &Terrain, winter: bool) -> Vec<Shape> {
     let bare = |ix: usize, iz: usize| -> f32 {
         let i = iz * row + ix;
         let d = terrain.distance[i];
-        if d > REACH || d < near {
+        if d > BAY || d < near {
             return 0.0;
         }
         let steep = 1.0 - terrain.normal_at_vertex(ix, iz).y;
+        if d > REACH && steep < 0.14 {
+            return 0.0;
+        }
         // Away from the roads that are cut into the rock, only what stands beside the road
         let (x, z) = (ix as f32 * GROUND_CELL - side, iz as f32 * GROUND_CELL - side);
-        let reach = if d > 30.0 && track.cliff(track.closest(x, z).0).0 <= 0.0 { 40.0 } else { REACH };
+        let reach = if d > 30.0 && track.land.as_ref().is_some_and(|l| l.sea_wall(x, z) > 0.2) { BAY } else if d > REACH { return 0.0 } else if d > 30.0 && track.cliff(track.closest(x, z).0).0 <= 0.0 { 40.0 } else { REACH };
         smoothstep(0.3, 0.7, terrain.splat[i].w) * smoothstep(0.14, 0.3, steep) * smoothstep(reach, reach - 12.0, d)
     };
     let count = terrain.segments / PIECE;
@@ -159,18 +164,27 @@ pub fn cliffs(track: &Track, terrain: &Terrain, winter: bool) -> Vec<Shape> {
                 }
             }
             // On a steep wall the points of the grid stand far apart: the long edges get one more in their middle,
-            // a true point of the rock, or the blocks would show the triangles they are cut from
+            // a true point of the rock, or the blocks would show the triangles they are cut from. The halves that are
+            // still long are cut again. Only the edge decides, so that both of its triangles agree.
+            // Places are counted in quarters of a cell.
+            type Corner = ((usize, usize), u32);
             let mut middles: HashMap<(usize, usize), Option<u32>> = HashMap::default();
-            let mut middle = |s: &mut Shape, i: (usize, usize), j: (usize, usize)| -> Option<u32> {
-                *middles.entry((i.0 + j.0, i.1 + j.1)).or_insert_with(|| {
-                    if winter || g(i.0 + 1, i.1 + 1).0.distance_squared(g(j.0 + 1, j.1 + 1).0) < LONG * LONG {
+            let mut middle = |s: &mut Shape, i: Corner, j: Corner| -> Option<Corner> {
+                let at = ((i.0 .0 + j.0 .0) / 2, (i.0 .1 + j.0 .1) / 2);
+                // Two places next to each other have nothing between them
+                if (i.0 .0 + j.0 .0) % 2 + (i.0 .1 + j.0 .1) % 2 > 0 {
+                    return None;
+                }
+                let id = *middles.entry(at).or_insert_with(|| {
+                    if winter || s.vertices[i.1 as usize].pos.distance_squared(s.vertices[j.1 as usize].pos) < LONG * LONG {
                         return None;
                     }
-                    let (a, b) = ((i.0 + j.0) as f32 * 0.5, (i.1 + j.1) as f32 * 0.5);
+                    let (a, b) = (at.0 as f32 * 0.25, at.1 as f32 * 0.25);
                     let (p, _, dark) = point(a, b);
-                    let n = (point(a, b + 0.5).0 - point(a, b - 0.5).0).cross(point(a + 0.5, b).0 - point(a - 0.5, b).0).normalize_or(Vec3::Y);
+                    let n = (point(a, b + 0.35).0 - point(a, b - 0.35).0).cross(point(a + 0.35, b).0 - point(a - 0.35, b).0).normalize_or(Vec3::Y);
                     Some(dress(s, p, n, dark))
-                })
+                });
+                id.map(|id| (at, id))
             };
             let line = fine as u32 + 1;
             for b in 0..fine {
@@ -182,32 +196,23 @@ pub fn cliffs(track: &Track, terrain: &Terrain, winter: bool) -> Vec<Shape> {
                     let i = b as u32 * line + a as u32;
                     // The shorter diagonal keeps the edges of the blocks sharp
                     let (p, q, r, t) = (g(a + 1, b + 1).0, g(a + 2, b + 1).0, g(a + 1, b + 2).0, g(a + 2, b + 2).0);
-                    let c = [(a, b), (a + 1, b), (a, b + 1), (a + 1, b + 1)];
+                    let c = [(a * 4, b * 4), (a * 4 + 4, b * 4), (a * 4, b * 4 + 4), (a * 4 + 4, b * 4 + 4)];
                     let id = [i, i + 1, i + line, i + line + 1];
                     let halves = if p.distance_squared(t) < q.distance_squared(r) { [[0, 2, 3], [0, 3, 1]] } else { [[0, 2, 1], [1, 2, 3]] };
-                    for k in halves {
-                        let m = [0, 1, 2].map(|e| middle(&mut s, c[k[e]], c[k[(e + 1) % 3]]));
-                        let v = k.map(|e| id[e]);
+                    let mut todo: Vec<[Corner; 3]> = halves.iter().map(|k| k.map(|e| (c[e], id[e]))).collect();
+                    while let Some(v) = todo.pop() {
+                        let m = [0, 1, 2].map(|e| middle(&mut s, v[e], v[(e + 1) % 3]));
                         match m {
-                            [None, None, None] => s.triangle(v[0], v[1], v[2]),
-                            [Some(x), Some(y), Some(z)] => {
-                                s.triangle(v[0], x, z);
-                                s.triangle(x, v[1], y);
-                                s.triangle(z, y, v[2]);
-                                s.triangle(x, y, z);
-                            }
+                            [None, None, None] => s.triangle(v[0].1, v[1].1, v[2].1),
+                            [Some(x), Some(y), Some(z)] => todo.extend([[v[0], x, z], [x, v[1], y], [z, y, v[2]], [x, y, z]]),
                             _ => {
                                 // Turned so that the first edge is cut, and the last one is whole
                                 let e = (0..3).find(|&e| m[e].is_some() && m[(e + 2) % 3].is_none()).unwrap_or(0);
                                 let (v0, v1, v2) = (v[e], v[(e + 1) % 3], v[(e + 2) % 3]);
                                 let Some(x) = m[e] else { continue };
-                                if let Some(y) = m[(e + 1) % 3] {
-                                    s.triangle(x, v1, y);
-                                    s.triangle(v0, x, y);
-                                    s.triangle(v0, y, v2);
-                                } else {
-                                    s.triangle(v0, x, v2);
-                                    s.triangle(x, v1, v2);
+                                match m[(e + 1) % 3] {
+                                    Some(y) => todo.extend([[x, v1, y], [v0, x, y], [v0, y, v2]]),
+                                    None => todo.extend([[v0, x, v2], [x, v1, v2]]),
                                 }
                             }
                         }

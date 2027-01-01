@@ -293,13 +293,14 @@ pub fn fly(time: Res<Time>, climate: Res<super::WorldClimate>, camera: Single<&G
     let wind = climate.0.wind;
     let middle = eye + camera.forward() * 15.0;
     for (leaf, mut at, mut seen) in &mut leaves {
-        *seen = if covered { Visibility::Hidden } else { Visibility::Inherited };
         let a = leaf.seed * TAU;
         let sway = Vec3::new((t * 1.3 + a).sin() * 0.7, (t * 2.1 + a * 2.0).sin() * 0.25, (t * 1.1 + a * 3.0).cos() * 0.7);
         let path = leaf.place * BOX + Vec3::new(wind.x * 1.1, -(0.75 + leaf.seed * 0.5), wind.y * 1.1) * t + sway;
         // The box is endless: what leaves by one side comes back by the other
         let low = middle - Vec3::new(BOX.x / 2.0, 3.0, BOX.z / 2.0);
         at.translation = low + Vec3::new((path.x - low.x).rem_euclid(BOX.x), (path.y - low.y).rem_euclid(BOX.y), (path.z - low.z).rem_euclid(BOX.z));
+        // One that flies past the eye would be a dark rag across the picture
+        *seen = if covered || at.translation.distance_squared(eye) < 9.0 { Visibility::Hidden } else { Visibility::Inherited };
         at.rotation = Quat::from_euler(EulerRot::YXZ, a + t * (0.6 + leaf.seed), t * (1.7 + leaf.seed * 2.0) + a, (t * 1.9 + a).sin() * 0.8);
     }
 }

@@ -7,6 +7,7 @@ import bevy_pbr::render::{pbr_types, pbr_functions};
 import bevy_pbr::render::forward_io::{VertexOutput, FragmentOutput};
 import bevy_pbr::render::view_transformations::depth_ndc_to_view_z;
 import bevy_pbr::render::mesh_bindings::mesh;
+import bevy_pbr::render::mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT;
 @if(DEPTH_PREPASS)
 import bevy_pbr::prepass::utils::prepass_depth;
 
@@ -70,6 +71,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     var pbr_input = pbr_types::pbr_input_new();
     pbr_input.flags = mesh[in.instance_index].flags;
+    // What leaves a chimney is given twice as bright: it rises in the sun, above all that casts a shadow
+    let aloft = in.color.g > 1.05;
+    if aloft { pbr_input.flags &= ~MESH_FLAGS_SHADOW_RECEIVER_BIT; }
     pbr_input.frag_coord = in.position;
     pbr_input.world_position = in.world_position;
     pbr_input.is_orthographic = false;
@@ -81,7 +85,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let bulge = normalize(right * q.x - up * q.y + pbr_input.V * 0.7 + vec3(n.z - 0.5, n.y - 0.5, n.x - 0.5));
     pbr_input.N = normalize(bulge + sun * 0.9);
     pbr_input.world_normal = pbr_input.N;
-    pbr_input.material.base_color = vec4(in.color.rgb, alpha);
+    pbr_input.material.base_color = vec4(in.color.rgb * select(1.0, 0.5, aloft), alpha);
     pbr_input.material.perceptual_roughness = 1.0;
     pbr_input.material.reflectance = vec3(0.0);
     pbr_input.material.flags = pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_BLEND | pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
