@@ -65,6 +65,42 @@ fn sample_layer(layer: u32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, pick: f
     return out;
 }
 
+fn hash33(p: vec3<f32>) -> vec3<f32> {
+    var q = fract(p * vec3(0.1031, 0.1030, 0.0973));
+    q += dot(q, q.yxz + 33.33);
+    return fract((q.xxy + q.yxx) * q.zyx);
+}
+
+struct Chip {
+    /// Three numbers that belong to the block
+    own: vec3<f32>,
+    /// Distance to the next block, in sizes of a block
+    edge: f32,
+}
+
+/// The block of broken stone that holds a point
+fn chisel(p: vec3<f32>) -> Chip {
+    let base = floor(p - 0.5);
+    var first = 9.0;
+    var second = 9.0;
+    var out: Chip;
+    for (var k = 0u; k < 8u; k++) {
+        let c = base + vec3(f32(k & 1u), f32((k >> 1u) & 1u), f32(k >> 2u));
+        let h = hash33(c);
+        let to = abs(c + 0.5 + (h - 0.5) * 0.62 - p);
+        let d = length(to) * 0.22 + max(to.x, max(to.y, to.z)) * 0.78;
+        if d < first {
+            second = first;
+            first = d;
+            out.own = h;
+        } else if d < second {
+            second = d;
+        }
+    }
+    out.edge = second - first;
+    return out;
+}
+
 struct Distant {
     color: vec3<f32>,
     normal: vec3<f32>,
@@ -150,7 +186,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let share = pow(an, vec3(6.0)) * vec3(1.0, 0.65, 1.0);
     let border = textureSample(noise_map, noise_sampler, p.xz / 5.3 + p.y * vec2(0.151, 0.107));
     let scatter = fract(52.9829189 * fract(dot(in.position.xy, vec2(0.06711056, 0.00583715))) + f32(globals.frame_count % 32u) * 0.61803399);
-    let draw = saturate(smoothstep(0.28, 0.72, border.x * 0.6 + border.y * 0.4) + (scatter - 0.5) * 0.09) * 0.999 * (share.x + share.y + share.z);
+    let draw = saturate(smoothstep(0.28, 0.72, border.x * 0.6 + border.y * 0.4) + (scatter - 0.5) * 0.02) * 0.999 * (share.x + share.y + share.z);
     var uv = p.xz;
     var side = 0u;
     if draw > share.y {
@@ -269,7 +305,28 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let wander = (fine.x - 0.5) * 0.06;
         let crack = max(smoothstep(0.022, 0.005, abs(joint - 0.5 + wander)), 0.6 * smoothstep(0.016, 0.004, abs(split - 0.5 + wander)) * smoothstep(60.0, 20.0, distance));
         let much = smoothstep(0.35, 0.75, raw.w) * smoothstep(140.0, 70.0, distance);
-        color = vec4(color.rgb * mix(1.0, mix(0.80, 1.16, smoothstep(0.34, 0.66, tone)) * (1.0 - 0.58 * crack), much), color.a);
+        color = vec4(color.rgb * mix(1.0, mix(0.80, 1.16, smoothstep(0.34, 0.66, tone)) * (1.0 - 0.22 * crack), much), color.a);
+    }
+
+    // Frost split the stone in blocks with flat faces: each one turns its own way in the light, and dark joints part them
+    var hewn = vec3(0.0);
+    let stony = settings.layers.w == 3u || settings.layers.w == 17u || settings.layers.w == 12u || settings.layers.w == 19u;
+    if stony && raw.w > 0.3 && distance < 170.0 {
+        let much = smoothstep(0.30, 0.70, raw.w) * smoothstep(170.0, 80.0, distance);
+        let near = smoothstep(46.0, 16.0, distance);
+        let q = vec3(p.x * 0.94 + p.y * 0.16, p.y, p.z * 0.96 - p.y * 0.12) + (fine.xyz - 0.5) * 0.4;
+        let large = chisel(q / vec3(1.55, 1.95, 1.55));
+        hewn = (large.own - 0.5) * 1.15 * much;
+        var dark = 0.48 * smoothstep(0.060, 0.010, large.edge) * smoothstep(0.34, 0.56, fine.w * 0.5 + large.own.y * 0.5);
+        var tone = mix(0.82, 1.15, large.own.x);
+        if near > 0.0 {
+            let small = chisel(q / vec3(0.50, 0.62, 0.50) + 7.3);
+            hewn += (small.own - 0.5) * 0.72 * much * near;
+            dark = max(dark, 0.30 * near * smoothstep(0.085, 0.015, small.edge));
+            tone *= mix(1.0, mix(0.90, 1.09, small.own.y), near);
+        }
+        color = vec4(color.rgb * mix(1.0, tone * (1.0 - dark), much), color.a);
+        surface.a *= 1.0 - dark * 0.7 * much;
     }
 
     // Under the trees: dead leaves, moss, twigs. Its share is what the colours have beyond one.
@@ -423,6 +480,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         world_n = normalize(vec3(m.x + tn.x, m.y + tn.y, m.z * tn.z));
     }
 
+    world_n = normalize(world_n + hewn * (1.0 - snow));
     world_n = normalize(mix(world_n, crystal.xyz, crystal.w));
     rough = mix(rough, 0.16, crystal.w);
 

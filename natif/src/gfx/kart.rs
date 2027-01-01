@@ -368,10 +368,10 @@ fn wheel_shapes(radius: f32, width: f32, knobbly: bool) -> (Shape, Shape, Shape,
     if knobbly {
         profile.extend([(-h * 0.3, r), (h * 0.3, r)]);
     } else {
-        // Nearly slick: thin lines around the tread
-        for c in [-0.50f32, -0.17, 0.17, 0.50] {
-            let (a, b) = (h * (c - 0.026), h * (c + 0.026));
-            profile.extend([(a - 0.003, r), (a, r - 0.008), (b, r - 0.008), (b + 0.003, r)]);
+        // Nearly slick: channels around the tread
+        for c in [-0.46f32, 0.0, 0.46] {
+            let (a, b) = (h * (c - 0.050), h * (c + 0.050));
+            profile.extend([(a - 0.003, r), (a, r - 0.010), (b, r - 0.010), (b + 0.003, r)]);
         }
     }
     profile.extend([(h * 0.76, r * 0.99), (h * 0.9, r * 0.955), (h, rim + (r - rim) * 0.62), (h * 0.97, rim + (r - rim) * 0.35), (h * 0.8, rim)]);
@@ -386,6 +386,22 @@ fn wheel_shapes(radius: f32, width: f32, knobbly: bool) -> (Shape, Shape, Shape,
         }
     }
     if !knobbly {
+        // The walls of the channels are thinner than a pixel: lit on their own they would sparkle as dashes
+        for p in tyre.vertices.iter_mut().filter(|p| p.pos.x.abs() < h * 0.60) {
+            let out = p.pos.with_x(0.0);
+            p.normal = out.normalize_or(Vec3::Y);
+            if out.length() < r - 0.005 {
+                p.color *= Vec4::new(0.22, 0.22, 0.22, 1.0);
+            }
+        }
+        // Slanting cuts between the channels and the shoulders
+        for i in 0..26 {
+            for side in [-1.0f32, 1.0] {
+                let a = (i as f32 + if side > 0.0 { 0.5 } else { 0.0 }) / 26.0 * TAU;
+                let cut = block((h * 0.34, 0.006, 0.011), 0.001).tinted(Vec4::new(0.20, 0.20, 0.20, 1.0)).moved(Transform::from_xyz(side * h * 0.25, r * 0.9975, 0.0).with_rotation(Quat::from_rotation_y(side * 0.5)));
+                tyre.add(&cut, Transform::from_rotation(Quat::from_rotation_x(a)));
+            }
+        }
         // A raised line of moulded marks on the sidewall
         for i in 0..44 {
             for side in [-1.0f32, 1.0] {
@@ -1152,7 +1168,7 @@ pub fn pose(
         // In a tunnel the same lamp would burn white
         let eased = if race.world.track.in_tunnel(karts[lamp.0].body.t) { 0.17 } else { 0.42 };
         if let Some(m) = materials.get_mut(&material.0) {
-            let glow = eased * if on { 4_200.0 } else { 150.0 + daylight.night * 1_210.0 } * if daylight.night > 0.5 { 0.0044 } else { 1.0 };
+            let glow = eased * if on { 1_900.0 } else { 150.0 + daylight.night * 850.0 } * if daylight.night > 0.5 { 0.0030 } else { 1.0 };
             // Pure red: any more of the others and the glass turns pink where it is brightest
             let wanted = LinearRgba::rgb(glow, glow * 0.006, glow * 0.002);
             if m.emissive != wanted {

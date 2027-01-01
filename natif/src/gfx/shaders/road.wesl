@@ -331,7 +331,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             sum += glint(p, ground, eye, r, settings.glints[i * 2], light.rgb);
         }
         // The night sky, deep blue, in what lies flat
-        let sky = vec3(0.10, 0.20, 0.62) * climate.wind.w * (0.16 + 0.84 * pow(1.0 - saturate(dot(ground, eye)), 4.0)) * mix(0.16, 0.62, max(film * 0.75, patches * 0.6)) * 2.4;
+        let sky = vec3(0.13, 0.19, 0.74) * climate.wind.w * (0.40 + 0.84 * pow(1.0 - saturate(dot(ground, eye)), 4.0)) * mix(0.16, 0.62, max(film * 0.75, patches * 0.6)) * 3.2;
         // Bright enough to glow, never enough to burn a hole in the picture
         // and what is brightest goes pale rather than turning into a flat patch of orange
         let most = max(sum.r, max(sum.g, sum.b));

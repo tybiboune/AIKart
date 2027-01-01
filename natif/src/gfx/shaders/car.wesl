@@ -181,14 +181,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             grime = smoothstep(0.38, 0.66, spray.x * 0.6 + spray.y * 0.4 + 0.24 * smoothstep(0.62, 0.20, place.y)) * smoothstep(0.95, 0.30, place.y) * 0.42 * (1.0 - climate.ground.y);
         }
         // Several coats deep: the colour gets purer, not paler
-        let rich = mix(pow(tint, vec3(1.15)), vec3(0.150, 0.118, 0.085), grime);
+        // A hot red leans to crimson, never to orange
+        let hot = smoothstep(0.45, 0.85, (tint.r - max(tint.g, tint.b)) / max(tint.r, 0.01));
+        let pigment = pow(tint, vec3(1.15)) * mix(vec3(1.0), vec3(0.94, 0.30, 0.95), hot);
+        let rich = mix(pigment, vec3(0.150, 0.118, 0.085), grime);
         // Pigment, flakes of metal under it that shine in the direction of the light, and the lacquer over both
         // In winter the splashes are snow, and some of it holds on what looks up
         var powder = saturate(((1.0 - clean) * 1.4 + 0.45 * smoothstep(0.82, 0.99, n.y)) * smoothstep(0.35, 0.8, climate.ground.y));
         // in crusts with clean lacquer between them, never a veil that would turn red to pink
         let crust = textureSampleLevel(noise_map, noise_sampler, place * 1.7 + n.xz * 0.21, 0.0);
         powder = smoothstep(0.30, 0.42, powder * (0.45 + crust.x * 0.9)) * 0.92;
-        pbr_input.material.base_color = vec4(mix(rich * mix(0.48, 0.82, smoothstep(-0.5, 0.7, n.y)), vec3(0.78, 0.83, 0.90), powder), 1.0);
+        pbr_input.material.base_color = vec4(mix(rich * mix(0.34, 0.92, smoothstep(-0.5, 0.8, n.y)), vec3(0.78, 0.83, 0.90), powder), 1.0);
         pbr_input.material.metallic = 0.0;
         // Rough enough for the reflections of the screen to leave it alone: they would tear on its edges
         pbr_input.material.perceptual_roughness = mix(0.74, 0.56, clean);
@@ -198,7 +201,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.material.base_color *= vec4(vec3(1.0 + 0.16 * pale), 1.0);
         let flakes = mix(1.0, 0.34, pale) * rich * (world(normalize(mix(r, n, 0.35)), p, 1.0) * 0.16 + ceiling * show.x * 0.24 + strip * show.y * 0.30) * clean;
         // The lacquer is a clean mirror laid over the pigment: the line of the trees and the clouds run along it
-        let coat = (world(r, p, 0.10) * (0.105 + 0.74 * pow(slant, 3.2)) * mix(0.12, 1.0, clean) + strip * show.y * show.y * 0.19 * clean + spark * 0.30 * clean) * (1.0 - grime * 1.6);
+        let coat = (world(r, p, 0.07) * (0.135 + 0.80 * pow(slant, 2.8)) * mix(0.12, 1.0, clean) + strip * show.y * show.y * mix(0.27, 0.42, pale) * clean + spark * 0.30 * clean) * (1.0 - grime * 1.6);
         glow = ((flakes + coat) * (1.0 + edge * 0.7) + rich * (lift + wash + under * 0.45) + rim * mix(vec3(1.0), 0.25 + rich * 1.2, night)) * (1.0 - powder) * (1.0 - gap * 0.9);
         pbr_input.material.base_color *= vec4(vec3(1.0 - gap * 0.88), 1.0);
     } else if settings.options.x < 1.5 {
@@ -236,7 +239,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.material.metallic = 0.0;
         pbr_input.material.perceptual_roughness = 0.72;
         pbr_input.material.reflectance = vec3(0.24);
-        glow = (tint * 1.1 + 0.006) * (lift * 1.6 + under * mix(1.0, 0.55, black)) + (tint * 1.5 + 0.022) * wash + spark * 0.018 + world(r, p, 1.0) * (0.009 + 0.060 * pow(slant, 3.0)) + (ceiling * show.x + strip * show.y) * 0.025 + rim * 0.34;
+        glow = (tint * 1.1 + 0.006) * (lift * 1.6 + under * mix(1.0, 0.55, black)) + (tint * 1.5 + 0.022) * wash + spark * 0.018 + world(r, p, 0.55) * (0.014 + 0.115 * pow(slant, 2.6)) + (ceiling * show.x + strip * show.y) * 0.025 + rim * 0.34;
     } else {
         // Struck gold: polished reliefs, duller hollows
         pbr_input.material.base_color = vec4(vec3(1.0, 0.56, 0.10) * tint * 0.42, 1.0);

@@ -870,9 +870,12 @@ pub fn pavement(track: &Track) -> Vec<Shape> {
                     let tall = 2.6;
                     let turn = Quat::from_mat3(&Mat3::from_cols(f.left, f.heading.cross(f.left), f.heading));
                     let foot = track.road_point(at, (half + edge + 0.20) * side) + Vec3::Y * (0.72 - sunk);
+                    // Outside a bend the stones are longer, or daylight shows between them
+                    let beside = |d: f32| track.road_point(wrap(at + d / track.length), (half + edge + 0.20) * side).xz();
+                    let long = beside(0.475).distance(beside(-0.475)) + 0.06;
                     let first = s.vertices.len();
-                    s.block(Vec3::new(0.40, tall, 1.0), Transform::from_translation(foot - Vec3::Y * tall / 2.0).with_rotation(turn), wall);
-                    s.block(Vec3::new(0.52, 0.10, 1.0), Transform::from_translation(foot + Vec3::Y * 0.05).with_rotation(turn), hex(0xd8d0c0, DRESSED));
+                    s.block(Vec3::new(0.40, tall, long), Transform::from_translation(foot - Vec3::Y * tall / 2.0).with_rotation(turn), wall);
+                    s.block(Vec3::new(0.52, 0.10, long), Transform::from_translation(foot + Vec3::Y * 0.05).with_rotation(turn), hex(0xd8d0c0, DRESSED));
                     let ahead = track.road_point(wrap(at + 0.5 / track.length), half * side).y - track.road_point(wrap(at - 0.5 / track.length), half * side).y;
                     for v in &mut s.vertices[first..] {
                         v.pos.y += (v.pos - foot).dot(f.heading) * (ahead - dir * (fall(d + 0.5) - fall(d - 0.5)));

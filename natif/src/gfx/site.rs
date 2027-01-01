@@ -222,7 +222,7 @@ impl Site {
         }
         // A race by night is lit from end to end: pools of gold from one bend to the next, even in the woods
         if race.daylight.night > 0.5 && !track.arena {
-            let count = (track.length / 34.0) as usize;
+            let count = (track.length / 25.0) as usize;
             for k in 0..count {
                 let t = k as f32 / count as f32;
                 let side = if k % 2 == 0 { 1.0f32 } else { -1.0 };
@@ -232,7 +232,7 @@ impl Site {
                     let u = aikart_sim::track::wrap(t + d / track.length);
                     track.walled(u) || track.in_tunnel(u) || track.on_bridge(u) || track.street_level(u) > 0.0
                 });
-                if closed || t * track.length < 14.0 || site.lamps.iter().any(|l| l.translation.distance(foot) < 24.0) {
+                if closed || t * track.length < 14.0 || site.lamps.iter().any(|l| l.translation.distance(foot) < 18.0) {
                     continue;
                 }
                 let to_road = track.frame(t).left * -side;

@@ -27,7 +27,7 @@ pub struct Lens {
     drops: [Vec4; DROPS],
     /// x: where the trail starts, y: seed, z: 0 fresh flake .. 1 water, w: slant of the path
     tails: [Vec4; DROPS],
-    /// x: contrast of the print, y: how far the deepest shadows stay open
+    /// x: contrast of the print, y: how far the deepest shadows stay open, z: colour left in the shade, w: speed
     grade: Vec4,
 }
 impl Default for Lens {
@@ -252,7 +252,7 @@ pub fn update(
         glass.beads *= dry;
         glass.drops.iter_mut().for_each(|d| d.radius *= dry);
     }
-    let mut next = Lens { state: Vec4::new(rain, snow, glass.beads, time.elapsed_secs()), grade, ..default() };
+    let mut next = Lens { state: Vec4::new(rain, snow, glass.beads, time.elapsed_secs()), grade: grade.with_w(((pace - 0.40) / 0.55).clamp(0.0, 1.0)), ..default() };
     for (i, d) in glass.drops.iter().take(DROPS).enumerate() {
         // It spreads as it lands
         let born = smoothstep(0.0, 0.07, d.age);

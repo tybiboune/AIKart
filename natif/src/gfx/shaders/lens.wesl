@@ -58,6 +58,19 @@ fn crisp(uv: vec2<f32>) -> vec3<f32> {
     let strength = 0.30 * (1.0 - smoothstep(vec3(0.35), vec3(0.85), range));
     return clamp(c + (c - (a + b + d + e) * 0.25) * strength * 2.0, low * 0.92, high * 1.08);
 }
+/// Speed: the ground close to the wheels and the edges of the view run towards the eye. The race itself stays sharp
+fn rush(uv: vec2<f32>, still: vec3<f32>) -> vec3<f32> {
+    let aside = abs(uv.x - 0.5);
+    let low = smoothstep(0.58, 0.98, uv.y) * smoothstep(0.19, 0.38, aside);
+    let edge = 0.28 * smoothstep(0.38, 0.5, aside) * smoothstep(0.25, 0.60, uv.y);
+    let much = lens.grade.w * max(low, edge);
+    if much < 0.02 { return still; }
+    let run = (uv - vec2(0.5, 0.40)) * 0.060 * much;
+    let start = hash21(uv * 913.0) * 0.6;
+    var sum = vec3(0.0);
+    for (var k = 0; k < 12; k++) { sum += scene(uv - run * ((f32(k) + start) / 12.0)); }
+    return mix(still, sum / 12.0, saturate(much * 5.0));
+}
 /// What a drop shows: the scene through thick water, never sharper than the picture itself
 fn watery(uv: vec2<f32>, reach: f32) -> vec3<f32> {
     let aspect = vec2<f32>(textureDimensions(screen));
@@ -104,7 +117,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let aspect = size.x / size.y;
     let beads = lens.state.z;
     if beads < 0.004 && lens.drops[0].z <= 0.0 {
-        return vec4(develop(crisp(uv)), 1.0);
+        return vec4(develop(rush(uv, crisp(uv))), 1.0);
     }
     let time = lens.state.w;
     let p = vec2(uv.x * aspect, uv.y);
@@ -181,7 +194,8 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     }
 
     // Between the drops the wet glass is slightly blurred; a trail wipes it clean
-    var color = crisp(uv + vec2(slide.x / aspect, slide.y));
+    let bent = uv + vec2(slide.x / aspect, slide.y);
+    var color = rush(bent, crisp(bent));
     let soft = beads * (1.0 - wiped) * (0.35 + 0.65 * middle);
     if soft > 0.02 {
         var sum = color;

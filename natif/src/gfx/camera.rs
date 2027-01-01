@@ -111,7 +111,7 @@ pub fn spawn(mut commands: Commands, script: Res<crate::capture::Script>, canvas
         ),
         (
             TemporalAntiAliasing::default(),
-            MotionBlur { shutter_angle: 0.014, samples: 7 },
+            MotionBlur { shutter_angle: 0.018, samples: 7 },
             Bloom { intensity: 0.12, ..Bloom::NATURAL },
             Tonemapping::AgX,
             DebandDither::Enabled,
@@ -283,9 +283,10 @@ pub fn chase(
     if let Some(mirrors) = mirrors {
         let wet = world.weather.wet;
         mirrors.max_perceptual_roughness = lerp(0.16, 0.38, wet)..lerp(0.24, 0.5, wet);
-        // By night the lamps are drawn in the road by its own shader: what is left to mirror is dim
-        mirrors.linear_steps = if daylight.night > 0.5 { 16 } else { 32 };
-        mirrors.bisection_steps = if daylight.night > 0.5 { 4 } else { 6 };
+        // By night the lamps are drawn in the road by its own shader: what the screen could add is dim, and speckled
+        if daylight.night > 0.5 {
+            mirrors.max_perceptual_roughness = 0.04..0.07;
+        }
     }
     grading.global.post_saturation = look.saturation * lerp(1.0, 0.86, daylight.night);
     grading.global.temperature = look.warmth * (1.0 - daylight.night);

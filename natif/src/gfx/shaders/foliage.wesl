@@ -160,7 +160,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     var pad = 0.0;
     if settings.tint.w < -0.5 { pad = cushion(in.uv, in.color.b) * settings.climate.ground.y; }
-    if settings.tint.w < 0.5 && texel.a < 0.5 && pad < 0.5 { discard; }
+    // The smaller versions of the picture lose the tips of the leaves: the crown would turn to lace with the distance
+    if settings.tint.w < 0.5 && texel.a < mix(0.5, 0.30, smoothstep(12.0, 60.0, off) * step(settings.tint.w, 0.35)) && pad < 0.5 { discard; }
 
 @if(PREPASS_PIPELINE && !DEFERRED_PREPASS) {
     var out: FragmentOutput;

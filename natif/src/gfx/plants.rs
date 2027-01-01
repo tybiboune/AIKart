@@ -191,7 +191,7 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
                     let scatter = Vec3::new(rng.centered(), rng.centered() * 0.7, rng.centered());
                     let at = on + scatter * crown_radius * 0.27;
                     let dir = out * 0.8 + Vec3::new(rng.centered(), 0.35 + if birch { -0.5 } else { 0.0 }, rng.centered());
-                    let size = height * if birch { 0.172 } else { 0.165 } * rng.range(0.8, 1.2) * scale;
+                    let size = height * if birch { 0.198 } else { 0.165 } * rng.range(0.8, 1.2) * scale;
                     tuft(&mut leaves, at - dir.normalize() * size * 0.35, dir, size, foliage_cell(cell), (crown, crown_radius), Some(cushion), &mut rng, cards);
                 }
             }
