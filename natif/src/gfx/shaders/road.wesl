@@ -261,7 +261,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         var depth = 0.66 - ruts * (0.42 + 0.30 * streak.x) - (fibre.x - 0.5) * 0.75 - (streak.z - 0.5) * 0.35 + (fine.x - 0.5) * 0.3 + side * 0.55 - night * 0.25 * (1.0 - side);
         depth += (grain.z - 0.5) * 0.30 - (relief - 0.5) * 0.30;
         // The kerbs show in pieces between the patches of snow
-        let patch_ = 0.20 + (fine.y - 0.5) * 1.5 + (grain.x - 0.5) * 0.8 + smoothstep(kerb * 0.45, 0.0, edge) * 0.5 - (grain.z - 0.5) * 0.4;
+        let patch_ = 0.33 + (fine.y - 0.5) * 1.5 + (grain.x - 0.5) * 0.8 + smoothstep(kerb * 0.45, 0.0, edge) * 0.5 - (grain.z - 0.5) * 0.4;
         depth = mix(depth, patch_, on_kerb);
         let held = smoothstep(0.34, 0.54, depth * (0.25 + 0.75 * snow_level) + (snow_level - 1.0) * 0.2);
 
@@ -272,7 +272,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Thin rolled snow lets the grey of the road through
         let clean = max(side, on_kerb);
         let rolled = packed.rgb * mix(vec3(0.585, 0.595, 0.625), vec3(1.02), smoothstep(0.42, 0.95, depth));
-        let white = mix(rolled, fresh.rgb, clean);
+        // The wind has combed the fresh snow: low ridges, blue in their hollows
+        let ridge = textureSample(noise_map, noise_sampler, vec2(across * 0.16 + along * 0.05, along * 0.021 - across * 0.03)).x * 0.65 + textureSample(noise_map, noise_sampler, vec2(across * 0.52, along * 0.09)).y * 0.35;
+        let white = mix(rolled, fresh.rgb * mix(vec3(0.66, 0.74, 0.87), vec3(0.96), smoothstep(0.34, 0.62, ridge)), clean);
         // Bitumen under a film of ice and slush
         let bare = mix(color * 0.85, vec3(0.20, 0.215, 0.235), (0.30 + 0.3 * fibre.y) * (1.0 - on_kerb) * snow_level) * (1.0 - 0.55 * night * (1.0 - on_kerb));
         color = mix(mix(color, bare, snow_level), white, held);
@@ -307,6 +309,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // nor may the moon be the only light in the water: the shadow of a kart would be a black hole in it
     pbr_input.material.reflectance *= 1.0 - 0.62 * wet * climate.wind.w;
     pbr_input.material.emissive = vec4((color * ao * 165.0 + 0.30) * settings.bounce.rgb * deep * view.exposure, 0.0);
+    // By a fine day the whole blue sky lights the road: its shade is cool and readable, never a black hole
+    pbr_input.material.emissive += vec4(color * ao * vec3(0.66, 0.86, 1.16) * 4600.0 * climate.sun.w * (1.0 - climate.wind.w) * (1.0 - deep) * view.exposure, 0.0);
     pbr_input.N = normalize(mix(vec3(n.x + tn.x, n.y * tn.z, n.z + tn.y), crystal.xyz, crystal.w));
 
     // The lamps in the wet road: broken streaks on the grain of the asphalt, clean images in the puddles

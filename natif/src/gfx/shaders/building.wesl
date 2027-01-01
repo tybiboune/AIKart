@@ -182,7 +182,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         tn = tangent_normal(surface);
         porosity = 0.8;
         // The bottom of the joints is dark, and the stones shade each other
-        let relief = smoothstep(0.001, 0.02, thick);
+        let relief = smoothstep(0.001, 0.02, thick) * select(1.0, 0.55, kind == VAULT);
         color *= mix(1.0, mix(1.10, 0.50, smoothstep(0.25, 0.85, deep)) * mix(0.42, 1.0, lit), relief);
         tn = normalize(vec3(tn.xy * mix(1.0, 1.35, relief), tn.z));
         // Weather: every wall is a little different from one place to the next
@@ -209,7 +209,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let round_ = textureSampleGrad(albedo_maps, albedo_sampler, uv, layer, s1 * scale * mip * 4.0, s2 * scale * mip * 4.0).a;
         // Lime mortar in the joints: darker than the stones, never black
         let joint = 1.0 - smoothstep(0.18, 0.55, round_);
-        color = mix(color * 1.08, mix(color * 0.45, vec3(0.20, 0.175, 0.145), 0.55) * 0.72, joint * select(1.0, 0.6, hewn)) * mix(vec3(0.62, 0.56, 0.54), vec3(0.60, 0.57, 0.57), f32(hewn));
+        color = mix(color * 1.08, mix(color * 0.55, vec3(0.26, 0.23, 0.19), 0.60) * 0.90, joint * select(1.0, 0.6, hewn)) * mix(vec3(0.62, 0.56, 0.54), vec3(0.60, 0.57, 0.57), f32(hewn));
         let quarry = textureSample(noise_map, noise_sampler, in.uv / 5.3);
         let sorts = mix(vec3(1.10, 0.96, 0.80), vec3(0.66, 0.68, 0.76), smoothstep(0.38, 0.60, quarry.x)) * (0.58 + quarry.y * 0.76);
         if hewn {
@@ -236,9 +236,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         color = mix(color, color * vec3(0.62, 0.92, 0.36), moss * 0.75);
         // (from the springing down: at the crown it would draw rings)
         let seep = smoothstep(0.56, 0.74, textureSample(noise_map, noise_sampler, vec2(in.uv.x / 7.0, in.uv.y / 38.0)).y + (fine.x - 0.5) * 0.30) * smoothstep(0.55, 0.15, -n.y);
-        color *= 1.0 - 0.45 * seep;
+        color *= 1.0 - 0.30 * seep;
         // A film of water fills the grain of the stone: a soft sheen, not a dust of sparks
         rough = mix(rough, 0.62, seep * 0.7);
+        // The stone is grey-beige, the gold comes from the lanterns; between two of them the cold light of the mouths lingers
+        color = mix(vec3(dot(color, vec3(0.30, 0.59, 0.11))), color, 0.68);
+        glow = color * ao * vec3(0.52, 0.74, 1.12) * mix(1000.0, 1.4, night);
         reflectance = mix(reflectance, 0.22, seep);
         tn = normalize(vec3(tn.xy * 0.95 * (1.0 - 0.75 * seep), tn.z));
     }

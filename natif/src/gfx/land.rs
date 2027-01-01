@@ -15,8 +15,9 @@ use bevy::prelude::*;
 const TILE: usize = 60;
 
 /// Colour of the rock: pale and warm on the island
+/// Colour of the stone, and how much of its own it keeps (w)
 pub fn rock_tint(track: &Track) -> Vec4 {
-    if track.land.is_some() || track.spec.number == 5 { Vec4::new(0.97, 0.99, 1.02, 1.0) } else { Vec4::ONE }
+    if track.land.is_some() || track.spec.number == 5 { Vec4::new(0.97, 0.99, 1.02, 1.0) } else { Vec4::new(1.06, 1.02, 0.96, 0.46) }
 }
 /// The rock of the country: limestone on the island, granite elsewhere
 pub fn rock_layer(track: &Track) -> Layer {
@@ -41,12 +42,24 @@ pub fn ground_material(library: &Library, layers: [Layer; 4], scale: [f32; 4], v
     }
 }
 
-pub fn spawn(commands: &mut Commands, race: &Race, canopy: &Canopy, library: &Library, meshes: &mut Assets<Mesh>, materials: &mut Assets<GroundMaterial>) {
-    let (track, terrain) = (&race.world.track, &race.world.terrain);
+/// Grass, meadow, earth and rock of the country the race is in
+pub fn country_material(race: &Race, library: &Library) -> GroundMaterial {
+    let track = &race.world.track;
     let earth = if super::season::country(race) == super::season::Country::Provence { Layer::Ochre } else { Layer::Dirt };
     let mut land = ground_material(library, [Layer::Grass, Layer::Meadow, earth, rock_layer(track)], [0.34, 0.27, 0.3, 0.15], 1.0, 1.0);
     land.extension.settings.rock = rock_tint(track);
-    let land = materials.add(land);
+    if rock_layer(track) == Layer::Rock {
+        // One stone for the slopes, the cliffs and the gorge: great grey walls with rusty beds
+        land.extension.settings.layers.w = Layer::Gorge as u32;
+        land.extension.settings.scale.w = 0.125;
+    }
+    land
+}
+
+pub fn spawn(commands: &mut Commands, race: &Race, canopy: &Canopy, library: &Library, meshes: &mut Assets<Mesh>, materials: &mut Assets<GroundMaterial>) {
+    let (track, terrain) = (&race.world.track, &race.world.terrain);
+    let earth = if super::season::country(race) == super::season::Country::Provence { Layer::Ochre } else { Layer::Dirt };
+    let land = materials.add(country_material(race, library));
     let count = terrain.segments / TILE;
     for tz in 0..count {
         for tx in 0..count {

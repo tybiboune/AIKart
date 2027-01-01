@@ -3,10 +3,10 @@
 
 use super::feet::Perch;
 use super::masonry::*;
-use super::shape::Shape;
+use super::shape::{Shape, Vertex};
 use aikart_sim::noise::{fbm, smoothstep};
 use aikart_sim::rng::Rng;
-use aikart_sim::track::{wrap, Track};
+use aikart_sim::track::{wrap, Frame, Track};
 use bevy::prelude::*;
 use std::f32::consts::{PI, TAU};
 
@@ -92,6 +92,15 @@ pub fn garden(track: &Track, start: f32, long: f32, seed: u32) -> Vec<(Vec3, Vec
         out.push((f.pos + f.left * (p.x - n.x * 0.03) + Vec3::Y * (p.y - n.y * 0.03), -(f.left * n.x + Vec3::Y * n.y), rng.range(0.34, 0.74), sort));
     }
     out
+}
+
+/// A stone laid straight at `d` metres is bent along the road, its curve and its slope: the next one meets it on both walls
+fn bend(stone: &mut [Vertex], f: &Frame, d: f32, long: f32, frame: &impl Fn(f32) -> Frame) {
+    for v in stone {
+        let from = v.pos - f.pos;
+        let here = frame((d + from.dot(f.heading)).clamp(0.0, long));
+        v.pos = here.pos + here.left * from.dot(f.left) + Vec3::Y * from.y;
+    }
 }
 
 /// A face drawn on the side of `toward`
@@ -298,11 +307,7 @@ pub fn build(track: &Track, start: f32, long: f32, seed: u32) -> Tunnel {
             let out = Vec2::new(side, 0.0);
             set(&mut s, &f, Vec2::new(side * (RADIUS + 0.10 - rng.range(0.0, 0.05)), 0.12 + tall / 2.0), out, Vec3::new(0.62, tall, len - JOINT), 0.0, grey(&mut rng) * Vec4::new(dirt, dirt * 1.01, dirt * 0.94, 1.0));
             // The course follows the slope of the road: each block is cut askew, its top in line with its neighbours
-            let (low, high) = (frame(d).pos, frame(d + len).pos);
-            let grade = (high.y - low.y) / len;
-            for v in &mut s.vertices[first..] {
-                v.pos.y += (v.pos - f.pos).dot(f.heading) * grade;
-            }
+            bend(&mut s.vertices[first..], &f, d + len / 2.0, long, &frame);
             d += len;
         }
         // The string course on which the vault of cut stones rests
@@ -314,11 +319,8 @@ pub fn build(track: &Track, start: f32, long: f32, seed: u32) -> Tunnel {
             let f = frame(d);
             let first = s.vertices.len();
             set(&mut s, &f, Vec2::new(side * (p.x - out.x * 0.02), p.y - out.y * 0.02), Vec2::new(side * out.x, out.y), Vec3::new(0.34, 0.21, len - 0.012), 0.0, grey(&mut rng));
-            // It runs in one line, down the slope of the road
-            let grade = (frame(d + len / 2.0).pos.y - frame(d - len / 2.0).pos.y) / len;
-            for v in &mut s.vertices[first..] {
-                v.pos.y += (v.pos - f.pos).dot(f.heading) * grade;
-            }
+            // It runs in one line: each stone follows the bend and the slope of the road
+            bend(&mut s.vertices[first..], &f, d, long, &frame);
         }
         let count = (long / 1.1) as usize;
         let cable: Vec<Vec3> = (0..=count)

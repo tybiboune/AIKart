@@ -72,8 +72,8 @@ fn gap(p: Vec3, sun: Vec3) -> f32 {
     value2(q * 0.23) * 0.68 + value2(q * 0.61 + 17.0) * 0.32
 }
 
-pub fn spawn(commands: &mut Commands, race: &Race, library: &Library, woods: &[(f32, f32)], sun: Vec3, meshes: &mut Assets<Mesh>, materials: &mut Assets<ShaftMaterial>) {
-    if woods.is_empty() || race.daylight.night > 0.5 {
+pub fn spawn(commands: &mut Commands, race: &Race, library: &Library, woods: &[(f32, f32)], beams: &[Vec3], sun: Vec3, meshes: &mut Assets<Mesh>, materials: &mut Assets<ShaftMaterial>) {
+    if woods.is_empty() && beams.is_empty() || race.daylight.night > 0.5 {
         return;
     }
     let (track, terrain) = (&race.world.track, &race.world.terrain);
@@ -101,7 +101,18 @@ pub fn spawn(commands: &mut Commands, race: &Race, library: &Library, woods: &[(
             ids.extend([0, 1, 2, 0, 2, 3].map(|k| first + k));
         }
     }
-    info!("{} shafts of sun", feet.len());
+    // Through the arch of the gorge: wider, and its shadow alone cuts them
+    for foot in beams {
+        let first = at.len() as u32;
+        let (wide, length) = (rng.range(0.8, 1.9), rng.range(13.0, 19.0));
+        for (x, y) in [(-1.0, 0.0), (1.0, 0.0), (1.0, 1.0), (-1.0, 1.0)] {
+            at.push(*foot);
+            uv.push(Vec2::new(x, y));
+            data.push(Vec4::new(wide, length, rng.clone().f(), 0.55));
+        }
+        ids.extend([0, 1, 2, 0, 2, 3].map(|k| first + k));
+    }
+    info!("{} shafts of sun", feet.len() + beams.len());
     let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, at.iter().map(|v| v.to_array()).collect::<Vec<_>>())
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv.iter().map(|v| v.to_array()).collect::<Vec<_>>())

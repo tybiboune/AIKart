@@ -186,14 +186,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let facet = normalize(cross(dpdx(p), dpdy(p)));
     let true_ = facet * select(-1.0, 1.0, dot(facet, n) > 0.0);
     let an = abs(normalize(mix(n, true_, smoothstep(0.90, 0.62, dot(n, true_)))));
-    let share = pow(an, vec3(6.0)) * vec3(1.0, 0.65, 1.0);
     let border = textureSample(noise_map, noise_sampler, p.xz / 5.3 + p.y * vec2(0.151, 0.107));
     let scatter = fract(52.9829189 * fract(dot(in.position.xy, vec2(0.06711056, 0.00583715))) + f32(globals.frame_count % 32u) * 0.61803399);
-    let draw = saturate(smoothstep(0.28, 0.72, border.x * 0.6 + border.y * 0.4) + (scatter - 0.5) * 0.02) * 0.999 * (share.x + share.y + share.z);
+    // The noise only settles close contests: a projection that sees the surface at a slant would draw the stone out in streaks
+    let facing = an * vec3(1.0, 0.93, 1.0) + (border.xyz - 0.5) * 0.24 + vec3(scatter - 0.5, 0.0, 0.5 - scatter) * 0.012;
     var uv = p.xz;
     var side = 0u;
-    if draw > share.y {
-        if draw < share.y + share.x { uv = p.zy; side = 1u; } else { uv = p.xy; side = 2u; }
+    if max(facing.x, facing.z) > facing.y {
+        if facing.x > facing.z { uv = p.zy; side = 1u; } else { uv = p.xy; side = 2u; }
     }
     let dx = dpdx(p) * mip;
     let dy = dpdy(p) * mip;
@@ -213,7 +213,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var weights = raw * (0.55 + vec4(fine.x, 1.0 - fine.x, fine.y, fine.z) * 0.9);
 
     // The blocks a wall of rock is broken into. Each shows another piece of the stone: its beds stop at the joints
-    let stony = settings.layers.w == 3u || settings.layers.w == 17u || settings.layers.w == 12u || settings.layers.w == 19u;
+    let stony = settings.layers.w == 3u || settings.layers.w == 17u || settings.layers.w == 12u || settings.layers.w == 19u || settings.layers.w == 22u;
     let broken = stony && raw.w > 0.3 && distance < 170.0;
     let stone_at = vec3(p.x * 0.94 + p.y * 0.16, p.y, p.z * 0.96 - p.y * 0.12) + (fine.xyz - 0.5) * 0.4;
     var large: Chip;
@@ -235,6 +235,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         thick = 0.05;
         if kind == 3u { thick = 0.17; }
         if kind == 17u || kind == 19u { thick = 0.13; }
+        if kind == 22u { thick = 0.20; }
         if kind == 9u { thick = 0.09; }
         if kind == 0u || kind == 1u { thick = 0.04; }
         thick *= smoothstep(38.0, 20.0, distance) * (1.0 - settings.climate.ground.y * 0.6);
@@ -283,7 +284,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let even = textureSampleLevel(albedo_maps, albedo_sampler, q, settings.layers[k], 7.0).rgb;
             let share = smoothstep(55.0, 18.0, distance);
             let more = clamp(dot(grain.color.rgb, vec3(0.3, 0.6, 0.1)) / max(dot(even, vec3(0.3, 0.6, 0.1)), 0.02), 0.34, 1.75);
-            layers[k].color = vec4(layers[k].color.rgb * mix(1.0, more, 0.62 * share), layers[k].color.a);
+            layers[k].color = vec4(layers[k].color.rgb * mix(1.0, more, 0.44 * share), layers[k].color.a);
             layers[k].surface = vec4(layers[k].surface.xy + (grain.surface.xy - 0.5) * 0.95 * share, layers[k].surface.zw);
         }
         // Far away, a larger version of the same material replaces the fine one
@@ -408,6 +409,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // The ochre of its picture stays as a stain here and there, on a stone that is grey
         let stain = mix(0.28, 0.70, smoothstep(0.50, 0.68, beds.z * 0.6 + fine.y * 0.4));
         albedo = mix(albedo, mix(vec3(dot(albedo, vec3(0.3, 0.6, 0.1))) * vec3(1.03, 1.0, 0.94), albedo, stain), saturate(raw.w * 1.3));
+        albedo = mix(albedo, mix(vec3(dot(albedo, vec3(0.30, 0.59, 0.11))), albedo, settings.rock.w), raw.w);
         albedo *= mix(vec3(1.0), tint * settings.rock.rgb, raw.w);
         let pale = dot(albedo, vec3(0.3, 0.6, 0.1));
         albedo /= 1.0 + max(pale - 0.30, 0.0) * 1.5 * raw.w;
@@ -455,7 +457,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var crystal = vec4(n, 0.0);
     if settle > 0.001 {
         // Bare stone in the cold: dark and grey, it sets off the white of its ledges
-        albedo *= mix(vec3(1.0), vec3(0.50, 0.54, 0.62), raw.w * settle);
+        albedo *= mix(vec3(1.0), vec3(0.72, 0.77, 0.86), raw.w * settle);
         // Grass on the slopes too steep to hold snow is dry and pale with frost
         let straw = dot(albedo, vec3(0.3, 0.6, 0.1)) * vec3(1.22, 1.10, 0.92) + vec3(0.05, 0.06, 0.075);
         albedo = mix(albedo, straw, vegetation * settle * 0.85);
@@ -467,7 +469,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         crystal = glitter(p, normalize(n + vec3(gusts.x - 0.5, 0.0, gusts.y - 0.5) * 0.35), distance);
         crystal.w *= snow;
         bend = vec3(gusts.x - 0.5, 0.0, gusts.y - 0.5) * 0.42 * snow * smoothstep(0.6, 0.9, n.y);
-        albedo = mix(albedo, s.color.rgb * (0.94 + broad.y * 0.1), snow);
+        albedo = mix(albedo, s.color.rgb * mix(vec3(0.70, 0.78, 0.90), vec3(0.98), smoothstep(0.30, 0.62, gusts.x * 0.7 + fine.y * 0.3)), snow);
         rough = mix(rough, s.surface.b, snow);
         ao = mix(ao, s.surface.a, snow);
         tn = normalize(mix(tn, tangent_normal(s.surface), snow));

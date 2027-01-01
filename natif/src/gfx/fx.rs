@@ -354,7 +354,7 @@ impl Effects {
                     // Powder thrown up by the wheels, and the grains that fall back
                     if grounded && snow > 0.3 && !sheltered && self.rng.chance(pace * (0.55 + b.slide * 0.6)) {
                         let thrown = b.vel * 0.45 + up * (1.2 + pace * 2.3) + left * s * (0.7 + b.slide * 1.4);
-                        self.smoke(beside + up * 0.08, thrown + left * s * 1.3, Vec4::new(0.90, 0.94, 1.0, 0.30 + 0.34 * pace + b.slide * 0.10), 0.26 + 0.26 * pace, 1.25);
+                        self.smoke(beside + up * 0.08, thrown + left * s * 1.3, Vec4::new(0.92, 0.95, 1.0, 0.42 + 0.40 * pace + b.slide * 0.12), 0.30 + 0.34 * pace, 1.35);
                         for _ in 0..15 {
                             let d = self.dir();
                             let (seed, k, carried) = (self.rng.f(), self.rng.range(0.6, 1.4), self.rng.range(0.40, 0.85));
@@ -364,7 +364,7 @@ impl Effects {
                     if grounded && (wet > 0.25 || b.puddle > 0.2) && drops > 0 && self.rng.chance(pace * (0.35 + wet * 0.4 + b.puddle)) {
                         let throw = up * (1.4 + b.puddle * 2.2) * pace + left * s * b.puddle * 2.4;
                         // Born well behind the tyre: on it, the mist would whiten the rubber down to a hard line on the road
-                        self.smoke(beside + up * 0.22 + back * 0.6, b.vel * 0.42 + throw + left * s * 1.1, Vec4::new(0.72, 0.77, 0.82, 0.03 + wet * 0.04 + b.puddle * 0.08), 0.26 + wet * 0.10, 0.75 + wet * 0.45);
+                        self.smoke(beside + up * 0.22 + back * 0.6, b.vel * 0.42 + throw + left * s * 1.1, Vec4::new(0.76, 0.81, 0.86, 0.05 + wet * 0.09 + b.puddle * 0.10), 0.30 + wet * 0.16, 0.75 + wet * 0.45);
                     }
                     // The fan of water torn from the road by the tyre: sheets first, then the drops they break into
                     if grounded && wet > 0.3 && !sheltered && pace > 0.25 {
@@ -377,7 +377,7 @@ impl Effects {
                             let vel = b.vel * (0.74 - 0.22 * k) + out * strength.min(1.1) + d * 0.22;
                             let pos = contact + up * 0.04 + left * s * 0.12 + d * 0.05;
                             let (color, size, stretch, life) = if part * 4 < drops {
-                                (Vec4::new(0.80, 0.85, 0.90, 0.20 * strength.min(1.0)), 0.035 + 0.05 * k, 0.050, 0.36)
+                                (Vec4::new(0.84, 0.89, 0.94, 0.36 * strength.min(1.0)), 0.045 + 0.07 * k, 0.060, 0.42)
                             } else {
                                 (Vec4::new(0.92, 0.96, 1.0, 0.70), 0.005 + 0.009 * k * seed * seed, 0.030, 0.5)
                             };
@@ -552,20 +552,31 @@ pub fn update(
                     // Seen from behind, a flame is a small hot ring, not a disc as wide as the wheel
                     let aside = along.cross(eye - middle).length() / (along.length() * eye.distance(middle)).max(0.01);
                     let across = along.cross(eye - middle).normalize_or(right) * lerp(0.17, 0.28, aside);
-                    let power = 44_000.0 * dim * lerp(0.12, 1.0, aside);
+                    let power = 44_000.0 * dim * lerp(0.02, 1.0, aside);
                     let light = [power, power, power, 1.0];
                     s.quad([middle - along - across, middle - along + across, middle + along + across, middle + along - across], [light; 4], [-2.0 - fx.rng.f(), (time.elapsed_secs() * 1.7).fract()]);
                     let glow = 9_000.0 * lerp(1.0, 0.0065, daylight.night);
                     // The jet has a body from every side: beads of fire that overlap, blue at the pipe, gold, then red,
                     // and that the wind shakes more and more towards the tip
                     let beat = time.elapsed_secs() * 38.0 + i as f32 * 1.7 + mouth.x * 9.0;
+                    // Seen along its axis it is short, or its tip would hang in front of the bumper like a drop
+                    let along = along * lerp(0.38, 1.0, (aside * 1.3).min(1.0));
+                    // From behind one looks into the burner: a white heart in the pipe, a blue ring, a little gold around
+                    let facing = 1.0 - (aside * 1.6).min(1.0);
+                    let flick = 0.85 + 0.15 * (beat * 1.9).sin();
+                    for (size, tint) in [(0.052, Vec3::new(4.2, 3.7, 3.2)), (0.085, Vec3::new(0.55, 0.85, 2.2)), (0.19, Vec3::new(0.62, 0.30, 0.09))] {
+                        let light = (tint * glow * facing * flick * lerp(1.0, 0.30, daylight.night)).extend(1.0).to_array();
+                        let (r, u) = (right * size * long, up * size * long);
+                        let at = root + along * 0.15;
+                        s.quad([at - r - u, at + r - u, at + r + u, at - r + u], [light; 4], [0.0, 0.0]);
+                    }
                     for j in 0..10 {
                         let g = j as f32 / 9.0;
                         let shake = (right * (beat - g * 7.0).sin() + up * (beat * 1.3 - g * 5.0).cos()) * 0.045 * g;
-                        let at = root + along * 2.0 * g + up * 0.10 * g * g + shake;
-                        let size = (0.085 + 0.095 * (std::f32::consts::PI * (0.12 + 0.72 * g)).sin()) * (1.0 - 0.45 * g * g) * long;
+                        let at = root + along * 2.0 * g + up * 0.20 * g * g + shake;
+                        let size = (0.085 + 0.095 * (std::f32::consts::PI * (0.12 + 0.72 * g)).sin()) * (1.0 - 0.72 * g * g) * long;
                         let tint = if g < 0.15 { Vec3::new(0.60, 0.95, 2.3) } else { Vec3::new(1.75, 0.86, 0.24).lerp(Vec3::new(1.15, 0.20, 0.016), ((g - 0.15) / 0.6).min(1.0)) };
-                        let light = (tint * glow * 0.85 * (1.0 - g).powf(0.7)).extend(1.0).to_array();
+                        let light = (tint * glow * lerp(0.16, 0.95, (aside * 1.3).min(1.0)) * (1.0 - g).powf(1.25)).extend(1.0).to_array();
                         let (r, u) = (right * size, up * size);
                         s.quad([at - r - u, at + r - u, at + r + u, at - r + u], [light; 4], [0.0, 0.0]);
                     }

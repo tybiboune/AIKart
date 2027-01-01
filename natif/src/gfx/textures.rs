@@ -50,8 +50,10 @@ pub enum Layer {
     Fallen = 20,
     /// Pale earth and small stones of Provence
     Ochre = 21,
+    /// The great walls of the gorge: grey stone, rusty beds, black streaks where the water runs
+    Gorge = 22,
 }
-const LAYERS: [Layer; 22] = [
+const LAYERS: [Layer; 23] = [
     Layer::Grass,
     Layer::Meadow,
     Layer::Dirt,
@@ -74,6 +76,7 @@ const LAYERS: [Layer; 22] = [
     Layer::Reef,
     Layer::Fallen,
     Layer::Ochre,
+    Layer::Gorge,
 ];
 
 /// One texel of a surface. Colours are sRGB values in 0..1.
@@ -315,6 +318,10 @@ fn with_levels(image: Image) -> Image {
 pub fn adverts() -> Image {
     with_levels(picture(include_bytes!("../../art/textures/panneaux.jpg"), "jpg"))
 }
+/// A curtain of falling water, which repeats from top to bottom
+pub fn fall() -> Image {
+    plate_color(include_bytes!("../../art/textures/cascade.png"))
+}
 /// Eight heaps of cloud, sculpted and lit once and for all. Upper half: light when the sun is on the left, on the right
 /// and above, and their cover; lower half: light when it is behind the eye, when it is behind them, and their depth
 pub fn heaps() -> Image {
@@ -444,6 +451,7 @@ fn relief(layer: Layer) -> f32 {
         Layer::Limestone => 30.0,
         Layer::Ashlar => 9.0,
         Layer::Reef => 30.0,
+        Layer::Gorge => 34.0,
     }
 }
 
@@ -705,6 +713,7 @@ fn ground_arrays() -> (Image, Image) {
             Layer::Asphalt => repainted(include_bytes!("../../art/textures/asphalte.jpg"), Vec3::new(0.235, 0.235, 0.24)),
             Layer::Limestone => repainted(include_bytes!("../../art/textures/falaise-calcaire.jpg"), Vec3::new(0.80, 0.745, 0.65)),
             Layer::Ashlar => repainted(include_bytes!("../../art/textures/pierre-taille.jpg"), Vec3::new(0.86, 0.84, 0.80)),
+            Layer::Gorge => painted(include_bytes!("../../art/textures/falaise-gorges.jpg"), 1.0),
             Layer::Reef => painted(include_bytes!("../../art/textures/rocher-marin.jpg"), 1.0),
             Layer::Gravel => gravel(LAYER_SIZE),
             Layer::Concrete => concrete(LAYER_SIZE),

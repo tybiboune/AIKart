@@ -2,6 +2,7 @@
 
 use super::sky::Daylight;
 use crate::game::{Race, View};
+use aikart_sim::follow::Follow;
 use aikart_sim::noise::{lerp, smoothstep};
 use aikart_sim::track::wrap;
 use bevy::anti_alias::taa::TemporalAntiAliasing;
@@ -60,8 +61,10 @@ impl Look {
 
 #[derive(Component, Default)]
 pub struct Chase {
-    heading: Vec3,
-    position: Vec3,
+    /// Pulled along behind the kart, which leads
+    follow: Follow,
+    /// Height of the kart as the eye follows it
+    height: f32,
     fov: f32,
     pub tunnel: f32,
     /// In a street, under its lamps
@@ -206,8 +209,8 @@ pub fn chase(
     let inside = world.track.in_tunnel(kart.body.t) as u32 as f32;
     let boost = kart.boosting() as u32 as f32;
     if !chase.ready || view.snap {
-        chase.heading = flat;
-        chase.position = pose.pos;
+        chase.follow = Follow::at(pose.pos, kart.body.vel, flat);
+        chase.height = pose.pos.y;
         chase.fov = 54.0;
         chase.tunnel = inside;
         chase.street = world.track.on_street(kart.body.t) as u32 as f32;
@@ -219,12 +222,14 @@ pub fn chase(
     let going = b.vel.with_y(0.0).normalize_or(flat);
     let sliding = (b.drift.abs() * 0.75).max(if going.dot(flat) < 0.9 { 0.3 } else { 0.0 });
     let wanted = if speed > 5.0 && b.forward > 0.0 { flat.lerp(going, sliding).normalize_or(flat) } else { flat };
-    chase.heading = chase.heading.lerp(wanted, ease(6.0)).normalize_or(flat);
+    // The kart moves first, the eye comes after it: see `follow.rs`
+    chase.follow.step(pose.pos, b.vel, wanted, dt);
+    let heading = chase.follow.heading();
     chase.boost = lerp(chase.boost, boost, ease(if boost > chase.boost { 9.0 } else { 2.6 }));
     let boost = chase.boost;
     let yaw_rate = b.steer_rate * pace.min(1.0);
     chase.roll = lerp(chase.roll, (yaw_rate * 0.022 + b.drift * 0.022) * (1.0 - chase.tunnel * 0.5), ease(3.5));
-    chase.look = lerp(chase.look, yaw_rate * 1.1 + b.drift * 0.6, ease(3.0));
+    chase.look = lerp(chase.look, yaw_rate * 0.9 + b.drift * 0.6, ease(2.2));
     if b.landing > 1.0 {
         chase.bob.y -= b.landing.min(10.0) * 0.16;
     }
@@ -232,27 +237,31 @@ pub fn chase(
     chase.bob.x = (chase.bob.x + chase.bob.y * dt).clamp(-0.6, 0.6);
     let rough = b.off_road as u32 as f32 * pace * 0.35 + boost * 0.16;
     chase.shake = lerp(chase.shake, rough, ease(6.0)).max((b.impact * 0.09).min(1.0));
-    let follow = Vec3::new(ease(26.0), ease(11.0), ease(26.0));
-    chase.position += (pose.pos - chase.position) * follow;
+    chase.height += (pose.pos.y - chase.height) * ease(11.0);
+    // It may leave the middle of the picture, not wander in it; under a vault there is less room
+    let lead = chase.follow.lead(pose.pos);
+    let soft = |x: f32, most: f32| most * (x / most).tanh();
+    let lead = Vec2::new(soft(lead.x, lerp(1.15, 0.7, chase.tunnel)), soft(lead.y, if lead.y > 0.0 { 1.3 } else { 0.8 }));
+    let position = pose.pos.with_y(chase.height) - heading * lead.y - Vec3::Y.cross(heading) * lead.x;
     // The eye gets used to the dark while the mouth of the tunnel grows in front of it
     let soon = world.track.in_tunnel(kart.body.t + 10.0 / world.track.length) as u32 as f32;
     chase.tunnel = lerp(chase.tunnel, inside.max(soon * 0.45).min(0.35 + soon * 0.65), ease(5.5));
     chase.street = lerp(chase.street, world.track.on_street(kart.body.t) as u32 as f32, ease(1.6));
     chase.fov = lerp(chase.fov, 52.0 + pace.min(1.2) * 8.5 + boost * 14.0, ease(6.0));
 
-    let distance = lerp(view.distance, 4.4, chase.tunnel) - boost * 0.7;
+    let distance = lerp(view.distance, 4.4, chase.tunnel) - boost * 0.3;
     let height = lerp(0.85 + view.distance * 0.25, 2.0, chase.tunnel);
     let now = time.elapsed_secs();
     let tremor = Vec3::new((now * 61.0).sin() + (now * 37.0).sin(), (now * 53.0).sin() + (now * 71.0).cos(), 0.0) * 0.022 * chase.shake;
-    let across = Vec3::Y.cross(chase.heading);
+    let across = Vec3::Y.cross(heading);
     // On a climb the eye leans back with the road: it would otherwise look down on the kart and see nothing ahead
     let slope = {
         let (track, t) = (&world.track, kart.body.t);
         let rise = track.road_point((t + 9.0 / track.length).rem_euclid(1.0), 0.0) - track.road_point((t - 4.0 / track.length).rem_euclid(1.0), 0.0);
-        (rise.y / rise.xz().length().max(1.0)).clamp(-0.22, 0.34) * rise.with_y(0.0).normalize_or(Vec3::ZERO).dot(chase.heading)
+        (rise.y / rise.xz().length().max(1.0)).clamp(-0.22, 0.34) * rise.with_y(0.0).normalize_or(Vec3::ZERO).dot(heading)
     };
     chase.slope = lerp(chase.slope, slope, ease(3.5));
-    let mut eye = chase.position - chase.heading * distance + Vec3::Y * (height + chase.bob.x - chase.slope * distance * 0.75) - across * chase.look * 0.35 + across * tremor.x + Vec3::Y * tremor.y;
+    let mut eye = position - heading * distance + Vec3::Y * (height + chase.bob.x - chase.slope * distance * 0.75) - across * chase.look * 0.35 + across * tremor.x + Vec3::Y * tremor.y;
     let floor = world.terrain.ground(&world.track, eye.x, eye.z) + 0.7;
     eye.y = eye.y.max(floor);
     // Under a vault, and just outside its gates, the eye stays between the walls whatever way the kart is thrown
@@ -275,7 +284,7 @@ pub fn chase(
             eye = (middle + side * room).with_y(eye.y);
         }
     }
-    let target = chase.position + chase.heading * (3.2 + pace * 1.5) + Vec3::Y * (1.0 + chase.bob.x * 0.6 + chase.slope * (3.2 + pace * 1.5) * 0.9) + across * chase.look * 0.75 + across * tremor.y * 0.6;
+    let target = position + heading * (3.2 + pace * 1.5) + Vec3::Y * (1.0 + chase.bob.x * 0.6 + chase.slope * (3.2 + pace * 1.5) * 0.9) + across * chase.look * 0.75 + across * tremor.y * 0.6;
     **at = Transform::from_translation(eye).looking_at(target, Vec3::Y);
     at.rotate_local_z(chase.roll);
     if let Some(fixed) = view.fixed {

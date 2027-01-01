@@ -24,6 +24,7 @@ pub mod road;
 pub mod shafts;
 pub mod shape;
 pub mod glints;
+pub mod gorge;
 pub mod rock;
 pub mod season;
 pub mod sight;
@@ -94,6 +95,7 @@ pub struct Library {
     pub adverts: Handle<Image>,
     pub logo: Handle<Image>,
     pub heaps: Handle<Image>,
+    pub fall: Handle<Image>,
 }
 impl FromWorld for Library {
     fn from_world(world: &mut World) -> Self {
@@ -151,6 +153,7 @@ impl FromWorld for Library {
             adverts: images.add(textures::adverts()),
             logo: images.add(textures::logo()),
             heaps: images.add(textures::heaps()),
+            fall: images.add(textures::fall()),
         }
     }
 }
@@ -182,6 +185,7 @@ impl Plugin for GraphicsPlugin {
         bevy::asset::embedded_asset!(app, "shaders/particles.wesl");
         bevy::asset::embedded_asset!(app, "shaders/rain.wesl");
         bevy::asset::embedded_asset!(app, "shaders/shaft.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/fall.wesl");
         bevy::asset::embedded_asset!(app, "shaders/water.wesl");
         bevy::asset::embedded_asset!(app, "shaders/foliage.wesl");
         bevy::asset::embedded_asset!(app, "shaders/lens.wesl");
@@ -231,7 +235,7 @@ impl Plugin for GraphicsPlugin {
                 MaterialPlugin::<WaterMaterial>::default(),
                 MaterialPlugin::<fx::ParticleMaterial>::default(),
                 MaterialPlugin::<fx::RainMaterial>::default(),
-                MaterialPlugin::<shafts::ShaftMaterial>::default(),
+                (MaterialPlugin::<shafts::ShaftMaterial>::default(), MaterialPlugin::<gorge::FallMaterial>::default()),
                 MaterialPlugin::<FoliageMaterial>::default(),
                 MaterialPlugin::<sky::CloudMaterial>::default(),
             ))
@@ -350,7 +354,7 @@ fn build_level(
     mut roads: ResMut<Assets<RoadMaterial>>,
     mut clouds: ResMut<Assets<sky::CloudMaterial>>,
     (mut grass, mut foliage, mut water): (ResMut<Assets<GrassMaterial>>, ResMut<Assets<FoliageMaterial>>, ResMut<Assets<WaterMaterial>>),
-    (script, mut buildings, mut beams): (Res<crate::capture::Script>, ResMut<Assets<BuildingMaterial>>, ResMut<Assets<shafts::ShaftMaterial>>),
+    (script, mut buildings, mut beams, mut falls): (Res<crate::capture::Script>, ResMut<Assets<BuildingMaterial>>, ResMut<Assets<shafts::ShaftMaterial>>, ResMut<Assets<gorge::FallMaterial>>),
 ) {
     if *built == race.id {
         return;
@@ -404,6 +408,9 @@ fn build_level(
         coast::spawn(&mut commands, &race, &site.clear, &mut meshes, &masonry);
         lake::spawn(&mut commands, &race, &site.clear, &mut meshes, &masonry);
     }
+    if on("gorge") && let Some((_, built)) = &site.gorge {
+        gorge::spawn(&mut commands, &race, built, &library, &mut meshes, &mut grounds, &mut falls, &masonry);
+    }
     commands.remove_resource::<country::Traffic>();
     if on("country") && !race.world.track.arena {
         country::spawn(&mut commands, &race, &site, &mut meshes, &masonry);
@@ -416,7 +423,8 @@ fn build_level(
     }
     sky::spawn(&mut commands, &race, &library, &mut meshes, &mut clouds, &woods);
     if on("shafts") {
-        shafts::spawn(&mut commands, &race, &library, &woods, sky::hour(race, &woods).to_sun(), &mut meshes, &mut beams);
+        let gaps = site.gorge.as_ref().map_or(vec![], |(g, _)| g.beams());
+        shafts::spawn(&mut commands, &race, &library, &woods, &gaps, sky::hour(race, &woods).to_sun(), &mut meshes, &mut beams);
     }
     commands.insert_resource(Fresh);
     info!("level built in {:.2} s", start.elapsed().as_secs_f32());

@@ -85,7 +85,7 @@ fn grow(origin: vec3<f32>, local: vec2<f32>, uv: vec2<f32>, random: vec4<f32>, t
     height *= 1.0 - settings.climate.ground.y * mix(1.0, 0.45, step(0.965, random.x) * tall);
     // Some stems carry a flower
     let bloom = blooming(textureSampleLevel(noise_map, noise_sampler, root / 83.0 + 0.19, 0.0), settings.climate.season);
-    let flower = step(1.0 - 0.15 * bloom.w * smoothstep(9.0, 30.0, distance + random.w * 6.0), fract(random.x * 17.31 + random.z * 5.7)) * (1.0 - settings.climate.ground.y) * step(0.66 + random.w * 0.28, growth.r);
+    let flower = step(1.0 - 0.22 * bloom.w * smoothstep(4.0, 16.0, distance + random.w * 6.0), fract(random.x * 17.31 + random.z * 5.7)) * (1.0 - settings.climate.ground.y) * step(0.66 + random.w * 0.28, growth.r);
     height *= 1.0 + 0.12 * flower;
     out.keep = height;
 

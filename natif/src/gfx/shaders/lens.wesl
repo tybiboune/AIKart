@@ -61,11 +61,11 @@ fn crisp(uv: vec2<f32>) -> vec3<f32> {
 /// Speed: the ground close to the wheels and the edges of the view run towards the eye. The race itself stays sharp
 fn rush(uv: vec2<f32>, still: vec3<f32>) -> vec3<f32> {
     let aside = abs(uv.x - 0.5);
-    let low = smoothstep(0.58, 0.98, uv.y) * smoothstep(0.19, 0.38, aside);
-    let edge = 0.12 * smoothstep(0.40, 0.5, aside) * smoothstep(0.42, 0.75, uv.y);
+    let low = smoothstep(0.70, 1.02, uv.y) * smoothstep(0.24, 0.46, aside);
+    let edge = 0.07 * smoothstep(0.40, 0.5, aside) * smoothstep(0.42, 0.75, uv.y);
     let much = lens.grade.w * max(low, edge);
     if much < 0.02 { return still; }
-    let run = (uv - vec2(0.5, 0.40)) * 0.060 * much;
+    let run = (uv - vec2(0.5, 0.40)) * 0.030 * much;
     let start = hash21(uv * 913.0) * 0.6;
     var sum = vec3(0.0);
     for (var k = 0; k < 12; k++) { sum += scene(uv - run * ((f32(k) + start) / 12.0)); }

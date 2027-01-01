@@ -1100,6 +1100,7 @@ pub fn spawn(
         for (k, tunnel) in track.tunnels.iter().enumerate() {
             spots.extend(super::tunnel::garden(track, tunnel.start, tunnel.len * track.length, 900 + k as u32));
         }
+        spots.extend(site.gorge.iter().flat_map(|(_, built)| built.plants.iter().copied()));
         for (k, (p, size)) in super::rock::ledges(track, terrain, track.spec.look() ^ 0x2f).into_iter().enumerate() {
             let out = terrain.normal(p.x, p.z);
             let out = Vec3::new(out.x, 0.0, out.z).normalize_or(Vec3::X);

@@ -61,7 +61,7 @@ fn blocks(p: Vec3, seed: u32) -> (f32, f32) {
 }
 
 /// What the rock adds to the smooth land, in metres, along its normal, and how much light its joints lose
-fn broken(p: Vec3, seed: u32) -> (f32, f32) {
+pub(super) fn broken(p: Vec3, seed: u32) -> (f32, f32) {
     // The beds of the rock lean a little, its joints run almost upright
     let q = Vec3::new(p.x * 0.94 + p.y * 0.16, p.y, p.z * 0.96 - p.y * 0.12);
     let warp = Vec3::new(fbm(p.x / 9.0, p.z / 9.0 + p.y / 7.0, 5, 2), fbm(p.z / 8.0, p.y / 8.0, 6, 2), fbm(p.y / 9.0, p.x / 9.0, 7, 2)) * 0.24;
@@ -303,6 +303,8 @@ fn face(track: &Track, terrain: &Terrain, x: f32, z: f32) -> Vec3 {
 pub fn ledges(track: &Track, terrain: &Terrain, seed: u32) -> Vec<(Vec3, f32)> {
     let mut rng = aikart_sim::rng::Rng::new(seed ^ 0x77ab);
     let mut out = vec![];
+    // The gorge has its own plants, on its own rock
+    let gorge = super::gorge::Gorge::plan(track, terrain);
     for c in &track.cliffs {
         let metres = c.len * track.length;
         let mut s = 6.0;
@@ -319,7 +321,7 @@ pub fn ledges(track: &Track, terrain: &Terrain, seed: u32) -> Vec<(Vec3, f32)> {
                 let reach = 0.35;
                 let along = face(track, terrain, p.x + reach, p.z) - face(track, terrain, p.x - reach, p.z);
                 let across = face(track, terrain, p.x, p.z + reach) - face(track, terrain, p.x, p.z - reach);
-                if across.cross(along).normalize_or(Vec3::Y).y > 0.50 {
+                if across.cross(along).normalize_or(Vec3::Y).y > 0.50 && !gorge.as_ref().is_some_and(|g| g.holds(foot.x, foot.z)) {
                     out.push((foot, size));
                 }
             }

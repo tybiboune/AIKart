@@ -3,6 +3,7 @@ pub mod ai;
 pub mod crossing;
 pub mod curve;
 pub mod features;
+pub mod follow;
 pub mod items;
 pub mod noise;
 pub mod physics;

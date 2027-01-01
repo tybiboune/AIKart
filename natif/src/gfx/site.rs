@@ -54,24 +54,37 @@ pub struct Site {
     pub herds: Vec<Vec3>,
     /// Foot of the billboards, +z towards those who read them
     pub billboards: Vec<Transform>,
+    pub gorge: Option<(super::gorge::Gorge, super::gorge::Built)>,
 }
 
 impl Site {
     /// Everything is placed on the land as it was made, then the railway and the lane grade it
     pub fn plan(race: &mut Race, sight: &super::sight::Sight) -> Site {
-        let mut site = Self::settle(race, sight);
+        let gorge = super::gorge::Gorge::plan(&race.world.track, &race.world.terrain);
+        if let Some(g) = &gorge {
+            let world = &mut race.world;
+            g.carve(&world.track, &mut world.terrain);
+        }
+        let mut site = Self::settle(race, sight, gorge.as_ref());
         if !race.world.track.arena {
             let world = &mut race.world;
             super::country::plan(&world.track, &mut world.terrain, &mut site);
         }
+        if let Some(g) = gorge {
+            site.lamps.retain(|l| !g.holds(l.translation.x, l.translation.z));
+            site.billboards.retain(|l| !g.holds(l.translation.x, l.translation.z));
+            let built = g.build(&race.world.terrain, race.world.weather.winter());
+            site.gorge = Some((g, built));
+        }
         site
     }
-    fn settle(race: &Race, sight: &super::sight::Sight) -> Site {
+    fn settle(race: &Race, sight: &super::sight::Sight, gorge: Option<&super::gorge::Gorge>) -> Site {
         let (track, terrain) = (&race.world.track, &race.world.terrain);
         let mut site = Site::default();
         for s in life::stands(race) {
             site.clear.extend([-8.0, 0.0, 8.0].map(|x| (s.transform_point(Vec3::new(x, 0.0, -3.0)).xz(), 5.5)));
         }
+        site.clear.extend(gorge.iter().flat_map(|g| g.clear()));
         if track.arena {
             return site;
         }

@@ -626,7 +626,11 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, meshes: &mut Ass
     for s in super::rock::barriers(&race.world.track) {
         commands.spawn((Level, Mesh3d(meshes.add(s.textured())), MeshMaterial3d(material.clone())));
     }
-    let (models, places) = street::tufts(&super::rock::ledges(&race.world.track, &race.world.terrain, race.world.track.spec.look()));
+    let (models, places) = {
+        let mut spots = super::rock::ledges(&race.world.track, &race.world.terrain, race.world.track.spec.look());
+        spots.extend(site.gorge.iter().flat_map(|(_, built)| built.bushes.iter().copied()));
+        street::tufts(&spots)
+    };
     info!("cliffs: {} plants on their ledges", places.len());
     let models: Vec<Handle<Mesh>> = models.into_iter().map(|s| meshes.add(s.textured())).collect();
     for (k, at) in places {

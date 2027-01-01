@@ -315,6 +315,9 @@ fn is_moment(script: &Script, world: &aikart_sim::world::World) -> bool {
             let into = aikart_sim::track::wrap(b.t - start) * world.track.length;
             into > 18.0f32.min(long * 0.25) && into < long * 0.55
         }),
+        // At the mouth of the gorge, where the bridge, the waterfall and the arch are seen together
+        Some("gorge") => crate::gfx::gorge::Gorge::plan(&world.track, &world.terrain).is_some_and(|g| (4.0..12.0).contains(&(aikart_sim::track::wrap(b.t - g.start) * world.track.length))),
+        Some("cascade") => crate::gfx::gorge::Gorge::plan(&world.track, &world.terrain).is_some_and(|g| (18.0..26.0).contains(&(aikart_sim::track::wrap(b.t - g.start) * world.track.length))),
         Some("paroi") => world.track.cliff(b.t).0 >= 1.0 && world.track.cliff(aikart_sim::track::wrap(b.t + 45.0 / world.track.length)).0 >= 1.0,
         Some("rue3") => along_street(world, b.t).is_some_and(|f| (0.08..0.15).contains(&f)),
         Some("rue2") => along_street(world, b.t).is_some_and(|f| (0.5..0.6).contains(&f)),

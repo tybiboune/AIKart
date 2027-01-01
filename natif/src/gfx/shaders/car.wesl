@@ -118,6 +118,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let night = climate.wind.w;
     let vault = saturate(settings.options.y);
     let gloom = (1.0 - climate.sun.w) * (1.0 - night);
+    // Towards the mouth of a tunnel the eye opens to the day outside: the lanterns on the kart must not grow with it
+    let steady = mix(1.0, min(exp2(-(13.2 - 9.5 * night)) / 1.2 / view.exposure, 1.0), vault);
     // Stronger from above: a light without direction would flatten the shapes
     let lift = (mix(110.0 * gloom, 300.0, vault) * (1.0 - night) + mix(0.56, 0.30, vault) * night) * mix(mix(0.30, 0.10, night), mix(1.35, 1.75, night), saturate(n.y * 0.5 + 0.5));
     // Tyres and frame in the shade of the trees: what the sky and the road send under there. In the sun it does not show
@@ -190,7 +192,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // on the sides only low down, where the wheels throw it
         let held = smoothstep(0.30, 0.85, n.y);
         let thrown = smoothstep(0.42, 0.20, place.y) * step(-5.0, place.y);
-        var powder = saturate(((1.0 - clean) * 1.4 * max(held, thrown) + 0.45 * smoothstep(0.82, 0.99, n.y)) * smoothstep(0.35, 0.8, climate.ground.y));
+        var powder = saturate(((1.0 - clean) * 1.4 * max(held, thrown) + 0.66 * smoothstep(0.55, 0.95, n.y) + 0.42 * smoothstep(0.66, 0.22, place.y) * step(0.03, place.y) * smoothstep(0.12, 0.30, max(tint.r, max(tint.g, tint.b)))) * smoothstep(0.35, 0.8, climate.ground.y));
         // in crusts with clean lacquer between them, never a veil that would turn red to pink
         let crust = textureSampleLevel(noise_map, noise_sampler, place * 1.7 + n.xz * 0.21, 0.0);
         powder = smoothstep(0.30, 0.42, powder * (0.45 + crust.x * 0.9)) * 0.92;
@@ -208,7 +210,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // It shows as light crossing the paint, not as a veil of sky that would turn red to pink
         // Under a vault the lanterns are all there is to mirror
         mirror *= mix(mix(0.30, 1.25, smoothstep(0.30, 1.15, dot(mirror, vec3(0.30, 0.59, 0.11)) / max(dot(ceiling, vec3(0.30, 0.59, 0.11)), 0.001))), 1.55, vault);
-        let coat = (mirror * mix(rich * 1.6 + 0.10, vec3(1.0), 0.45 + 0.55 * slant) * (0.165 + 0.80 * pow(slant, 2.8)) * mix(0.12, 1.0, clean) + strip * show.y * show.y * mix(0.40, 0.42, pale) * clean + spark * 0.30 * clean) * (1.0 - grime * 1.6);
+        let coat = (mirror * mix(rich * 1.6 + 0.10, vec3(1.0), 0.45 + 0.55 * slant) * (0.215 + 0.80 * pow(slant, 2.8)) * mix(0.12, 1.0, clean) + strip * show.y * show.y * mix(0.40, 0.42, pale) * clean + spark * 0.30 * clean) * (1.0 - grime * 1.6);
         glow = ((flakes + coat) * (1.0 + edge * 0.7) + rich * ((lift + wash) * mix(1.0, 0.58, vault) + under * 0.45) + rim * mix(vec3(1.0), 0.25 + rich * 1.2, night)) * (1.0 - powder) * (1.0 - gap * 0.9);
         pbr_input.material.base_color *= vec4(vec3(1.0 - gap * 0.88), 1.0);
     } else if settings.options.x < 1.5 {
@@ -243,13 +245,21 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Rubber and dull parts: grey rather than black, with a broad sheen and the light of the place in their hollows
         // In full sun a tyre stays nearly black, and never turns brown
         let black = smoothstep(0.13, 0.05, max(tint.r, max(tint.g, tint.b)));
-        pbr_input.material.base_color = vec4(tint * mix(vec3(1.0), vec3(0.27, 0.28, 0.30), black * (1.0 - 0.10 * night)), 1.0);
+        pbr_input.material.base_color = vec4(tint * mix(vec3(1.0), vec3(0.50, 0.52, 0.55), black * (1.0 - 0.10 * night)), 1.0);
         // The ribs of the tread, each polished in its own way by the road
-        let rib = mix(1.0, clamp(tint.g / 0.066, 0.25, 1.15), black);
+        let rib = mix(1.0, clamp(pow(tint.g / 0.066, 1.4), 0.12, 1.25), black);
+        // Rolled snow stays caught in the grooves of the tread
+        let caught = black * step(place_.y, -5.0) * smoothstep(0.35, 0.8, climate.ground.y) * (0.72 * smoothstep(0.62, 0.30, tint.g / 0.066) + 0.10);
+        pbr_input.material.base_color = vec4(mix(pbr_input.material.base_color.rgb, vec3(0.74, 0.79, 0.86), caught), 1.0);
         pbr_input.material.metallic = 0.0;
         pbr_input.material.perceptual_roughness = 0.72;
-        pbr_input.material.reflectance = vec3(0.24);
+        // Nothing shines at the bottom of a groove: that is what draws the tread
+        let worn = mix(1.0, smoothstep(0.35, 0.85, tint.g / 0.066), black);
+        pbr_input.material.reflectance = vec3(0.26 * worn);
+        pbr_input.specular_occlusion *= worn;
+        pbr_input.diffuse_occlusion *= mix(0.35, 1.0, worn);
         glow = (tint * 1.1 + 0.006) * (lift * 1.6 + under * mix(1.0, 0.55, black)) + (tint * 1.5 + 0.022) * wash + spark * 0.11 + world(r, p, 0.55) * (0.014 + 0.115 * pow(slant, 2.6)) + (ceiling * show.x * vec3(1.05, 1.0, 0.95) * mix(0.025, 0.050, black) + strip * show.y * 0.030) * rib * rib + rim * mix(0.34, 0.15, night);
+        glow *= mix(0.32, 1.08, worn) * mix(1.0, 0.66, black * vault);
     } else {
         // Struck gold: polished reliefs, duller hollows
         pbr_input.material.base_color = vec4(vec3(1.0, 0.56, 0.10) * tint * 0.42, 1.0);
@@ -263,6 +273,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.diffuse_occlusion *= 1.0 - 0.88 * vault;
     pbr_input.specular_occlusion *= 1.0 - vault;
     pbr_input.N = n;
+    glow *= steady;
     pbr_input.material.emissive = vec4(glow * view.exposure, 0.0);
 
 @if(PREPASS_PIPELINE)

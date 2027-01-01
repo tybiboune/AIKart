@@ -146,7 +146,10 @@ impl Model {
             self.wheels.push(Wheel { at: v(side * x, radius, z), radius, width, camber: camber * side, front: z > 0.0 });
             let (tyre, rim, metal, dark) = wheel_shapes(radius, width, knobbly);
             let face = Transform::from_scale(v(side, 1.0, 1.0));
-            self.put(Finish::Rubber, bone, tyre.moved(face), Vec4::new(0.070, 0.068, 0.066, 1.0));
+            // The grooves and the cuts are already drawn in darker tones: the rubber is laid under them, not over
+            let mut tyre = tyre.moved(face);
+            tyre.vertices.iter_mut().for_each(|p| p.color *= Vec4::new(0.070, 0.068, 0.066, 1.0));
+            self.lay(Finish::Rubber, bone, tyre);
             // The painted band on the sidewall, broken like a worn stencil
             if !knobbly {
                 let rim = radius * 0.64;
@@ -411,8 +414,8 @@ fn wheel_shapes(radius: f32, width: f32, knobbly: bool) -> (Shape, Shape, Shape,
     } else {
         // Nearly slick: channels around the tread
         for c in CHANNELS {
-            let (a, b) = (h * (c - 0.046), h * (c + 0.046));
-            profile.extend([(a - 0.003, r), (a, r - 0.010), (b, r - 0.010), (b + 0.003, r)]);
+            let (a, b) = (h * (c - 0.082), h * (c + 0.082));
+            profile.extend([(a - 0.004, r), (a, r - 0.020), (b, r - 0.020), (b + 0.004, r)]);
         }
     }
     profile.extend([(h * 0.76, r * 0.99), (h * 0.9, r * 0.955), (h, rim + (r - rim) * 0.62), (h * 0.97, rim + (r - rim) * 0.35), (h * 0.8, rim)]);
@@ -434,13 +437,13 @@ fn wheel_shapes(radius: f32, width: f32, knobbly: bool) -> (Shape, Shape, Shape,
             // Each rib is worn in its own way
             let rib = CHANNELS.iter().filter(|c| **c * h < p.pos.x).count();
             let worn = [0.92, 1.12, 1.0, 1.15, 0.90][rib];
-            p.color *= (Vec3::splat(if out.length() < r - 0.005 { 0.20 } else { worn })).extend(1.0);
+            p.color *= (Vec3::splat(if out.length() < r - 0.005 { 0.14 } else { worn })).extend(1.0);
         }
         // Slanting cuts from the channels to the shoulders
         for i in 0..24 {
             for side in [-1.0f32, 1.0] {
                 let a = (i as f32 + if side > 0.0 { 0.5 } else { 0.0 }) / 24.0 * TAU;
-                let cut = block((h * 0.27, 0.005, 0.013), 0.001).tinted(Vec4::new(0.30, 0.30, 0.30, 1.0)).moved(Transform::from_xyz(side * h * 0.375, r * 0.9982, 0.0).with_rotation(Quat::from_rotation_y(side * 0.45)));
+                let cut = block((h * 0.32, 0.006, 0.036), 0.001).tinted(Vec4::new(0.16, 0.16, 0.16, 1.0)).moved(Transform::from_xyz(side * h * 0.375, r * 0.9982, 0.0).with_rotation(Quat::from_rotation_y(side * 0.45)));
                 tyre.add(&cut, Transform::from_rotation(Quat::from_rotation_x(a)));
             }
         }
