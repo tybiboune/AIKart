@@ -111,7 +111,7 @@ pub fn spawn(mut commands: Commands, script: Res<crate::capture::Script>, canvas
         ),
         (
             TemporalAntiAliasing::default(),
-            MotionBlur { shutter_angle: 0.021, samples: 7 },
+            MotionBlur { shutter_angle: 0.014, samples: 7 },
             Bloom { intensity: 0.12, ..Bloom::NATURAL },
             Tonemapping::AgX,
             DebandDither::Enabled,
@@ -229,7 +229,9 @@ pub fn chase(
     chase.shake = lerp(chase.shake, rough, ease(6.0)).max((b.impact * 0.09).min(1.0));
     let follow = Vec3::new(ease(26.0), ease(11.0), ease(26.0));
     chase.position += (pose.pos - chase.position) * follow;
-    chase.tunnel = lerp(chase.tunnel, inside, ease(3.0));
+    // The eye gets used to the dark while the mouth of the tunnel grows in front of it
+    let soon = world.track.in_tunnel(kart.body.t + 10.0 / world.track.length) as u32 as f32;
+    chase.tunnel = lerp(chase.tunnel, inside.max(soon * 0.45).min(0.35 + soon * 0.65), ease(5.5));
     chase.street = lerp(chase.street, world.track.on_street(kart.body.t) as u32 as f32, ease(1.6));
     chase.fov = lerp(chase.fov, 52.0 + pace.min(1.2) * 8.5 + boost * 14.0, ease(6.0));
 
@@ -281,6 +283,9 @@ pub fn chase(
     if let Some(mirrors) = mirrors {
         let wet = world.weather.wet;
         mirrors.max_perceptual_roughness = lerp(0.16, 0.38, wet)..lerp(0.24, 0.5, wet);
+        // By night the lamps are drawn in the road by its own shader: what is left to mirror is dim
+        mirrors.linear_steps = if daylight.night > 0.5 { 16 } else { 32 };
+        mirrors.bisection_steps = if daylight.night > 0.5 { 4 } else { 6 };
     }
     grading.global.post_saturation = look.saturation * lerp(1.0, 0.86, daylight.night);
     grading.global.temperature = look.warmth * (1.0 - daylight.night);

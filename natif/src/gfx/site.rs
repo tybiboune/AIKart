@@ -239,6 +239,10 @@ impl Site {
                 site.lamps.push(Transform::from_translation(foot).with_rotation(Quat::from_rotation_y(to_road.x.atan2(to_road.z))));
             }
         }
+        // No bough hides the head of a lamp, or its light would end in the leaves
+        for l in &site.lamps {
+            site.clear.push((l.transform_point(Vec3::new(0.0, 0.0, 0.9)).xz(), 3.2));
+        }
         for side in [1.0f32, -1.0] {
             let count = (track.length / 1.6) as usize;
             let mut line: Vec<Vec3> = vec![];

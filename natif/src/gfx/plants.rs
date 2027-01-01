@@ -762,7 +762,11 @@ fn boulders(track: &Track, terrain: &Terrain, mountain: bool, rng: &mut Rng, tak
         let side = rng.sign();
         for k in 0..3 + rng.below(4) {
             let t = wrap((s + rng.centered() * if k == 0 { 0.0 } else { 7.0 }) / track.length);
-            let size = if k == 0 { rng.range(0.75, 1.5) } else { rng.range(0.2, 0.55) };
+            let size = match k {
+                0 => rng.range(0.9, if mountain { 2.3 } else { 1.6 }),
+                1 => rng.range(0.55, 1.15),
+                _ => rng.range(0.2, 0.55),
+            };
             let Some(p) = roadside(track, terrain, t, side, 2.5 + size * 0.8 + rng.f() * 1.6) else { continue };
             if taken.iter().any(|(c, r)| c.distance(p.xz()) < r + size * 0.5) {
                 continue;
@@ -770,7 +774,7 @@ fn boulders(track: &Track, terrain: &Terrain, mountain: bool, rng: &mut Rng, tak
             taken.push((p.xz(), size * 0.7));
             out.push(Placed { at: Transform::from_translation(p - Vec3::Y * size * 0.22).with_rotation(tilt(rng, 0.3) * Quat::from_rotation_y(rng.f() * TAU)).with_scale(Vec3::splat(size)) });
         }
-        s += if mountain { rng.range(16.0, 38.0) } else { rng.range(40.0, 110.0) };
+        s += if mountain { rng.range(11.0, 26.0) } else { rng.range(30.0, 80.0) };
     }
     // Others came out of the slopes that overlook the road, one large with its splinters
     let mut s = 12.0;
@@ -1420,6 +1424,10 @@ fn land_maps(track: &Track, terrain: &Terrain, site: &super::site::Site, canopy:
                 }
                 if worn[j * n + i] > 0 {
                     density = 0.0;
+                }
+                // No meadow hangs on a wall of rock
+                if edge > SHOULDER_WIDTH + 0.5 {
+                    density *= 1.0 - smoothstep(0.30, 0.62, s.w) * smoothstep(0.90, 0.74, terrain.normal(x, z).y);
                 }
                 // Little grass grows in the shade
                 let shade = canopy.at(x, z);

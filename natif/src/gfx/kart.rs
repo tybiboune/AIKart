@@ -368,10 +368,10 @@ fn wheel_shapes(radius: f32, width: f32, knobbly: bool) -> (Shape, Shape, Shape,
     if knobbly {
         profile.extend([(-h * 0.3, r), (h * 0.3, r)]);
     } else {
-        // Four grooves around the tread
-        for c in [-0.52f32, -0.18, 0.18, 0.52] {
-            let (a, b) = (h * (c - 0.045), h * (c + 0.045));
-            profile.extend([(a - 0.003, r), (a, r - 0.013), (b, r - 0.013), (b + 0.003, r)]);
+        // Nearly slick: thin lines around the tread
+        for c in [-0.50f32, -0.17, 0.17, 0.50] {
+            let (a, b) = (h * (c - 0.026), h * (c + 0.026));
+            profile.extend([(a - 0.003, r), (a, r - 0.008), (b, r - 0.008), (b + 0.003, r)]);
         }
     }
     profile.extend([(h * 0.76, r * 0.99), (h * 0.9, r * 0.955), (h, rim + (r - rim) * 0.62), (h * 0.97, rim + (r - rim) * 0.35), (h * 0.8, rim)]);
@@ -386,11 +386,11 @@ fn wheel_shapes(radius: f32, width: f32, knobbly: bool) -> (Shape, Shape, Shape,
         }
     }
     if !knobbly {
-        // Slanted sipes on the shoulders, and a raised line of moulded letters on the sidewall
+        // A raised line of moulded marks on the sidewall
         for i in 0..44 {
             for side in [-1.0f32, 1.0] {
                 let a = (i as f32 + if side > 0.0 { 0.5 } else { 0.0 }) / 44.0 * TAU;
-                let sipe = block((h * 0.20, 0.004, 0.007), 0.0015).tinted(Vec4::new(0.25, 0.25, 0.25, 1.0)).moved(Transform::from_xyz(side * h * 0.79, r * 0.992, 0.0).with_rotation(Quat::from_rotation_y(side * 0.5) * Quat::from_rotation_z(-side * 0.10)));
+                let sipe = block((0.004, h * 0.05, 0.010), 0.0015).tinted(Vec4::new(0.25, 0.25, 0.25, 1.0)).moved(Transform::from_xyz(side * h * 0.985, r * 0.86, 0.0).with_rotation(Quat::from_rotation_y(side * 0.5) * Quat::from_rotation_z(-side * 0.10)));
                 tyre.add(&sipe, Transform::from_rotation(Quat::from_rotation_x(a)));
             }
         }
@@ -546,7 +546,7 @@ fn kart(color: Vec4) -> Model {
     m.decals.push((Transform::from_xyz(0.0, 0.43, -1.557).with_rotation(Quat::from_rotation_x(-FRAC_PI_2)), Vec2::new(0.62, 0.14)));
     // A white line along the top of the blade, above the name of the race on the blade that the followers read
     m.body(Paint, block((1.40, 0.016, 0.035), 0.006).moved(Transform::from_xyz(0.0, 1.2786, -1.4985).with_rotation(Quat::from_rotation_x(-0.5))), WHITE);
-    m.pair(Paint, block((0.032, 0.05, 0.57), 0.012).at(0.7205, 1.285, -1.42), WHITE);
+    m.pair(Matt, block((0.034, 0.022, 0.57), 0.010).at(0.7205, 1.302, -1.42), CARBON);
     m.decals.push((Transform::from_xyz(0.0, 1.2332, -1.5786).with_rotation(Quat::from_rotation_x(-0.5)), Vec2::new(0.55, 0.124)));
     m.pair(Paint, block((0.03, 0.36, 0.56), 0.014).at(0.72, 1.12, -1.42), color);
     // The end plates carry the name too, over a skirt of carbon held by screws
@@ -1152,8 +1152,9 @@ pub fn pose(
         // In a tunnel the same lamp would burn white
         let eased = if race.world.track.in_tunnel(karts[lamp.0].body.t) { 0.17 } else { 0.42 };
         if let Some(m) = materials.get_mut(&material.0) {
-            let glow = eased * if on { 6_500.0 } else { 260.0 + daylight.night * 1_100.0 } * if daylight.night > 0.5 { 0.0085 } else { 1.0 };
-            let wanted = LinearRgba::rgb(glow, glow * 0.02, glow * 0.012);
+            let glow = eased * if on { 4_200.0 } else { 150.0 + daylight.night * 1_210.0 } * if daylight.night > 0.5 { 0.0044 } else { 1.0 };
+            // Pure red: any more of the others and the glass turns pink where it is brightest
+            let wanted = LinearRgba::rgb(glow, glow * 0.006, glow * 0.002);
             if m.emissive != wanted {
                 m.into_inner().emissive = wanted;
             }

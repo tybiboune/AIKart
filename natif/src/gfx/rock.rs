@@ -326,5 +326,37 @@ pub fn ledges(track: &Track, terrain: &Terrain, seed: u32) -> Vec<(Vec3, f32)> {
             s += rng.range(1.0, 2.4);
         }
     }
+    brow(track, terrain, &mut rng, &mut out);
     out
+}
+
+/// Bushes that hang over the brow of the cliffs above the sea, where the meadow would end on a hard line
+fn brow(track: &Track, terrain: &Terrain, rng: &mut aikart_sim::rng::Rng, out: &mut Vec<(Vec3, f32)>) {
+    let Some(land) = &track.land else { return };
+    let (row, side) = (terrain.segments + 1, terrain.size / 2.0);
+    let near = track.width() / 2.0 + SHOULDER_WIDTH + 1.2;
+    for iz in 1..terrain.segments {
+        for ix in 1..terrain.segments {
+            let i = iz * row + ix;
+            let d = terrain.distance[i];
+            if d < near || d > 130.0 {
+                continue;
+            }
+            let (x, z) = (ix as f32 * GROUND_CELL - side, iz as f32 * GROUND_CELL - side);
+            // Meadow here, bare and steep rock one cell lower
+            if land.sea_wall(x, z) < 0.05 || terrain.splat[i].w > 0.45 {
+                continue;
+            }
+            let here = terrain.height(x, z);
+            let falls = [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)].iter().any(|(a, b)| {
+                let j = (iz as i32 + b) as usize * row + (ix as i32 + a) as usize;
+                let low = terrain.height(x + *a as f32 * GROUND_CELL, z + *b as f32 * GROUND_CELL);
+                terrain.splat[j].w > 0.45 && here - low > GROUND_CELL * 0.35
+            });
+            if falls && rng.chance(0.75) {
+                let (x, z) = (x + rng.centered() * GROUND_CELL, z + rng.centered() * GROUND_CELL);
+                out.push((Vec3::new(x, terrain.height(x, z) - 0.1, z), rng.range(0.7, 1.5)));
+            }
+        }
+    }
 }

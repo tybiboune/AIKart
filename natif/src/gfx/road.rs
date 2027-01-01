@@ -67,7 +67,7 @@ pub fn spawn(
         for at in built.lanterns {
             commands.spawn((
                 Level,
-                PointLight { color: Color::srgb(1.0, 0.79, 0.57), intensity: 3_700_000.0 * dim, range: 12.5, radius: 0.14, ..default() },
+                PointLight { color: Color::srgb(1.0, 0.79, 0.57), intensity: 4_600_000.0 * dim, range: 15.0, radius: 0.14, ..default() },
                 super::glints::Glint { light: Vec3::new(1.0, 0.46, 0.12) * lerp(880_000.0, 620.0, race.daylight.night), radius: 0.2, kart: None },
                 Transform::from_translation(at),
             ));

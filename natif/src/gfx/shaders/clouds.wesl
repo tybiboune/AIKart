@@ -240,12 +240,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
                 clear = 0;
                 // Light left after crossing the cloud towards the sun
                 var depth = 0.0;
-                var reach = 60.0;
-                for (var k = 0; k < 4; k++) {
+                // Two places are enough under a closed sky, where nothing casts a shadow with an edge
+                var reach = 120.0;
+                for (var k = 0; k < 2; k++) {
                     let q = p + sun * reach;
                     let hq = saturate((length(q + vec3(0.0, PLANET, 0.0)) - PLANET - base) / thick);
-                    depth += density(q, hq, k < 1) * reach * 0.9;
-                    reach *= 2.1;
+                    depth += density(q, hq, false) * reach * 1.6;
+                    reach *= 3.8;
                 }
                 // Several orders of scattering, each softer and going deeper
                 var scatter = 0.0;
@@ -278,7 +279,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
                 weighted += t * captured;
                 weight += captured;
                 transmittance *= through;
-                if transmittance < 0.03 { break; }
+                if transmittance < 0.07 { break; }
             }
             t += stride;
         }

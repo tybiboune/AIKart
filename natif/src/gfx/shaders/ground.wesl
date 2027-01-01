@@ -284,7 +284,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Moss gathers in cushions
         let moss = smoothstep(0.52, 0.72, fine.y + (s.color.a - 0.5) * 0.3) * 0.65 * (1.0 - autumn * 0.8);
         let mixed = mix(s.color.rgb, far.color.rgb, k);
-        let leaves = mixed * mix(vec3(0.92, 0.94, 0.80), vec3(1.12, 0.98, 0.82), autumn);
+        let leaves = mixed * mix(vec3(0.92, 0.94, 0.80), vec3(1.04, 0.96, 0.84), autumn);
         let damp = mix(leaves, dot(leaves, vec3(0.3, 0.6, 0.1)) * vec3(0.62, 1.02, 0.20), moss);
         color = mix(color, vec4(damp, s.color.a), litter);
         surface = mix(surface, mix(s.surface, far.surface, k), litter);
@@ -335,7 +335,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             tint *= mix(1.0, mix(0.66, 1.20, smoothstep(0.25, 0.70, grit)), close_ * 0.85);
         }
         // The ochre of its picture stays as a stain here and there, on a stone that is grey
-        let stain = mix(0.34, 0.95, smoothstep(0.50, 0.68, beds.z * 0.6 + fine.y * 0.4));
+        let stain = mix(0.28, 0.70, smoothstep(0.50, 0.68, beds.z * 0.6 + fine.y * 0.4));
         albedo = mix(albedo, mix(vec3(dot(albedo, vec3(0.3, 0.6, 0.1))) * vec3(1.03, 1.0, 0.94), albedo, stain), saturate(raw.w * 1.3));
         albedo *= mix(vec3(1.0), tint * settings.rock.rgb, raw.w);
         let pale = dot(albedo, vec3(0.3, 0.6, 0.1));

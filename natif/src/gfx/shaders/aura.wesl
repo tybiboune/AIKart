@@ -37,8 +37,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let edge = 1.0 - smoothstep(0.02, 0.09, honeycomb(place * 1.4));
         let wave = pow(0.5 + 0.5 * sin(n.y * 5.0 - time * 5.0), 6.0);
         let side = smoothstep(0.85, 0.25, facing);
-        light = rim * 1.15 + edge * (0.03 + 0.35 * wave) * (0.06 + 0.6 * side) + 0.004;
-        cover = cover * (rim * 0.35 + edge * side * 0.12);
+        // Two lights in the glass, above on the left and low on the right, and currents that run in its thickness
+        let aside = normalize(cross(vec3(0.0, 1.0, 0.0), to_eye));
+        let high = pow(saturate(dot(n, normalize(to_eye * 0.72 - aside * 0.52 + vec3(0.0, 0.62, 0.0)))), 90.0);
+        let low = pow(saturate(dot(n, normalize(to_eye * 0.60 + aside * 0.66 - vec3(0.0, 0.22, 0.0)))), 50.0);
+        let stream = 0.5 + 0.5 * sin(n.y * 9.0 + sin(n.x * 5.0 + time * 1.3) * 2.0 - time * 2.2);
+        let skin = smoothstep(0.96, 0.30, facing);
+        light = rim * 1.15 + edge * (0.05 + 0.45 * wave) * (0.10 + 0.6 * side) + skin * (0.035 + 0.07 * stream * stream) + high * 0.55 + low * 0.22 + 0.004;
+        cover = cover * (rim * 0.35 + edge * side * 0.12 + high * 0.3);
     } else if settings.options.x < 1.5 {
         let lines = 0.72 + 0.28 * sin(in.world_position.y * 70.0 - time * 9.0);
         light = (0.10 + rim * 0.95) * lines;

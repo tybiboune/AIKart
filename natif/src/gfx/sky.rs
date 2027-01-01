@@ -257,12 +257,14 @@ pub fn follow_weather(
     sun.0.illuminance = lux::RAW_SUNLIGHT * through * strength;
     sun.0.color = if daylight.night > 0.5 { Color::srgb(0.72, 0.82, 1.0) } else {
         // The gold of a long afternoon, that the snow keeps white
-        let gold = Vec3::new(1.10, 0.98, 0.84).lerp(Vec3::new(1.04, 1.0, 0.95), w.snow_cover.max(overcast));
+        let gold = Vec3::new(1.10, 0.98, 0.84).lerp(Vec3::new(1.04, 1.0, 0.95), w.snow_cover);
+        // Through a closed sky it comes as grey as the clouds
+        let gold = gold.lerp(Vec3::new(0.90, 1.0, 1.10), overcast * (1.0 - w.snow_cover));
         Color::linear_rgb(gold.x, gold.y, gold.z)
     };
     // Under a covered sky the light comes from everywhere; by night the stars leave a faint glow
     let covered = overcast * daylight.elevation.sin().max(0.05).powf(0.7) * lerp(1.0, lerp(0.66, 0.45, s.snow), s.storm);
-    ambient.brightness = lerp(covered * lerp(5200.0, 7600.0, s.snow), 5.6, daylight.night);
+    ambient.brightness = lerp(covered * lerp(5200.0, 7600.0, s.snow), 8.4, daylight.night);
     ambient.color = if daylight.night > 0.5 { Color::srgb(0.66, 0.78, 1.0) } else { Color::srgb(0.88, 0.94, 1.0) };
     *sun.1 = Transform::default().looking_to(-daylight.to_sun(), Vec3::Y);
 
@@ -271,7 +273,7 @@ pub fn follow_weather(
     if daylight.night <= 0.5 {
         // Snow sends back far more of it, and coloured by the sky
         let bounce = Vec3::new(1.0, 0.88, 0.70).lerp(Vec3::new(1.07, 1.13, 1.25), w.snow_cover);
-        let warm = colour * bounce * lux::RAW_SUNLIGHT * daylight.elevation.sin().max(0.05).powf(0.8) * (1.0 - overcast) * (1.0 - daylight.night) * 0.029 * look.fill;
+        let warm = colour * bounce * lux::RAW_SUNLIGHT * daylight.elevation.sin().max(0.05).powf(0.8) * (1.0 - overcast) * (1.0 - daylight.night) * 0.041 * look.fill;
         let veil = Vec3::new(0.80, 0.89, 1.0) * covered * lerp(5200.0, 7600.0, s.snow);
         // Bright mist lights the ground from every side, in gold
         let sum = (warm + veil) * Vec3::ONE.lerp(Vec3::new(1.95, 1.74, 1.46), mist * (1.0 - overcast));

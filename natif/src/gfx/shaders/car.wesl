@@ -84,10 +84,11 @@ fn world(r: vec3<f32>, p: vec3<f32>, blur: f32) -> vec3<f32> {
 fn studio(n: vec3<f32>, eye: vec3<f32>, slide: f32) -> vec2<f32> {
     let side = normalize(cross(vec3(0.0, 1.0, 0.0), eye));
     let q = vec2(dot(n, side), dot(n, cross(eye, side)));
-    let above = 0.11 + 1.35 * smoothstep(0.16, 0.66, q.y) + 0.42 * smoothstep(-0.22, -0.80, q.y);
+    // A grey body, a thin bright line near the top, the dark of the horizon, and the road that lights it from below
+    let above = 0.13 + 0.50 * smoothstep(0.06, 0.50, q.y) + 0.95 * exp(-pow((q.y - 0.66) / 0.15, 2.0)) + 0.40 * smoothstep(-0.24, -0.72, q.y);
     let gap = 1.0 - 0.72 * exp(-pow((q.x - 0.24 - slide * 0.2) / 0.17, 2.0));
     let level = smoothstep(-0.85, -0.2, q.y);
-    let strips = exp(-pow((q.x + 0.50 - slide * 0.3) / 0.115, 2.0)) + 0.55 * exp(-pow((q.x - 0.68 - slide * 0.2) / 0.085, 2.0)) + 0.55 * exp(-pow((q.y - 0.60) / 0.075, 2.0));
+    let strips = exp(-pow((q.x + 0.50 - slide * 0.3) / 0.085, 2.0)) + 0.55 * exp(-pow((q.x - 0.68 - slide * 0.2) / 0.065, 2.0)) + 0.50 * exp(-pow((q.y - 0.66) / 0.055, 2.0));
     return vec2(above * gap, strips * level);
 }
 
@@ -118,7 +119,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let vault = saturate(settings.options.y);
     let gloom = (1.0 - climate.sun.w) * (1.0 - night);
     // Stronger from above: a light without direction would flatten the shapes
-    let lift = (mix(110.0 * gloom, 430.0, vault) * (1.0 - night) + mix(0.66, 0.30, vault) * night) * mix(0.30, 1.35, saturate(n.y * 0.5 + 0.5));
+    let lift = (mix(110.0 * gloom, 430.0, vault) * (1.0 - night) + mix(0.56, 0.30, vault) * night) * mix(mix(0.30, 0.10, night), mix(1.35, 1.75, night), saturate(n.y * 0.5 + 0.5));
     // Tyres and frame in the shade of the trees: what the sky and the road send under there. In the sun it does not show
     let under = vec3(0.90, 0.99, 1.10) * 720.0 * climate.sun.w * (1.0 - night) * (1.0 - vault) * mix(0.55, 1.25, saturate(n.y * 0.5 + 0.5));
     let rim = slant * slant * slant * (vec3(0.55, 0.70, 1.0) * 1.5 * night + vec3(1.0, 0.82, 0.58) * 680.0 * vault * (1.0 - night * 0.9975));
@@ -198,7 +199,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let flakes = mix(1.0, 0.34, pale) * rich * (world(normalize(mix(r, n, 0.35)), p, 1.0) * 0.16 + ceiling * show.x * 0.24 + strip * show.y * 0.30) * clean;
         // The lacquer is a clean mirror laid over the pigment: the line of the trees and the clouds run along it
         let coat = (world(r, p, 0.10) * (0.105 + 0.74 * pow(slant, 3.2)) * mix(0.12, 1.0, clean) + strip * show.y * show.y * 0.19 * clean + spark * 0.30 * clean) * (1.0 - grime * 1.6);
-        glow = ((flakes + coat) * (1.0 + edge * 0.7) + rich * (lift + wash + under * 0.45) + rim) * (1.0 - powder) * (1.0 - gap * 0.9);
+        glow = ((flakes + coat) * (1.0 + edge * 0.7) + rich * (lift + wash + under * 0.45) + rim * mix(vec3(1.0), 0.25 + rich * 1.2, night)) * (1.0 - powder) * (1.0 - gap * 0.9);
         pbr_input.material.base_color *= vec4(vec3(1.0 - gap * 0.88), 1.0);
     } else if settings.options.x < 1.5 {
         // Chrome: nothing but its reflections
@@ -213,7 +214,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         var metal = (plain * 0.80 + bands * 0.52) * grain_;
         // Polished steel is made of blacks as much as of whites: without them it is grey plastic
         let level = dot(metal, vec3(0.30, 0.59, 0.11)) / max(dot(ceiling, vec3(0.30, 0.59, 0.11)), 0.001);
-        metal *= mix(0.20, 1.45, smoothstep(0.14, 0.92, level));
+        metal *= mix(0.16, 1.18, smoothstep(0.10, 1.05, level));
         // Oil and burnt dust stay in the hollows and low down on the engine
         if place_.y > -5.0 {
             let soot = textureSampleLevel(noise_map, noise_sampler, place_ * vec2(1.9, 1.5) + n.xy * 0.23, 0.5);
@@ -231,11 +232,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Rubber and dull parts: grey rather than black, with a broad sheen and the light of the place in their hollows
         // In full sun a tyre stays nearly black, and never turns brown
         let black = smoothstep(0.13, 0.05, max(tint.r, max(tint.g, tint.b)));
-        pbr_input.material.base_color = vec4(tint * mix(vec3(1.0), vec3(0.58, 0.62, 0.68), black * (1.0 - 0.3 * night)), 1.0);
+        pbr_input.material.base_color = vec4(tint * mix(vec3(1.0), vec3(0.36, 0.38, 0.41), black * (1.0 - 0.3 * night)), 1.0);
         pbr_input.material.metallic = 0.0;
         pbr_input.material.perceptual_roughness = 0.72;
         pbr_input.material.reflectance = vec3(0.24);
-        glow = (tint * 1.5 + 0.012) * (lift * 1.6 + under) + (tint * 1.5 + 0.022) * wash + spark * 0.018 + world(r, p, 1.0) * (0.009 + 0.060 * pow(slant, 3.0)) + (ceiling * show.x + strip * show.y) * 0.025 + rim * 0.34;
+        glow = (tint * 1.1 + 0.006) * (lift * 1.6 + under * mix(1.0, 0.55, black)) + (tint * 1.5 + 0.022) * wash + spark * 0.018 + world(r, p, 1.0) * (0.009 + 0.060 * pow(slant, 3.0)) + (ceiling * show.x + strip * show.y) * 0.025 + rim * 0.34;
     } else {
         // Struck gold: polished reliefs, duller hollows
         pbr_input.material.base_color = vec4(vec3(1.0, 0.56, 0.10) * tint * 0.42, 1.0);

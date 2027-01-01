@@ -183,9 +183,11 @@ pub fn build(track: &Track, start: f32, long: f32, seed: u32) -> Tunnel {
             // Soot everywhere but around the lanterns, where the stone is kept clean: night between two pools of light
             let lantern = Vec2::new((d - arch + 0.75) / 3.4, (high - SPRING - 0.1) / 3.0).length_squared();
             let pool = 0.36 + 0.86 * (-lantern).exp();
+            // The smoke of every lantern has blackened the vault above it
+            let plume = (-((d - arch + 0.85) / (0.35 + 0.16 * (high - SPRING).max(0.0))).powi(2)).exp() * smoothstep(SPRING + 1.3, SPRING + 2.4, high) * smoothstep(SPRING + 6.5, SPRING + 3.5, high);
             let near_day = (-d.min(long - d) / 5.0).exp();
             let corner = corner * pool.max(near_day);
-            let tint = Vec3::new(0.80, 0.80, 0.82).lerp(Vec3::new(0.46, 0.56, 0.30), green * 0.75) * (1.0 - 0.30 * soot) * (0.40 + 0.60 * corner);
+            let tint = Vec3::new(0.80, 0.80, 0.82).lerp(Vec3::new(0.46, 0.56, 0.30), green * 0.75) * (1.0 - 0.30 * soot) * (1.0 - 0.62 * plume) * (0.40 + 0.60 * corner);
             vault.vertex(f.pos + f.left * p.x + Vec3::Y * p.y, -(f.left * out.x + Vec3::Y * out.y), Vec2::new(d, u), tint.extend(VAULT));
         }
     }
@@ -302,6 +304,21 @@ pub fn build(track: &Track, start: f32, long: f32, seed: u32) -> Tunnel {
                 v.pos.y += (v.pos - f.pos).dot(f.heading) * grade;
             }
             d += len;
+        }
+        // The string course on which the vault of cut stones rests
+        let (p, out) = section(SPRING + 1.05);
+        let count = (long / 1.25).round().max(1.0) as usize;
+        for k in 0..count {
+            let len = long / count as f32;
+            let d = len * (k as f32 + 0.5);
+            let f = frame(d);
+            let first = s.vertices.len();
+            set(&mut s, &f, Vec2::new(side * (p.x - out.x * 0.02), p.y - out.y * 0.02), Vec2::new(side * out.x, out.y), Vec3::new(0.34, 0.21, len - 0.012), 0.0, grey(&mut rng));
+            // It runs in one line, down the slope of the road
+            let grade = (frame(d + len / 2.0).pos.y - frame(d - len / 2.0).pos.y) / len;
+            for v in &mut s.vertices[first..] {
+                v.pos.y += (v.pos - f.pos).dot(f.heading) * grade;
+            }
         }
         let count = (long / 1.1) as usize;
         let cable: Vec<Vec3> = (0..=count)

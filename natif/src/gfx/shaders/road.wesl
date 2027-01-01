@@ -109,7 +109,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     color = mix(color, vec3(0.016, 0.016, 0.018), seal * 0.42);
     rough = mix(rough, 0.62, seal * 0.8);
     // Years of sun and wheels: the bitumen greys in broad stains
-    color *= mix(0.80, 1.26, smoothstep(0.30, 0.70, broad.x * 0.65 + fine.y * 0.35));
+    color *= mix(0.74, 1.30, smoothstep(0.30, 0.70, broad.x * 0.65 + fine.y * 0.35));
 
     // Rubber laid along the racing line: it cuts the bends on the inside
     let bend = in.color.g * 2.0 - 1.0;
@@ -117,7 +117,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let lane = across - line_at;
     let tracks = exp(-pow((abs(lane) - 0.86) / 0.3, 2.0)) * 0.55 + exp(-pow(lane / 1.7, 2.0)) * 0.45;
     let rubber = tracks * (0.5 + abs(bend) * 0.7) * (0.75 + fine.z * 0.5);
-    color = mix(color, vec3(0.034, 0.031, 0.028), clamp(rubber * 0.5, 0.0, 0.7));
+    color = mix(color, vec3(0.034, 0.031, 0.028), clamp(rubber * 0.66, 0.0, 0.78));
+    // Years of wheels have combed the surface: long pale and dark threads that run with the road
+    let thread = textureSample(noise_map, noise_sampler, vec2(across * 0.92, along * 0.021));
+    let strand = textureSample(noise_map, noise_sampler, vec2(across * 0.27 + 0.4, along * 0.008));
+    color *= 1.0 + ((thread.x - 0.5) * 0.62 + (strand.y - 0.5) * 0.70) * (1.0 - in.color.r * 0.5);
     rough = mix(rough, 0.6, clamp(rubber, 0.0, 1.0) * 0.6);
 
     // Someone braked too late here: two black streaks that drift and fade
@@ -319,7 +323,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let r = mix(mix(0.31, mix(0.20, 0.25, deep), patches), 0.16, pool);
         // Each stone that sticks out of the water catches a spark or stays dark
         let sparkle = mix(1.0, mix(0.80, 0.46, deep) + mix(0.42, 1.15, deep) * smoothstep(0.25, 0.85, relief), near * (1.0 - pool));
-        let sheen = shine * (1.0 + icy * 0.8) * sparkle * mix(mix(0.36, 1.12, patches), 1.25, pool) * (1.0 - on_kerb * 0.35);
+        let sheen = shine * (1.0 + icy * 0.8) * sparkle * mix(mix(0.36, 1.12, patches), 1.25, pool) * (1.0 - on_kerb * 0.35) * mix(1.0, 2.1, deep);
         var sum = vec3(0.0);
         for (var i = 0; i < 64; i++) {
             let light = settings.glints[i * 2 + 1];

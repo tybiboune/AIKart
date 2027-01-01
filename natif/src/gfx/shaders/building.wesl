@@ -131,10 +131,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if kind == GRAVEL { layer = 5u; scale = 0.4; }
     if kind == ASPHALT { layer = 4u; scale = 0.3; }
     if kind == VAULT { layer = 9u; scale = 0.40; }
+    // Above the string course the rubble gives way to a vault of cut stones, laid in rows
+    let crown = kind == VAULT && in.uv.y > 4.25 && in.uv.y < 20.06;
+    if crown { layer = 18u; scale = 0.8; }
     var uv = in.uv * scale;
     // Thickness of the relief, in metres
     var thick = 0.0;
-    if kind == VAULT { thick = 0.15; }
+    if kind == VAULT { thick = select(0.15, 0.03, crown); }
     if kind == STONE { thick = 0.11; }
     if kind == PAVING { thick = 0.055; }
     if kind == TILES { thick = 0.075; }
@@ -199,7 +202,29 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             color *= mix(vec3(1.0), vec3(0.74, 0.70, 0.62), smoothstep(0.55, 0.80, cloud.z * 0.6 + patch_.x * 0.4) * 0.6);
         }
     }
-    if kind == VAULT {
+    if crown {
+        let place = vec2(in.uv.x / 0.98, (in.uv.y - 4.25) / 0.4517);
+        let course = floor(place.y);
+        let block_ = vec2(place.x + fract(course * 0.5) + 0.12 * sin(course * 7.3), place.y);
+        let id = floor(block_);
+        // Worn corners: the joint wanders a little
+        let inside = (0.5 - abs(fract(block_) - 0.5)) * vec2(0.98, 0.4517) - (fine.xy - 0.5) * 0.012;
+        let hard = 1.0 / max(far * 0.0016, 0.004);
+        let gap = saturate(1.0 - (min(inside.x, inside.y) - 0.008) * hard) * smoothstep(75.0, 30.0, far);
+        let bevel = smoothstep(vec2(0.050), vec2(0.010), inside) * sign(fract(block_) - 0.5);
+        let own = hash21(id + 3.7);
+        let other = hash21(id.yx + 11.3);
+        color *= mix(0.66, 1.16, own) * mix(vec3(1.05, 0.96, 0.84), vec3(0.84, 0.86, 0.92), other) * 0.92;
+        color *= 1.0 - 0.72 * gap;
+        ao *= 1.0 - 0.5 * gap;
+        tn = normalize(vec3(tn.xy * 1.5 + bevel * 0.55 + (vec2(own, other) - 0.5) * 0.16, tn.z));
+        // Lime washed out of the joints, and damp patches that shine
+        let lime = smoothstep(0.60, 0.78, textureSample(noise_map, noise_sampler, vec2(in.uv.x / 3.1, in.uv.y / 9.0) + 0.37).z);
+        color = mix(color, color * 0.6 + tint * vec3(0.20, 0.19, 0.17), lime * 0.55);
+        let damp = smoothstep(0.58, 0.74, textureSample(noise_map, noise_sampler, in.uv / 8.3 + 0.61).y);
+        color *= 1.0 - 0.38 * damp;
+        rough = mix(rough, 0.30, damp * 0.75);
+    } else if kind == VAULT {
         // Dark joints, stones of several quarries, and water that seeps down the wall
         color *= mix(0.34, 1.10, smoothstep(0.15, 0.62, texel.a)) * vec3(0.94, 0.86, 0.84);
         let quarry = textureSample(noise_map, noise_sampler, in.uv / 5.3);

@@ -352,11 +352,11 @@ impl Effects {
                     // Powder thrown up by the wheels, and the grains that fall back
                     if grounded && snow > 0.3 && !sheltered && self.rng.chance(pace * (0.55 + b.slide * 0.6)) {
                         let thrown = b.vel * 0.45 + up * (0.9 + pace * 1.5) + left * s * (0.7 + b.slide * 1.4);
-                        self.smoke(contact + up * 0.10, thrown, Vec4::new(0.86, 0.90, 0.96, 0.13 + 0.22 * pace + b.slide * 0.10), 0.22 + 0.16 * pace, 0.95);
-                        for _ in 0..6 {
+                        self.smoke(contact + up * 0.10, thrown, Vec4::new(0.86, 0.90, 0.96, 0.24 + 0.34 * pace + b.slide * 0.10), 0.28 + 0.24 * pace, 1.05);
+                        for _ in 0..15 {
                             let d = self.dir();
-                            let (seed, k, carried) = (self.rng.f(), self.rng.range(0.6, 1.4), self.rng.range(0.45, 0.8));
-                            self.emit(Puff { pos: contact + up * 0.06 + d * 0.10, vel: b.vel * carried + up * (1.4 + 1.8 * k) * pace.max(0.3) + left * s * (0.8 * k) + d * 0.9, color: Vec4::new(0.90, 0.93, 0.98, 0.95), size: 0.011 + 0.014 * k * seed, grow: 0.0, age: 0.0, life: 0.55 * k, gravity: 9.0, drag: 0.4, seed, glow: false, stretch: 0.016 });
+                            let (seed, k, carried) = (self.rng.f(), self.rng.range(0.6, 1.4), self.rng.range(0.40, 0.85));
+                            self.emit(Puff { pos: contact + up * 0.06 + d * 0.10, vel: b.vel * carried + up * (1.4 + 1.8 * k) * pace.max(0.3) + left * s * (0.8 * k) + d * 0.9, color: Vec4::new(0.90, 0.93, 0.98, 0.95), size: 0.012 + 0.026 * k * seed * seed, grow: 0.0, age: 0.0, life: 0.55 * k, gravity: 9.0, drag: 0.4, seed, glow: false, stretch: 0.016 });
                         }
                     }
                     if grounded && (wet > 0.25 || b.puddle > 0.2) && drops > 0 && self.rng.chance(pace * (0.35 + wet * 0.4 + b.puddle)) {
@@ -535,7 +535,7 @@ pub fn update(
         }
         if glowing {
             // Flames of the boosts: a tongue of fire on each pipe, and the light it throws around its root
-            let dim = lerp(1.0, 0.09, daylight.night);
+            let dim = lerp(1.0, 0.034, daylight.night);
             for (i, k) in world.karts.iter().enumerate().filter(|(_, k)| k.boosting()) {
                 let pose = race.pose(i);
                 let stance = super::kart::stance(pose.pos, pose.rot, &k.body);
@@ -553,9 +553,9 @@ pub fn update(
                     let power = 52_000.0 * dim * lerp(0.35, 1.0, aside);
                     let light = [power, power, power, 1.0];
                     s.quad([middle - along - across, middle - along + across, middle + along + across, middle + along - across], [light; 4], [-2.0 - fx.rng.f(), (time.elapsed_secs() * 1.7).fract()]);
-                    let glow = 9_000.0 * lerp(1.0, 0.024, daylight.night);
+                    let glow = 9_000.0 * lerp(1.0, 0.0065, daylight.night);
                     let at = root + along * 0.35;
-                    for (size, tint) in [(0.19 * long, Vec3::new(1.0, 0.27, 0.035)), (0.075, Vec3::new(0.55, 0.95, 2.6))] {
+                    for (size, tint) in [(0.15 * long, Vec3::new(1.0, 0.27, 0.035)), (0.075, Vec3::new(0.55, 0.95, 2.6))] {
                         let (r, u) = (right * size, up * size);
                         s.quad([at - r - u, at + r - u, at + r + u, at - r + u], [(tint * glow).extend(1.0).to_array(); 4], [0.0, 0.0]);
                     }

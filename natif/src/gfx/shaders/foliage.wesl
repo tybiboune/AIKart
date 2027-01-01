@@ -47,11 +47,15 @@ fn value2(p: vec2<f32>) -> f32 {
 
 /// One level of detail gives way to the next. The grid of the engine is always the same and shows on the leaves:
 /// here the draw changes with every picture, and the smoothing over time turns it into a true transparency
-fn melt(at: vec2<f32>, dither: i32) {
+/// Leaves come and go whole, or the crown would be a cloud of dots for as long as the change lasts. The newcomer is
+/// complete before the other one starts to leave.
+fn melt(at: vec2<f32>, dither: i32, leaves: f32) {
     if dither == 0 { return; }
     if dither <= -16 || dither >= 16 { discard; }
-    let draw = i32(16.0 * fract(52.9829189 * fract(dot(floor(at), vec2(0.06711056, 0.00583715))) + f32(globals.frame_count % 32u) * 0.61803399));
-    if (dither >= 0 && dither + draw >= 16) || (dither < 0 && 1 + dither + draw <= 0) { discard; }
+    let gone = f32(abs(dither)) / 16.0 * 2.0 - 1.0;
+    if gone <= 0.0 { return; }
+    let dots_ = fract(52.9829189 * fract(dot(floor(at), vec2(0.06711056, 0.00583715))) + f32(globals.frame_count % 32u) * 0.61803399);
+    if select(dots_, leaves, leaves >= 0.0) < gone { discard; }
 }
 
 fn sway(world: vec3<f32>, origin: vec3<f32>, data: vec4<f32>, time: f32) -> vec3<f32> {
@@ -134,17 +138,26 @@ fn cushion(uv: vec2<f32>, bough: f32) -> f32 {
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
 @if(VISIBILITY_RANGE_DITHER)
-    melt(in.position.xy, in.visibility_range_dither);
-    let texel = textureSampleBias(color_map, color_sampler, in.uv, view.mip_bias - 0.4);
+    melt(in.position.xy, in.visibility_range_dither, select(-1.0, 0.04 + 0.92 * value2(in.uv * 31.0), settings.tint.w < 0.5));
+    // Sharp close to the eye. Further on the leaves gather in clusters with a clean outline: one by one they would
+    // be smaller than a pixel, and the crown a cloud of dots
+    let off = distance(view.world_position, in.world_position.xyz);
+    let texel = textureSampleBias(color_map, color_sampler, in.uv, view.mip_bias - 0.4 + 1.0 * smoothstep(18.0, 75.0, off));
 @if(!PREPASS_PIPELINE || DEFERRED_PREPASS) {
     // A spray seen on its edge is a smear of stretched leaves: it melts away, and lets the sky through the crown
     if settings.tint.w < 0.35 {
         let across = normalize(cross(dpdx(in.world_position.xyz), dpdy(in.world_position.xyz)));
-        let open = smoothstep(0.14, 0.46, abs(dot(across, normalize(view.world_position - in.world_position.xyz))));
-        let draw = fract(52.9829189 * fract(dot(in.position.xy, vec2(0.06711056, 0.00583715))) + f32(globals.frame_count % 32u) * 0.61803399);
+        let open = smoothstep(0.10, 0.40, abs(dot(across, normalize(view.world_position - in.world_position.xyz)))) + smoothstep(40.0, 80.0, off);
+        // whole leaves at a time, with a clean edge, never pixel by pixel
+        let draw = 0.12 + 0.76 * value2(in.uv * 46.0 + in.color.g * 3.0);
         if open < draw { discard; }
     }
 }
+    // A painted figure seen from its edge is a splinter: nothing is better
+    if abs(settings.tint.w - 0.4) < 0.02 {
+        let across = normalize(cross(dpdx(in.world_position.xyz), dpdy(in.world_position.xyz)));
+        if abs(dot(across, normalize(view.world_position - in.world_position.xyz))) < 0.24 { discard; }
+    }
     var pad = 0.0;
     if settings.tint.w < -0.5 { pad = cushion(in.uv, in.color.b) * settings.climate.ground.y; }
     if settings.tint.w < 0.5 && texel.a < 0.5 && pad < 0.5 { discard; }
@@ -216,7 +229,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Needles let little light through
         behind = smoothstep(0.12, -0.30, dot(face, sun)) * day * (1.0 - settings.tint.w * 2.6);
         let towards = saturate(dot(-pbr_input.V, sun));
-        let glow = mix(0.82, 1.70, towards * towards) * mix(0.75, 1.15, surface.a);
+        let glow = mix(0.74, 1.62, towards * towards) * mix(0.75, 1.15, surface.a);
         let crossed = pow(color, vec3(0.92)) * vec3(0.55, 0.72, 0.37) * glow;
         let front = color * mix(vec3(1.0), vec3(0.88, 0.97, 0.66), day);
         color = min(mix(front, crossed * mix(vec3(1.0), vec3(1.22, 1.0, 0.86), climate.season.x), behind), vec3(0.88));
@@ -228,7 +241,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if settings.tint.w < 0.5 {
         color *= mix(mix(vec3(1.0), vec3(1.18, 1.03, 0.72), warm * warm * 0.7), vec3(1.0), white);
         // The heart of the crown is deep and cool, the leaves of its edge take the light
-        color *= mix(vec3(0.68, 0.78, 0.78), vec3(1.12), smoothstep(0.08, 0.80, in.color.g));
+        color *= mix(vec3(0.40, 0.52, 0.52), vec3(1.10), smoothstep(0.10, 0.92, in.color.g));
+        // The boughs form masses: some take the light, others keep the shade between them, each with its own green
+        let q = in.world_position.xyz;
+        let mass = value2(vec2(q.x + q.y * 0.6, q.z - q.y * 0.8) / 1.15) * 0.65 + value2(vec2(q.x - q.z * 0.7, q.y * 1.3) / 0.52) * 0.35;
+        color *= mix(vec3(0.60, 0.68, 0.72), vec3(1.16, 1.10, 0.96), smoothstep(0.26, 0.70, mass) * (1.0 - white) + white);
         // Close to the eye a spray shows more than its picture holds: needles, veins, grains of snow
         let close_ = smoothstep(8.0, 2.5, distance(view.world_position, in.world_position.xyz));
         color *= 1.0 + (value2(in.uv * 760.0) * 0.6 + value2(in.uv * 1710.0) * 0.4 - 0.5) * 0.62 * close_;
@@ -249,6 +266,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let painted = abs(settings.tint.w - 0.4) < 0.02;
     if painted {
         color = mix(vec3(dot(texel.rgb, vec3(0.25, 0.65, 0.10))), texel.rgb, 0.84) * settings.tint.rgb * mix(0.42, 0.84, in.color.g) * (0.85 + own * 0.25);
+        // Stems and blades are greener than the petals they carry, or from afar the whole plant is a pale ball
+        color *= mix(vec3(1.0), vec3(0.50, 0.62, 0.42), smoothstep(-0.02, 0.07, texel.g - texel.r) * smoothstep(0.02, 0.12, texel.g - texel.b));
         // White petals keep their shape in the sun
         color *= 1.0 - 0.40 * smoothstep(0.38, 0.70, min(color.r, color.g));
         // Under a closed sky nothing lights them but the clouds
