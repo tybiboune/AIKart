@@ -12,7 +12,7 @@ use bevy::pbr::{AtmosphereSettings, ScreenSpaceAmbientOcclusion, ScreenSpaceAmbi
 use bevy::post_process::bloom::Bloom;
 use bevy::post_process::motion_blur::MotionBlur;
 use bevy::prelude::*;
-use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
+use bevy::render::view::{ColorGrading, ColorGradingGlobal};
 
 /// The settings of the picture as a whole: how the light of the scene becomes the colours of the screen
 #[derive(Resource, Clone, Copy, Debug)]
@@ -111,16 +111,15 @@ pub fn spawn(mut commands: Commands, script: Res<crate::capture::Script>, canvas
         ),
         (
             TemporalAntiAliasing::default(),
-            MotionBlur { shutter_angle: 0.016, samples: 7 },
+            MotionBlur { shutter_angle: 0.060, samples: 7 },
             Bloom { intensity: 0.12, ..Bloom::NATURAL },
             Tonemapping::AgX,
             DebandDither::Enabled,
             (super::lens::Lens::default(), super::lens::Print::default()),
             ColorGrading {
+                // The zones are graded by the lens shader, without the hard line the engine leaves between them
                 global: ColorGradingGlobal { exposure: 0.0, post_saturation: 1.06, ..default() },
-                shadows: ColorGradingSection { contrast: 1.05, saturation: 0.87, ..default() },
-                midtones: ColorGradingSection { contrast: 1.1, saturation: 1.06, ..default() },
-                highlights: ColorGradingSection { contrast: 1.04, ..default() },
+                ..default()
             },
         ),
     )).id();
@@ -278,12 +277,6 @@ pub fn chase(
     }
     grading.global.post_saturation = look.saturation * lerp(1.0, 0.86, daylight.night);
     grading.global.temperature = look.warmth * (1.0 - daylight.night);
-    // The shade keeps to greys instead of the blue of the sky
-    grading.shadows.saturation = lerp(0.62, 0.87, daylight.night);
-    // The contrast itself is given by the lens pass: here it would cut the shadows off to pure black
-    grading.shadows.contrast = 1.0;
-    grading.midtones.contrast = 1.0;
-    grading.highlights.contrast = 1.0;
     let curve = look.tone_curve();
     if **tone != curve {
         **tone = curve;

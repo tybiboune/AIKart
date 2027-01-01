@@ -214,7 +214,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if settings.tint.w < 0.5 {
         color *= mix(mix(vec3(1.0), vec3(1.18, 1.03, 0.72), warm * warm * 0.7), vec3(1.0), white);
         // The heart of the crown is deep and cool, the leaves of its edge take the light
-        color *= mix(vec3(0.78, 0.86, 0.86), vec3(1.10), smoothstep(0.10, 0.85, in.color.g));
+        color *= mix(vec3(0.60, 0.71, 0.74), vec3(1.12), smoothstep(0.08, 0.80, in.color.g));
         // Close to the eye a spray shows more than its picture holds: needles, veins, grains of snow
         let close_ = smoothstep(8.0, 2.5, distance(view.world_position, in.world_position.xyz));
         color *= 1.0 + (value2(in.uv * 760.0) * 0.6 + value2(in.uv * 1710.0) * 0.4 - 0.5) * 0.62 * close_;
@@ -235,6 +235,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let painted = abs(settings.tint.w - 0.4) < 0.02;
     if painted {
         color = mix(vec3(dot(texel.rgb, vec3(0.25, 0.65, 0.10))), texel.rgb, 0.84) * settings.tint.rgb * mix(0.42, 0.84, in.color.g) * (0.85 + own * 0.25);
+        // White petals keep their shape in the sun
+        color *= 1.0 - 0.40 * smoothstep(0.38, 0.70, min(color.r, color.g));
         // Under a closed sky nothing lights them but the clouds
         color *= 1.0 + 0.85 * (1.0 - climate.sun.w) * (1.0 - climate.wind.w) * (1.0 - climate.ground.y);
         behind = 0.0;

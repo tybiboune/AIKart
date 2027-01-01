@@ -12,7 +12,7 @@ use bevy::prelude::*;
 /// Parts of a cell of the land, on each side
 const FINE: usize = 5;
 /// Longest edge of a rock face, in metres, before it is cut in two
-const LONG: f32 = 0.95;
+const LONG: f32 = 0.72;
 /// Cells on the side of a piece
 const PIECE: usize = 12;
 /// The skin stops this far from the road

@@ -1143,7 +1143,7 @@ pub fn pose(
     for (lamp, material) in &lamps {
         let on = karts[lamp.0].body.braking;
         // In a tunnel the same lamp would burn white
-        let eased = if race.world.track.in_tunnel(karts[lamp.0].body.t) && daylight.night < 0.5 { 0.42 } else { 1.0 };
+        let eased = if race.world.track.in_tunnel(karts[lamp.0].body.t) && daylight.night < 0.5 { 0.24 } else { 0.55 };
         if let Some(m) = materials.get_mut(&material.0) {
             let glow = eased * if on { 6_500.0 } else { 260.0 + daylight.night * 1_100.0 } * if daylight.night > 0.5 { 0.0085 } else { 1.0 };
             let wanted = LinearRgba::rgb(glow, glow * 0.02, glow * 0.012);

@@ -12,7 +12,7 @@ struct Lens {
     drops: array<vec4<f32>, 72>,
     /// x: where the trail starts, y: seed, z: 0 fresh flake .. 1 water, w: slant of the path
     tails: array<vec4<f32>, 72>,
-    /// x: contrast of the print, y: how far the deepest shadows stay open
+    /// x: contrast of the print, y: how far the deepest shadows stay open, z: colour left in the shade
     grade: vec4<f32>,
 }
 @group(0) @binding(0) var screen: texture_2d<f32>;
@@ -25,15 +25,22 @@ fn develop(c: vec3<f32>) -> vec3<f32> {
     let l = max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.0);
     // Livelier colours, that bend before they break: a channel that would fall to nothing stops on a soft floor,
     // otherwise a red or a green loses all its shape and ends on a hard line
-    let lively = l + (c - l) * 1.14;
+    // Leaves and grass are lively enough by themselves: more would turn them to lime
+    let top = max(c.r, max(c.g, c.b)) + 0.00001;
+    let leafy = smoothstep(0.80, 1.05, c.g / (c.r + 0.00001)) * smoothstep(0.25, 0.75, (min(c.r, c.g) - c.b) / top);
+    let lively = l + (c * mix(vec3(1.0), vec3(0.92, 0.99, 1.10), leafy) - l) * mix(1.14, 0.94, leafy);
     let low = max(lively.r, max(lively.g, lively.b)) * 0.045 + 0.00001;
     let rich = select(lively, low + max(lively, vec3(0.0)) * max(lively, vec3(0.0)) / (4.0 * low), lively < vec3(2.0 * low));
     let gain = pow((l + lens.grade.y) / (0.18 + lens.grade.y), lens.grade.x - 1.0);
-    return rich * min(gain, mix(1.0, 1.32, smoothstep(0.18, 0.9, l)));
+    let print_ = rich * min(gain, mix(1.0, 1.32, smoothstep(0.18, 0.9, l)));
+    // The shade keeps to greys instead of the blue of the sky. Made here rather than by the engine, whose zones of
+    // shadows and middle tones meet on a hard line
+    let level = (print_.r + print_.g + print_.b) / 3.0;
+    return mix(vec3(dot(print_, vec3(0.2126, 0.7152, 0.0722))), print_, mix(lens.grade.z, 1.0, smoothstep(0.03, 0.34, level)));
 }
 
 fn scene(uv: vec2<f32>) -> vec3<f32> {
-    return textureSampleLevel(screen, screen_sampler, clamp(uv, vec2(0.002), vec2(0.998)), 0.0).rgb;
+    return textureSampleLevel(screen, screen_sampler, clamp(uv, vec2(0.0003, 0.0005), vec2(0.9997, 0.9995)), 0.0).rgb;
 }
 /// The picture as sharp as before its smoothing over time. The edges gain contrast, but never a halo: the result
 /// stays close to what the neighbours already hold

@@ -215,16 +215,20 @@ pub fn update(
     look: Res<super::camera::Look>,
     time: Res<Time>,
     mut camera: Single<(&Transform, &Projection, &mut Lens)>,
-    mut glass: Local<Glass>,
+    (mut glass, mut vault): (Local<Glass>, Local<f32>),
 ) {
     let Some(race) = race else { return };
     let (at, projection, lens) = &mut *camera;
-    // By night the eye needs what little light there is in the shadows
-    let grade = Vec4::new(lerp(look.contrast, 1.0 + (look.contrast - 1.0) * 1.05, race.daylight.night), lerp(0.032, 0.009, race.daylight.night), 0.0, 0.0);
     let world = &race.world;
     let eye = at.translation;
     let (t, d) = world.track.closest(eye.x, eye.z);
     let open = if world.track.in_tunnel(t) && d < world.track.width() { 0.0 } else { 1.0 };
+    // By night the eye needs what little light there is in the shadows. Under a vault the pools of light of the
+    // lanterns stand out from the dark between them
+    *vault += (1.0 - open - *vault) * if view.snap { 1.0 } else { 1.0 - (-3.0 * time.delta_secs()).exp() };
+    let night = race.daylight.night;
+    let contrast = lerp(look.contrast, 1.0 + (look.contrast - 1.0) * 1.05, night) + *vault * (1.0 - night) * 0.34;
+    let grade = Vec4::new(contrast, lerp(lerp(0.032, 0.014, *vault), 0.009, night), lerp(0.66, 0.87, night), 0.0);
     let sky = &world.weather.sky;
     let (rain, snow) = (sky.rain * open, sky.snow * open);
     let pace = (world.karts[view.kart].body.vel.length() / 26.0).min(1.4);

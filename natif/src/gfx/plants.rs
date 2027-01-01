@@ -42,10 +42,21 @@ struct Grown {
 
 /// A spray of leaves: two crossed cards, whose normals follow the round shape of the crown
 fn spray(out: &mut Shape, at: Vec3, dir: Vec3, size: f32, uv: Rect, crown: Vec3, radius: f32, rng: &mut Rng, cards: usize) {
+    tuft(out, at, dir, size, uv, (crown, radius), None, rng, cards);
+}
+
+/// The same within a cushion of leaves, one of those a large tree is made of (its middle, its radius): each has its
+/// own lit top and its own dark underside, and the crown stops being an even cloud
+fn tuft(out: &mut Shape, at: Vec3, dir: Vec3, size: f32, uv: Rect, (crown, radius): (Vec3, f32), cushion: Option<(Vec3, f32)>, rng: &mut Rng, cards: usize) {
     let dir = dir.normalize_or(Vec3::Y);
     let spin = rng.f() * TAU;
     let phase = rng.f();
-    let shade = smoothstep(0.25, 1.05, at.distance(crown) / radius);
+    let mut shade = smoothstep(0.25, 1.05, at.distance(crown) / radius);
+    let whole = (at - crown).normalize_or(Vec3::Y);
+    if let Some((middle, wide)) = cushion {
+        let up = (at - middle).dot((Vec3::Y + whole * 0.7).normalize()) / wide;
+        shade *= 0.22 + 0.78 * smoothstep(-0.75, 0.55, up);
+    }
     for k in 0..cards {
         let around = Quat::from_axis_angle(dir, spin + k as f32 * PI / cards as f32);
         let side = around * dir.any_orthonormal_vector();
@@ -57,7 +68,10 @@ fn spray(out: &mut Shape, at: Vec3, dir: Vec3, size: f32, uv: Rect, crown: Vec3,
             (at - side * size * 0.5 + dir * size + droop, Vec2::new(uv.min.x, uv.min.y), 1.0),
         ];
         let ids = corners.map(|(p, uv, free)| {
-            let n = (p - crown).normalize_or(Vec3::Y) + Vec3::Y * 0.25;
+            let mut n = (p - crown).normalize_or(Vec3::Y) + Vec3::Y * 0.25;
+            if let Some((middle, wide)) = cushion {
+                n = n * 0.55 + (p - middle) / wide * 0.85;
+            }
             out.vertex(p, n.normalize(), uv, Vec4::new(free, shade, phase, 1.0))
         });
         out.quad(ids[0], ids[1], ids[2], ids[3]);
@@ -117,15 +131,20 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
             let (every, cards, scale) = if bare { [(1, 2, 0.8), (2, 2, 1.05), (3, 1, 1.5)] } else { [(1, 2, 1.0), (2, 2, 1.36), (3, 2, 1.7)] }[detail];
             // The same mass of leaves in fewer sprays
             let (every, scale) = if distant { (every * 2, scale * 1.36) } else { (every, scale) };
+            // The leaves gather around the ends of the boughs, and leave windows between them
+            let cushions: Vec<Vec3> = crown.boughs.iter().filter(|b| b.level == 1).map(|b| b.path[3]).collect();
+            let wide = height * 0.155;
             for (k, (p, d)) in crown.sprays.iter().enumerate() {
                 let size = height * 0.135 * rng.range(0.8, 1.25) * scale;
                 if k % every != 0 {
                     continue;
                 }
-                let dir = (*d + (*p - centre).normalize_or(Vec3::Y) * 0.55 - Vec3::Y * 0.12).normalize_or(Vec3::Y);
+                let middle = cushions.iter().copied().min_by(|a, b| a.distance_squared(*p).total_cmp(&b.distance_squared(*p))).unwrap_or(centre);
+                let p = &p.lerp(middle + (*p - middle).normalize_or(Vec3::Y) * wide * 0.72, 0.42);
+                let dir = (*d + (*p - centre).normalize_or(Vec3::Y) * 0.30 + (*p - middle).normalize_or(Vec3::Y) * 0.45 - Vec3::Y * 0.12).normalize_or(Vec3::Y);
                 // One tree in four is a beech
                 let cell = if seed / 17 % 4 == 3 && !bare { Vec2::new(2.0, 1.0) } else { Vec2::ZERO };
-                spray(&mut leaves, *p - dir * size * 0.3, dir, size, foliage_cell(cell), centre, radius, &mut rng, cards);
+                tuft(&mut leaves, *p - dir * size * 0.3, dir, size, foliage_cell(cell), (centre, radius), Some((middle, wide)), &mut rng, cards);
             }
             Grown { wood, leaves, height }
         }
@@ -148,7 +167,7 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
             super::grove::trunk(&mut wood, &trunk, r * 1.25, r * 0.16, 0.8, &roots, sides, seed as i32);
             let boughs = if birch { 15 } else { 13 };
             // Without its leaves the crown lets the sky through
-            let (per, cards, scale) = if bare { [(5, 2, 0.95), (3, 2, 1.2), (2, 1, 1.6)] } else { [(11, 2, 1.0), (6, 2, 1.38), (4, 1, 1.9)] }[detail];
+            let (per, cards, scale) = if bare { [(5, 2, 0.95), (3, 2, 1.2), (2, 1, 1.6)] } else { [(8, 2, 1.0), (5, 2, 1.30), (4, 1, 1.6)] }[detail];
             let cell = if birch { Vec2::new(1.0, 0.0) } else { Vec2::ZERO };
             for b in 0..boughs {
                 let f = (b as f32 + rng.f() * 0.6) / boughs as f32;
@@ -164,22 +183,23 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
                 if detail < 2 {
                     limb(&mut wood, &[from, middle, tip], r * 0.42 * (1.0 - f * 0.5), r * 0.07, sides.min(6), (0.0, 0.5), 0.0);
                 }
+                let cushion = (middle.lerp(tip, 0.45), crown_radius * 0.52);
                 for s in 0..per {
                     let g = 0.3 + 0.7 * (s as f32 + rng.f()) / per as f32;
                     let on = if g < 0.5 { from.lerp(middle, g * 2.0) } else { middle.lerp(tip, g * 2.0 - 1.0) };
                     let out = (on - crown).normalize_or(Vec3::Y);
                     let scatter = Vec3::new(rng.centered(), rng.centered() * 0.7, rng.centered());
-                    let at = on + scatter * crown_radius * 0.34;
+                    let at = on + scatter * crown_radius * 0.27;
                     let dir = out * 0.8 + Vec3::new(rng.centered(), 0.35 + if birch { -0.5 } else { 0.0 }, rng.centered());
-                    let size = height * if birch { 0.115 } else { 0.165 } * rng.range(0.8, 1.2) * scale;
-                    spray(&mut leaves, at - dir.normalize() * size * 0.35, dir, size, foliage_cell(cell), crown, crown_radius, &mut rng, cards);
+                    let size = height * if birch { 0.172 } else { 0.165 } * rng.range(0.8, 1.2) * scale;
+                    tuft(&mut leaves, at - dir.normalize() * size * 0.35, dir, size, foliage_cell(cell), (crown, crown_radius), Some(cushion), &mut rng, cards);
                 }
             }
             Grown { wood, leaves, height }
         }
         Species::Fir => {
             let height = rng.range(9.0, 14.0);
-            let r = height * 0.021;
+            let r = height * if bare { 0.016 } else { 0.021 };
             let roots: Vec<f32> = (0..5).map(|k| (k as f32 + rng.f() * 0.7) / 5.0 * TAU).collect();
             // Pushed aside by the snow when it was young, it found the vertical again
             let side = Vec3::new(rng.centered(), 0.0, rng.centered()).normalize_or(Vec3::X) * height * rng.range(0.015, 0.06);
@@ -202,7 +222,8 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
                     let fall = -0.42 + f * 0.75 + rng.centered() * 0.12;
                     let dir = Vec3::new(a.cos(), fall, a.sin()).normalize();
                     let across = Vec3::new(-a.sin(), 0.0, a.cos());
-                    let from = stem(y / (height * 0.97));
+                    // Born a little behind the trunk, so that the tiers hide it from every side
+                    let from = stem(y / (height * 0.97)) - dir.with_y(0.0) * len * 0.16;
                     let uv = foliage_cell(Vec2::Y);
                     let (shade, phase) = (0.38 + f * 0.32, rng.f());
                     // Older branches hang more: seen from the side, each tier covers the next

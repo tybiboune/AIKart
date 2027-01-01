@@ -330,6 +330,12 @@ pub fn spawn(commands: &mut Commands, race: &Race, folk: Folk, site: &Site, libr
     });
     let [Some(people), Some(places), Some(crowd), Some(course), Some(boats), Some(tufts)] = std::array::from_fn(|_| sheets.next()) else { return };
     drop(sheets);
+    // Under the roof of a stand there is no sun to fear
+    let seated = foliage.get(&crowd).cloned().map(|mut m| {
+        m.extension.settings.tint = Vec4::new(1.62, 1.62, 1.62, 0.4);
+        foliage.add(m)
+    });
+    let seated = seated.unwrap_or_else(|| crowd.clone());
     // What ties a picture to the ground: the soft dark patch under it
     let shade = standard.add(StandardMaterial { base_color: Color::WHITE, unlit: true, alpha_mode: AlphaMode::Blend, depth_bias: 50.0, cull_mode: None, ..default() });
     let under = meshes.add(patch(0.62, 0.20).mesh());
@@ -373,7 +379,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, folk: Folk, site: &Site, libr
                     bust(&mut s, here, GROUP * rng.range(0.90, 1.0), first + (k * 3 + r * 5 + rng.below(2)) % sorts, rng.chance(0.5));
                 }
             }
-            commands.spawn((Level, super::life::Crowd::new(at.translation, group as f32 * 1.9), at, Mesh3d(meshes.add(s.textured())), MeshMaterial3d(crowd.clone()), VisibilityRange::abrupt(0.0, 420.0)));
+            commands.spawn((Level, super::life::Crowd::new(at.translation, group as f32 * 1.9), at, Mesh3d(meshes.add(s.textured())), MeshMaterial3d(seated.clone()), VisibilityRange::abrupt(0.0, 420.0)));
         }
     }
     for c in &folk.posts {

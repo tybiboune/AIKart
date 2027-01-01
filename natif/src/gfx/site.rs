@@ -206,6 +206,20 @@ impl Site {
             let to_road = -f.left * side;
             site.lamps.push(Transform::from_translation(foot).with_rotation(Quat::from_rotation_y(to_road.x.atan2(to_road.z))));
         }
+        // Others far from any house, along the roads cut in the rock: on the side of the drop, where they draw the bends
+        for c in &track.cliffs {
+            let count = (c.len * track.length / 38.0) as usize;
+            for k in 0..count {
+                let t = aikart_sim::track::wrap(c.start + c.len * (k as f32 + 0.5) / count as f32);
+                let out = track.width() / 2.0 + SHOULDER_WIDTH + if track.coastal(t) { 0.95 } else { 0.62 };
+                let foot = track.road_point(t, -c.side * out) - Vec3::Y * 0.15;
+                if track.walled(t) || track.street_level(t) > 0.0 || site.lamps.iter().any(|l| l.translation.distance(foot) < 26.0) {
+                    continue;
+                }
+                let to_road = track.frame(t).left * c.side;
+                site.lamps.push(Transform::from_translation(foot).with_rotation(Quat::from_rotation_y(to_road.x.atan2(to_road.z))));
+            }
+        }
         for side in [1.0f32, -1.0] {
             let count = (track.length / 1.6) as usize;
             let mut line: Vec<Vec3> = vec![];

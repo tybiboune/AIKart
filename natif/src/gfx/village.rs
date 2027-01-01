@@ -486,7 +486,7 @@ fn mill() -> (Shape, Shape) {
 /// Cast-iron lamp post, its arm reaching towards +z
 fn lamp_post() -> Shape {
     let iron = hex(0x2c3a36, METAL);
-    let mut s = Shape::lathe_y(&[(-0.6, 0.17), (0.35, 0.17), (0.42, 0.12), (0.8, 0.1), (0.86, 0.13), (0.92, 0.075), (4.6, 0.05), (4.66, 0.085), (4.74, 0.05)], 12).smooth(0.5).tinted(iron);
+    let mut s = Shape::lathe_y(&[(-1.9, 0.17), (0.35, 0.17), (0.42, 0.12), (0.8, 0.1), (0.86, 0.13), (0.92, 0.075), (4.6, 0.05), (4.66, 0.085), (4.74, 0.05)], 12).smooth(0.5).tinted(iron);
     let curl: Vec<Vec3> = (0..=14).map(|k| {
         let a = k as f32 / 14.0 * PI;
         Vec3::new(0.0, 4.7 + a.sin() * 0.55, 0.62 - a.cos() * 0.62)
