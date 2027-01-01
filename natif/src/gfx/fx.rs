@@ -538,18 +538,18 @@ pub fn update(
             let dim = lerp(1.0, 0.09, daylight.night);
             for (i, k) in world.karts.iter().enumerate().filter(|(_, k)| k.boosting()) {
                 let pose = race.pose(i);
-                let turn = pose.rot * k.body.tilt * Quat::from_rotation_y(k.body.swing);
+                let stance = super::kart::stance(pose.pos, pose.rot, &k.body);
                 // The body leans and dips on its springs, and its pipes with it
                 let lean = bodies.iter().find(|(b, _)| b.0 == i).map_or(Transform::IDENTITY, |(_, t)| *t);
                 for (mouth, way) in super::kart::pipes(k.body.vehicle) {
                     let (mouth, way) = (lean.transform_point(mouth), lean.rotation * way);
                     let long = fx.rng.range(0.85, 1.2);
-                    let root = pose.pos + turn * (mouth - way * 0.03);
-                    let along = turn * way * long * 0.5;
+                    let root = stance.transform_point(mouth - way * 0.03);
+                    let along = stance.rotation * way * long * 0.58;
                     let middle = root + along;
                     // Seen from behind, a flame is a small hot ring, not a disc as wide as the wheel
                     let aside = along.cross(eye - middle).length() / (along.length() * eye.distance(middle)).max(0.01);
-                    let across = along.cross(eye - middle).normalize_or(right) * lerp(0.15, 0.25, aside);
+                    let across = along.cross(eye - middle).normalize_or(right) * lerp(0.17, 0.28, aside);
                     let power = 52_000.0 * dim * lerp(0.35, 1.0, aside);
                     let light = [power, power, power, 1.0];
                     s.quad([middle - along - across, middle - along + across, middle + along + across, middle + along - across], [light; 4], [-2.0 - fx.rng.f(), (time.elapsed_secs() * 1.7).fract()]);

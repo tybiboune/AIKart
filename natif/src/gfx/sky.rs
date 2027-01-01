@@ -39,6 +39,9 @@ pub struct CloudMaterial {
     pub noise: Handle<Image>,
     #[uniform(4)]
     pub settings: CloudSettings,
+    #[texture(5)]
+    #[sampler(6)]
+    pub heaps: Handle<Image>,
 }
 impl Material for CloudMaterial {
     fn fragment_shader() -> ShaderRef {
@@ -159,10 +162,11 @@ pub fn spawn(
             ..default()
         },
         CascadeShadowConfigBuilder {
-            num_cascades: 4,
+            // Those of the moon are lost in the dark a hundred metres away
+            num_cascades: if daylight.night > 0.5 { 3 } else { 4 },
             minimum_distance: 0.3,
             first_cascade_far_bound: 14.0,
-            maximum_distance: 300.0,
+            maximum_distance: if daylight.night > 0.5 { 110.0 } else { 300.0 },
             overlap_proportion: 0.18,
         }
         .build(),
@@ -179,6 +183,7 @@ pub fn spawn(
             detail: library.cloud_detail.clone(),
             noise: library.noise.clone(),
             settings: default(),
+            heaps: library.heaps.clone(),
         })),
         Transform::from_scale(Vec3::splat(18_000.0)),
         NoFrustumCulling,
@@ -309,7 +314,7 @@ pub fn follow_weather(
             layer: Vec4::new((lerp(0.4, 0.86, s.cloud.max(mist * 0.9)) + veiled * 0.12) * lerp(1.0, 0.66, daylight.night), (0.0075 + s.storm * 0.006) * (1.0 - 0.96 * smoothstep(0.2, 0.9, mist)), 1500.0 - s.rain * 500.0, lerp(2500.0, 1900.0, overcast) + s.storm * 1800.0),
             drift: Vec4::new(drift.x, drift.y, s.rain.max(s.storm), w.flash * lerp(1_000.0, 3.5, daylight.night)),
             ambient: sky.extend(0.4 * (1.0 - veiled)),
-            sun: (radiance.lerp(Vec3::splat(radiance.element_sum() / 3.0) * 0.05, veiled) * lerp(1.0, 0.22, daylight.night)).extend(lerp(lerp(50.0, 28.0, overcast.max(daylight.night)), 10.0, gilded).round()),
+            sun: (radiance.lerp(Vec3::splat(radiance.element_sum() / 3.0) * 0.05, veiled) * lerp(1.0, 0.22, daylight.night)).extend(lerp(lerp(50.0, 17.0, overcast.max(daylight.night)), 10.0, gilded).round()),
             night: Vec4::new(daylight.night, veiled, look.filter * (1.0 - veiled) * (1.0 - daylight.night), (thunder * overcast * (1.0 - daylight.night)).max(gale)),
             mist: spread.extend(gilded),
             haze: veil.extend(overcast * s.rain.max(s.snow) * (1.0 - thunder) * (1.0 - daylight.night)),

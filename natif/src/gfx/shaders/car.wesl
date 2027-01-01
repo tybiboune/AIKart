@@ -118,10 +118,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let vault = saturate(settings.options.y);
     let gloom = (1.0 - climate.sun.w) * (1.0 - night);
     // Stronger from above: a light without direction would flatten the shapes
-    let lift = (mix(110.0 * gloom, 430.0, vault) * (1.0 - night) + mix(0.42, 0.52, vault) * night) * mix(0.30, 1.35, saturate(n.y * 0.5 + 0.5));
+    let lift = (mix(110.0 * gloom, 430.0, vault) * (1.0 - night) + mix(0.66, 0.30, vault) * night) * mix(0.30, 1.35, saturate(n.y * 0.5 + 0.5));
     // Tyres and frame in the shade of the trees: what the sky and the road send under there. In the sun it does not show
     let under = vec3(0.90, 0.99, 1.10) * 720.0 * climate.sun.w * (1.0 - night) * (1.0 - vault) * mix(0.55, 1.25, saturate(n.y * 0.5 + 0.5));
-    let rim = slant * slant * slant * (vec3(0.55, 0.70, 1.0) * 0.95 * night + vec3(1.0, 0.86, 0.68) * 420.0 * vault * (1.0 - night));
+    let rim = slant * slant * slant * (vec3(0.55, 0.70, 1.0) * 1.5 * night + vec3(1.0, 0.82, 0.58) * 680.0 * vault * (1.0 - night * 0.9975));
     // Colours of the studio: those of the sky, of the lanterns in a tunnel, of the street lamps by night
     var ceiling = world(vec3(0.0, 1.0, 0.0), p, 1.0) * mix(1.25, 2.0, climate.sun.w);
     // Steel is neutral: of the blue of the sky it keeps a hint, and more contrast than colour
@@ -136,7 +136,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let aside = normalize(cross(vec3(0.0, 1.0, 0.0), eye));
     let left_ = saturate(dot(n, normalize(aside * 0.78 + vec3(0.0, 0.58, 0.0) + eye * 0.30)));
     let right_ = saturate(dot(n, normalize(aside * -0.78 + vec3(0.0, 0.58, 0.0) + eye * 0.30)));
-    let amber = vec3(1.0, 0.74, 0.50) * vault * (1.0 - night * 0.9975);
+    let amber = vec3(1.0, 0.72, 0.46) * vault * 1.4 * (1.0 - night * 0.9970);
     let wash = amber * 1900.0 * (left_ * left_ * (0.62 + passing * 1.8) + right_ * right_ * (0.62 - passing * 1.8));
     let spark = amber * 5200.0 * (pow(left_, 26.0) * (0.7 + passing * 2.0) + pow(right_, 26.0) * (0.7 - passing * 2.0));
     // Sheets of metal are never quite flat, and their grain draws the light out
@@ -148,6 +148,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if place_.y > -5.0 {
         let dent = textureSampleLevel(noise_map, noise_sampler, place_ * 0.55 + n.xz * 0.13, 1.0);
         sheet = normalize(n + (dent.xyz - 0.5) * vec3(0.34, 0.60, 0.34) * select(0.55, 0.22, settings.options.x < 0.5));
+        // and a flat one is always a little bulged: a band of light crosses it from edge to edge
+        let bulge = select(0.0, select(0.34, 0.62, settings.options.x > 0.5), settings.options.x < 1.5);
+        sheet = normalize(sheet + vec3(0.0, bulge * sin(place_.y * 11.0 + n.x * 2.0), 0.0) * smoothstep(0.75, 0.35, abs(n.y)));
         let brushed = textureSampleLevel(noise_map, noise_sampler, vec2(place_.x * 0.6 + p.x * 0.02, place_.y * 9.0), 1.0).y;
         grain_ = 0.80 + 0.40 * brushed;
     }
@@ -210,7 +213,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         var metal = (plain * 0.80 + bands * 0.52) * grain_;
         // Polished steel is made of blacks as much as of whites: without them it is grey plastic
         let level = dot(metal, vec3(0.30, 0.59, 0.11)) / max(dot(ceiling, vec3(0.30, 0.59, 0.11)), 0.001);
-        metal *= mix(0.22, 1.28, smoothstep(0.16, 1.0, level));
+        metal *= mix(0.20, 1.45, smoothstep(0.14, 0.92, level));
         // Oil and burnt dust stay in the hollows and low down on the engine
         if place_.y > -5.0 {
             let soot = textureSampleLevel(noise_map, noise_sampler, place_ * vec2(1.9, 1.5) + n.xy * 0.23, 0.5);
@@ -228,7 +231,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Rubber and dull parts: grey rather than black, with a broad sheen and the light of the place in their hollows
         // In full sun a tyre stays nearly black, and never turns brown
         let black = smoothstep(0.13, 0.05, max(tint.r, max(tint.g, tint.b)));
-        pbr_input.material.base_color = vec4(tint * mix(vec3(1.0), vec3(0.58, 0.62, 0.68), black * (1.0 - night)), 1.0);
+        pbr_input.material.base_color = vec4(tint * mix(vec3(1.0), vec3(0.58, 0.62, 0.68), black * (1.0 - 0.3 * night)), 1.0);
         pbr_input.material.metallic = 0.0;
         pbr_input.material.perceptual_roughness = 0.72;
         pbr_input.material.reflectance = vec3(0.24);

@@ -231,7 +231,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let even = textureSampleLevel(albedo_maps, albedo_sampler, q, settings.layers[k], 7.0).rgb;
             let share = smoothstep(55.0, 18.0, distance);
             let more = clamp(dot(grain.color.rgb, vec3(0.3, 0.6, 0.1)) / max(dot(even, vec3(0.3, 0.6, 0.1)), 0.02), 0.34, 1.75);
-            layers[k].color = vec4(layers[k].color.rgb * mix(1.0, more, 0.90 * share), layers[k].color.a);
+            layers[k].color = vec4(layers[k].color.rgb * mix(1.0, more, 0.62 * share), layers[k].color.a);
             layers[k].surface = vec4(layers[k].surface.xy + (grain.surface.xy - 0.5) * 0.95 * share, layers[k].surface.zw);
         }
         // Far away, a larger version of the same material replaces the fine one
@@ -263,8 +263,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // A cliff is broken in blocks: upright joints, dark and narrow, and blocks that do not all have the same tone
     if raw.w > 0.35 && side != 0u && distance < 140.0 {
         let here = uv;
-        let joint = textureSampleGrad(noise_map, noise_sampler, here * vec2(0.34, 0.060), gx * vec2(0.34, 0.060), gy * vec2(0.34, 0.060)).x;
-        let split = textureSampleGrad(noise_map, noise_sampler, here * vec2(0.93, 0.17) + 0.37, gx * vec2(0.93, 0.17), gy * vec2(0.93, 0.17)).y;
+        let joint = textureSampleGrad(noise_map, noise_sampler, here * vec2(0.30, 0.135), gx * vec2(0.30, 0.135), gy * vec2(0.30, 0.135)).x;
+        let split = textureSampleGrad(noise_map, noise_sampler, here * vec2(0.80, 0.36) + 0.37, gx * vec2(0.80, 0.36), gy * vec2(0.80, 0.36)).y;
         let tone = textureSampleGrad(noise_map, noise_sampler, here * vec2(0.21, 0.15) + 0.61, gx * 0.21, gy * 0.21).z;
         let wander = (fine.x - 0.5) * 0.06;
         let crack = max(smoothstep(0.022, 0.005, abs(joint - 0.5 + wander)), 0.6 * smoothstep(0.016, 0.004, abs(split - 0.5 + wander)) * smoothstep(60.0, 20.0, distance));
@@ -322,9 +322,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Rock is not one grey: warm beds, cold beds, dark streaks where the water runs, lichen
         let beds = textureSample(noise_map, noise_sampler, vec2((p.y + fine.x * 6.0) / 23.0, (p.x + p.z) / 190.0));
         let runs = textureSample(noise_map, noise_sampler, vec2((p.x - p.z) / 11.0, p.y / 120.0));
-        var tint = mix(vec3(0.94, 0.97, 1.03), vec3(1.26, 1.10, 0.86), smoothstep(0.35, 0.7, beds.x));
+        var tint = mix(vec3(0.95, 0.98, 1.03), vec3(1.15, 1.06, 0.92), smoothstep(0.35, 0.7, beds.x));
         tint *= mix(0.86, 1.16, beds.y);
-        tint *= 1.0 - 0.24 * smoothstep(0.56, 0.78, runs.z) * smoothstep(0.85, 0.5, n.y);
+        tint *= 1.0 - 0.15 * smoothstep(0.56, 0.78, runs.z) * smoothstep(0.85, 0.5, n.y);
         // Cracks are deep and dark, and a pale stone never burns white in the sun
         tint *= mix(0.50, 1.10, smoothstep(0.18, 0.56, color.a));
         // Close by, the grain of the stone itself
@@ -334,6 +334,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let grit = textureSampleGrad(albedo_maps, albedo_sampler, uv * s + 0.37, 12u, gx * s, gy * s).a;
             tint *= mix(1.0, mix(0.66, 1.20, smoothstep(0.25, 0.70, grit)), close_ * 0.85);
         }
+        // The ochre of its picture stays as a stain here and there, on a stone that is grey
+        let stain = mix(0.34, 0.95, smoothstep(0.50, 0.68, beds.z * 0.6 + fine.y * 0.4));
+        albedo = mix(albedo, mix(vec3(dot(albedo, vec3(0.3, 0.6, 0.1))) * vec3(1.03, 1.0, 0.94), albedo, stain), saturate(raw.w * 1.3));
         albedo *= mix(vec3(1.0), tint * settings.rock.rgb, raw.w);
         let pale = dot(albedo, vec3(0.3, 0.6, 0.1));
         albedo /= 1.0 + max(pale - 0.30, 0.0) * 1.5 * raw.w;

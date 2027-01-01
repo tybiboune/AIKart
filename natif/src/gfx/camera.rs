@@ -111,7 +111,7 @@ pub fn spawn(mut commands: Commands, script: Res<crate::capture::Script>, canvas
         ),
         (
             TemporalAntiAliasing::default(),
-            MotionBlur { shutter_angle: 0.034, samples: 7 },
+            MotionBlur { shutter_angle: 0.021, samples: 7 },
             Bloom { intensity: 0.12, ..Bloom::NATURAL },
             Tonemapping::AgX,
             DebandDither::Enabled,

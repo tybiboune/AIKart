@@ -26,6 +26,8 @@ struct CloudSettings {
 @group(3) @binding(2) var detail_map: texture_3d<f32>;
 @group(3) @binding(3) var noise_map: texture_2d<f32>;
 @group(3) @binding(4) var<uniform> settings: CloudSettings;
+@group(3) @binding(5) var heap_map: texture_2d<f32>;
+@group(3) @binding(6) var heap_sampler: sampler;
 
 const PLANET: f32 = 6360000.0;
 
@@ -76,6 +78,60 @@ fn cumulus(q: vec3<f32>, height: f32, detailed: bool) -> f32 {
     // The floor is level: the air condenses at one height
     e *= smoothstep(0.0, 0.045, height);
     return smoothstep(0.0, 0.55, e) * settings.layer.y * 1.25;
+}
+
+/// Cumulus of fine weather, sculpted beforehand: three rows of them around the horizon, the nearer the higher and the wider.
+/// Nobody ever drives round a cloud, so a picture is enough, as long as the sun falls on it from the right side.
+fn heaps(dir: vec3<f32>, sun: vec3<f32>, pixel: f32) -> vec4<f32> {
+    let turn = atan2(dir.x, dir.z) / 6.2831853 + 0.5;
+    let rise = asin(clamp(dir.y, -1.0, 1.0));
+    let ragged = textureSampleLevel(noise_map, shape_sampler, vec2(turn * 23.0, rise * 3.6), 0.0).xy - 0.5;
+    var sum = vec4(0.0);
+    for (var k = 0; k < 3; k++) {
+        let row = f32(k);
+        let count = array<f32, 3>(21.0, 13.0, 8.0)[k];
+        let place = fract(turn + settings.drift.x / (2400000.0 - row * 700000.0) + row * 0.137) * count;
+        let cell = floor(place);
+        let a = fract(sin(vec3(cell + row * 31.0 + 1.0) * vec3(12.9898, 78.233, 37.719)) * 43758.547);
+        let b = fract(a * vec3(97.31, 41.17, 61.93));
+        if a.x > settings.layer.x * array<f32, 3>(2.2, 1.55, 1.35)[k] { continue; }
+        let step_ = 6.2831853 / count;
+        let wide = step_ * mix(0.62, 0.97, b.x);
+        let slack = (1.0 - wide / step_) * (b.y - 0.5);
+        let floor_ = array<f32, 3>(0.030, 0.085, 0.205)[k] + a.y * array<f32, 3>(0.030, 0.065, 0.150)[k];
+        // From left to right as one looks at it, and up from its flat floor
+        let off = (fract(place) - 0.5 - slack) * step_;
+        let flat_ = max(length(dir.xz), 0.001) * max(cos(off), 0.05);
+        var at = vec2(0.5 - tan(clamp(off, -1.2, 1.2)) / wide, 0.856 - (dir.y / flat_ - tan(floor_)) / (wide * 0.625));
+        at += ragged * vec2(0.010, 0.016);
+        if at.x < 0.006 || at.x > 0.994 || at.y < 0.008 || at.y > 0.990 { continue; }
+        let mirrored = b.z > 0.5;
+        if mirrored { at.x = 1.0 - at.x; }
+        // The great ones close by, all kinds further on
+        let kind = floor(a.z * select(8.0, 6.0, k == 2));
+        let uv = (vec2(kind % 4.0, floor(kind / 4.0)) + at) / 4.0;
+        let level = max(log2(pixel / wide * 512.0), 0.0);
+        let one = textureSampleLevel(heap_map, heap_sampler, uv, level);
+        if one.a < 0.004 { continue; }
+        let two = textureSampleLevel(heap_map, heap_sampler, uv + vec2(0.0, 0.5), level);
+        let ahead = normalize(vec2(dir.x, dir.z));
+        let across = dot(sun.xz, vec2(-ahead.y, ahead.x)) * select(1.0, -1.0, mirrored);
+        let beyond = dot(sun.xz, ahead);
+        var share = vec4(max(-across, 0.0), max(across, 0.0), max(-beyond, 0.0), max(beyond, 0.0));
+        let above = max(sun.y - 0.35, 0.08) * 0.8;
+        let lit = (one.r * share.x + one.g * share.y + two.r * share.z + two.g * share.w + one.b * above) / (dot(share, vec4(1.0)) + above);
+        // Thin at its rim, a cloud in front of the sun is edged with light
+        let c = max(dot(dir, sun), 0.0);
+        let rim = one.a * (1.0 - one.a) * 4.0 * pow(c, 10.0);
+        let shade = settings.ambient.rgb * (0.46 + 0.95 * one.b) ;
+        let light = settings.sun.rgb * (lit * mix(0.40, 0.30, c) + rim * 0.55) + shade;
+        let far = array<f32, 3>(0.66, 0.86, 1.0)[k] * smoothstep(0.0, 0.05, dir.y);
+        // The air eats away the rim: a clean outline would look like scissors
+        let heart = textureSampleLevel(heap_map, heap_sampler, uv, level + 3.2).a;
+        let cover = one.a * mix(0.42, 1.0, smoothstep(0.40, 0.92, heart)) * far * mix(1.0, 0.72, settings.night.x);
+        sum = vec4(light * cover + sum.rgb * (1.0 - cover), cover + sum.a * (1.0 - cover));
+    }
+    return sum;
 }
 
 fn density(p: vec3<f32>, height: f32, detailed: bool) -> f32 {
@@ -152,7 +208,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var weighted = 0.0;
     var weight = 0.0;
     let phase = mix(henyey(c, 0.72), henyey(c, -0.2), 0.42);
-    if t0 < 60000.0 {
+    let fair = settings.night.y < 0.35;
+    let sculpted = heaps(dir, sun, max(length(dpdx(dir)), length(dpdy(dir))));
+    if !fair && t0 < 60000.0 {
         // Long strides through the clear air, short ones inside the clouds, where every billow counts
         var stride = dt;
         var clear = 0;
@@ -239,6 +297,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let haze = exp(-distance / 32000.0) * smoothstep(0.004, 0.05, dir.y);
     light = (light + ice) * haze;
     alpha = saturate((alpha + cirrus * 0.35 * transmittance)) * haze;
+    if fair {
+        light = sculpted.rgb + light * (1.0 - sculpted.a);
+        alpha = sculpted.a + alpha * (1.0 - sculpted.a);
+    }
     // Covered sky: an even veil closes the gaps between the clouds
     let veil = settings.night.y * 0.94 * (1.0 - alpha);
     let shade = 0.8 + 0.35 * textureSampleLevel(noise_map, shape_sampler, pc / 30000.0, 0.0).x;

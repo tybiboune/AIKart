@@ -341,24 +341,42 @@ fn daisies(s: &mut Shape, rng: &mut Rng, t: Transform, r: f32, near: bool) {
 }
 
 /// Wild cushions of the mountain, some in bloom, by groups that are close to each other
-pub fn tufts(spots: &[(Vec3, f32)]) -> Vec<(Vec3, Shape)> {
+pub fn tufts(spots: &[(Vec3, f32)]) -> (Vec<Shape>, Vec<(usize, Transform)>) {
     const PINK: Bloom = Bloom { colors: [0xe88aa8, 0xd8709a, 0xf4a8c0], head: 0.045, petals: 9, density: 42.0 };
     const WHITE: Bloom = Bloom { colors: [0xfaf6ea, 0xf0ecd8, 0xfffdf4], head: 0.04, petals: 9, density: 36.0 };
-    spots
-        .chunks(12)
-        .enumerate()
-        .map(|(k, group)| {
+    const GREENS: [u32; 4] = [0x6d7d42, 0x55683a, 0x7f8a50, 0x465630];
+    // A dozen of models, turned and scaled: thousands of plants all different would fill the memory of the card
+    const KINDS: usize = 6;
+    const SMALL: f32 = 0.40;
+    const LARGE: f32 = 0.85;
+    let models = (0..KINDS * 2)
+        .map(|k| {
             let mut rng = Rng::new(k as u32 * 77 + 3);
+            let large = k >= KINDS;
+            let bloom = match k % KINDS { 0 | 1 => Some(PINK), 2 => Some(WHITE), _ => None };
+            // On a bush the flowers are larger and fewer
+            let bloom = bloom.map(|b| if large { Bloom { head: b.head * 1.6, density: b.density * 0.40, ..b } } else { b });
+            let (r, leaf) = if large { (LARGE, 0.075) } else { (SMALL, 0.05) };
             let mut s = Shape::default();
-            let origin = group[0].0;
-            for (p, r) in group {
-                let bloom = match rng.below(5) { 0 | 1 => Some(PINK), 2 => Some(WHITE), _ => None };
-                let t = Transform::from_translation(*p - origin + Vec3::Y * r * 0.25) * yaw(rng.f() * TAU);
-                cushion(&mut s, &mut rng, t, Vec3::new(r * 1.3, r * 0.75, *r), &[0x6d7d42, 0x55683a, 0x7f8a50, 0x465630], 0.05, bloom, true);
+            cushion(&mut s, &mut rng, at(0.0, r * 0.25, 0.0), Vec3::new(r * 1.3, r * 0.75, r), &GREENS, leaf, bloom, true);
+            if large {
+                // It spills over its ledge
+                cushion(&mut s, &mut rng, at(r * 0.15, -r * 0.5, 0.0), Vec3::new(r, r * 0.95, r * 1.05), &GREENS, leaf, bloom, true);
             }
-            (origin, s)
+            s
         })
-        .collect()
+        .collect();
+    let mut rng = Rng::new(3);
+    let places = spots
+        .iter()
+        .map(|(p, r)| {
+            let large = *r > 0.6;
+            let size = r / if large { LARGE } else { SMALL };
+            let turn = Quat::from_rotation_y(rng.f() * TAU) * Quat::from_rotation_x(rng.centered() * 0.3);
+            (rng.below(KINDS) + if large { KINDS } else { 0 }, Transform::from_translation(*p).with_rotation(turn).with_scale(Vec3::new(size, size * rng.range(0.85, 1.15), size)))
+        })
+        .collect();
+    (models, places)
 }
 
 /// Climbing plant on a wall that looks along +z: stems that wander upwards, leaves all along them
@@ -829,7 +847,7 @@ pub fn pavement(track: &Track) -> Vec<Shape> {
                     let y = 0.045 + (-0.14 - bank - 0.045) * smoothstep(0.0, 1.0, f);
                     track.road_point(t, (half + 0.02 + x) * side) + Vec3::Y * (y - deep)
                 };
-                let earth = hex(0xb3a184, GRAVEL);
+                let earth = hex(0xd9c9a8, GRAVEL) * Vec4::new(1.75, 1.72, 1.62, 1.0);
                 let wall = hex(0xffffff, STONE) * Vec4::new(1.5, 1.34, 1.08, 1.0);
                 let mut lay = |p: [Vec3; 4], uv: [Vec2; 4], c: Vec4| if side * dir > 0.0 { s.face(p, uv, c) } else { s.face([p[1], p[0], p[3], p[2]], [uv[1], uv[0], uv[3], uv[2]], c) };
                 for i in 0..8 {
@@ -847,7 +865,8 @@ pub fn pavement(track: &Track) -> Vec<Shape> {
                     let d = (i as f32 - 2.5) * 0.95;
                     let at = wrap(t + dir * d / track.length);
                     let f = track.frame(at);
-                    let sunk = 1.5 * smoothstep(2.5, 6.5, d);
+                    let fall = |d: f32| 1.5 * smoothstep(2.5, 6.5, d);
+                    let sunk = fall(d);
                     let tall = 2.6;
                     let turn = Quat::from_mat3(&Mat3::from_cols(f.left, f.heading.cross(f.left), f.heading));
                     let foot = track.road_point(at, (half + edge + 0.20) * side) + Vec3::Y * (0.72 - sunk);
@@ -856,7 +875,7 @@ pub fn pavement(track: &Track) -> Vec<Shape> {
                     s.block(Vec3::new(0.52, 0.10, 1.0), Transform::from_translation(foot + Vec3::Y * 0.05).with_rotation(turn), hex(0xd8d0c0, DRESSED));
                     let ahead = track.road_point(wrap(at + 0.5 / track.length), half * side).y - track.road_point(wrap(at - 0.5 / track.length), half * side).y;
                     for v in &mut s.vertices[first..] {
-                        v.pos.y += (v.pos - foot).dot(f.heading) * ahead;
+                        v.pos.y += (v.pos - foot).dot(f.heading) * (ahead - dir * (fall(d + 0.5) - fall(d - 0.5)));
                     }
                 }
             }

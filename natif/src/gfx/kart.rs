@@ -798,6 +798,21 @@ fn coupe(color: Vec4) -> Model {
     m
 }
 
+/// Where a vehicle stands and how it is turned, slides and tricks included
+pub fn stance(pos: Vec3, rot: Quat, body: &aikart_sim::physics::Body) -> Transform {
+    let mut at = Transform::from_translation(pos).with_rotation(rot * body.tilt * Quat::from_rotation_y(body.swing));
+    if body.trick > 0.0 {
+        // A full turn in the air, on the spot or on its side, about the middle of the vehicle
+        let f = 1.0 - body.trick / aikart_sim::physics::TRICK_TIME;
+        let angle = f * f * (3.0 - 2.0 * f) * std::f32::consts::TAU * (body.trick_kind as f32).signum();
+        let turn = if body.trick_kind.abs() == 1 { Quat::from_rotation_y(angle) } else { Quat::from_rotation_z(angle) };
+        let middle = Vec3::Y * 0.75;
+        at.translation = at.translation + at.rotation * (middle - turn * middle);
+        at.rotation *= turn;
+    }
+    at
+}
+
 /// Mouths of the exhausts and the way they point, for the flames of a boost
 pub fn pipes(kind: VehicleKind) -> Vec<(Vec3, Vec3)> {
     match kind {
@@ -978,7 +993,7 @@ pub fn bounce(race: Option<Res<Race>>, view: Res<View>, time: Res<Time>, mut lam
     let Some(race) = race else { return };
     for (lamp, mut light) in &mut lamps {
         let inside = lamp.0 == view.kart && race.world.track.in_tunnel(race.world.karts[lamp.0].body.t);
-        let goal = if inside { 900_000.0 * lerp(1.0, 0.0015, race.daylight.night) } else { 0.0 };
+        let goal = if inside { 900_000.0 * lerp(1.0, 0.0007, race.daylight.night) } else { 0.0 };
         let ease = if view.snap { 1.0 } else { 1.0 - (-4.0 * time.delta_secs()).exp() };
         let next = light.intensity + (goal - light.intensity) * ease;
         if (next - light.intensity).abs() > goal.max(1.0) * 1e-3 {
@@ -1099,16 +1114,7 @@ pub fn pose(
     for (root, mut at, mut visible) in &mut roots {
         let k = &karts[root.0];
         let pose = race.pose(root.0);
-        *at = Transform::from_translation(pose.pos).with_rotation(pose.rot * k.body.tilt * Quat::from_rotation_y(k.body.swing));
-        if k.body.trick > 0.0 {
-            // A full turn in the air, on the spot or on its side, about the middle of the vehicle
-            let f = 1.0 - k.body.trick / aikart_sim::physics::TRICK_TIME;
-            let angle = f * f * (3.0 - 2.0 * f) * std::f32::consts::TAU * (k.body.trick_kind as f32).signum();
-            let turn = if k.body.trick_kind.abs() == 1 { Quat::from_rotation_y(angle) } else { Quat::from_rotation_z(angle) };
-            let middle = Vec3::Y * 0.75;
-            at.translation = at.translation + at.rotation * (middle - turn * middle);
-            at.rotation *= turn;
-        }
+        *at = stance(pose.pos, pose.rot, &k.body);
         let blink = k.respawn > 0.0 && (now * 9.0).fract() < 0.4;
         *visible = if k.out || blink || (view.alone && root.0 > 0) || (root.0 != view.kart && (hides(pose.pos + Vec3::Y * 0.8) || brushes(pose.pos + Vec3::Y * 1.0, k.body.vehicle))) { Visibility::Hidden } else { Visibility::Inherited };
     }
@@ -1144,7 +1150,7 @@ pub fn pose(
     for (lamp, material) in &lamps {
         let on = karts[lamp.0].body.braking;
         // In a tunnel the same lamp would burn white
-        let eased = if race.world.track.in_tunnel(karts[lamp.0].body.t) && daylight.night < 0.5 { 0.24 } else { 0.55 };
+        let eased = if race.world.track.in_tunnel(karts[lamp.0].body.t) { 0.17 } else { 0.42 };
         if let Some(m) = materials.get_mut(&material.0) {
             let glow = eased * if on { 6_500.0 } else { 260.0 + daylight.night * 1_100.0 } * if daylight.night > 0.5 { 0.0085 } else { 1.0 };
             let wanted = LinearRgba::rgb(glow, glow * 0.02, glow * 0.012);

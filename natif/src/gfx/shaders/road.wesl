@@ -198,7 +198,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let cover = in.color.r;
     let climate = settings.climate;
     // Under a vault the bitumen is polished and never quite dry: the lamps stretch in it
-    color *= 1.0 - 0.42 * cover;
+    color *= 1.0 - 0.28 * cover;
     rough = mix(rough, 0.27 + relief * 0.16, cover * 0.85 * (1.0 - max(paint * wear, on_kerb) * 0.6));
     tn = normalize(vec3(tn.xy * (1.0 - cover * 0.35), tn.z));
     let wet = climate.ground.x * (1.0 - cover * 0.92);
@@ -302,7 +302,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.reflectance *= 1.0 - 0.86 * film * climate.wind.w;
     // nor may the moon be the only light in the water: the shadow of a kart would be a black hole in it
     pbr_input.material.reflectance *= 1.0 - 0.62 * wet * climate.wind.w;
-    pbr_input.material.emissive = vec4((color * ao * 118.0 + 0.30) * settings.bounce.rgb * deep * view.exposure, 0.0);
+    pbr_input.material.emissive = vec4((color * ao * 165.0 + 0.30) * settings.bounce.rgb * deep * view.exposure, 0.0);
     pbr_input.N = normalize(mix(vec3(n.x + tn.x, n.y * tn.z, n.z + tn.y), crystal.xyz, crystal.w));
 
     // The lamps in the wet road: broken streaks on the grain of the asphalt, clean images in the puddles
@@ -350,11 +350,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let above = mix(rainy, storm_sky(up, broad_, textureSampleLevel(noise_map, noise_sampler, at * 3.0, 1.0), climate.sun.xyz), thunder);
             // Low above the horizon stand the slopes and the trees: they hide the sky from the road ahead
             let around = textureSampleLevel(noise_map, noise_sampler, vec2(atan2(up.x, up.z) * 0.6366198, 0.37), 2.0).x;
-            let open = smoothstep(0.05, 0.22, up.y + (around - 0.5) * 0.34 + (grain.y - 0.5) * 0.05);
+            let trunk = textureSampleLevel(noise_map, noise_sampler, vec2(atan2(up.x, up.z) * 2.2281692 + (fine.y - 0.5) * 0.015, 0.13), 1.0).y;
+            let open = smoothstep(0.04, 0.20, up.y - 0.05 + (around - 0.5) * 0.50 + (trunk - 0.5) * 0.62 + (grain.y - 0.5) * 0.05);
             // Walls, trees and lit windows, drawn out into tall streaks of colour
             let column = textureSampleLevel(noise_map, noise_sampler, vec2(atan2(up.x, up.z) * 1.273240 + (fine.x - 0.5) * 0.02, 0.71), 1.0);
             var low_ = mix(vec3(0.10, 0.17, 0.09), vec3(0.50, 0.41, 0.31), smoothstep(0.42, 0.62, column.y)) * (0.35 + 1.5 * column.x);
-            low_ += vec3(1.0, 0.70, 0.42) * 0.7 * smoothstep(0.62, 0.80, column.z);
+            low_ += vec3(1.0, 0.66, 0.34) * 1.9 * smoothstep(0.58, 0.74, column.z);
             let seen = mix(low_, above, open);
             let facing = 1.0 - saturate(dot(wavy, eye));
             // The film keeps some of the sky right up to the wheels

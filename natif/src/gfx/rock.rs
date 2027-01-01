@@ -309,16 +309,17 @@ pub fn ledges(track: &Track, terrain: &Terrain, seed: u32) -> Vec<(Vec3, f32)> {
         while s < metres - 6.0 {
             let t = wrap(c.start + s / track.length);
             let f = track.frame(t);
-            for _ in 0..5 {
-                let away = track.width() / 2.0 + SHOULDER_WIDTH + 0.5 + rng.f() * rng.f() * 5.0;
+            for k in 0..8 {
+                let away = track.width() / 2.0 + SHOULDER_WIDTH + 0.5 + rng.f() * rng.f() * 6.5;
                 let p = f.pos + f.left * c.side * away + f.heading * rng.centered() * 2.0;
-                let size = rng.range(0.22, 0.5);
+                // Small cushions in the cracks, and now and then a real bush that spills over its ledge
+                let size = if k == 0 && rng.chance(0.45) { rng.range(0.62, 1.10) } else { rng.range(0.22, 0.55) };
                 // On the broken rock itself, and only where it is flat enough to hold a little earth
                 let foot = face(track, terrain, p.x, p.z);
                 let reach = 0.35;
                 let along = face(track, terrain, p.x + reach, p.z) - face(track, terrain, p.x - reach, p.z);
                 let across = face(track, terrain, p.x, p.z + reach) - face(track, terrain, p.x, p.z - reach);
-                if across.cross(along).normalize_or(Vec3::Y).y > 0.62 {
+                if across.cross(along).normalize_or(Vec3::Y).y > 0.50 {
                     out.push((foot, size));
                 }
             }

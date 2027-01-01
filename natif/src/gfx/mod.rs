@@ -94,6 +94,7 @@ pub struct Library {
     pub birch_surface: Handle<Image>,
     pub adverts: Handle<Image>,
     pub logo: Handle<Image>,
+    pub heaps: Handle<Image>,
 }
 impl FromWorld for Library {
     fn from_world(world: &mut World) -> Self {
@@ -150,6 +151,7 @@ impl FromWorld for Library {
             birch_surface: images.add(set.birch_surface),
             adverts: images.add(textures::adverts()),
             logo: images.add(textures::logo()),
+            heaps: images.add(textures::heaps()),
         }
     }
 }

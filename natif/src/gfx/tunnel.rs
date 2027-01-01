@@ -325,6 +325,8 @@ pub fn build(track: &Track, start: f32, long: f32, seed: u32) -> Tunnel {
         for side in [1.0f32, -1.0] {
             let courses = 5;
             let tall = (SPRING + 0.3) / courses as f32;
+            // Where the road goes down the masonry must still reach the ground
+            set(&mut s, &f, Vec2::new(side * (RADIUS - lip + 0.78), -1.5), Vec2::new(side, 0.0), Vec3::new(1.56, 2.4, 2.16), push, dressed(&mut rng) * Vec4::new(0.72, 0.74, 0.66, 1.0));
             for i in 0..courses {
                 let deep = if i == 0 { 1.5 } else if i % 2 == 0 { 1.22 } else { 0.92 };
                 let centre = Vec2::new(side * (RADIUS - lip + deep / 2.0), -0.3 + tall * (i as f32 + 0.5));

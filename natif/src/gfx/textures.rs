@@ -315,6 +315,11 @@ fn with_levels(image: Image) -> Image {
 pub fn adverts() -> Image {
     with_levels(picture(include_bytes!("../../art/textures/panneaux.jpg"), "jpg"))
 }
+/// Eight heaps of cloud, sculpted and lit once and for all. Upper half: light when the sun is on the left, on the right
+/// and above, and their cover; lower half: light when it is behind the eye, when it is behind them, and their depth
+pub fn heaps() -> Image {
+    with_levels(picture(include_bytes!("../../art/textures/nuages-cumulus.png"), "png"))
+}
 pub fn logo() -> Image {
     with_levels(picture(include_bytes!("../../art/textures/logo.png"), "png"))
 }
