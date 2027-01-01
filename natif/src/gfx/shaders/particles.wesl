@@ -86,6 +86,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.reflectance = vec3(0.0);
     pbr_input.material.flags = pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_BLEND | pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
     out.color = pbr_functions::apply_pbr_lighting(pbr_input);
-    out.color = vec4(out.color.rgb * alpha, alpha);
+    // Smoke caught in the headlamps stays smoke: bright, but never a white hole
+    let most = max(out.color.r, max(out.color.g, out.color.b));
+    out.color = vec4(out.color.rgb / (1.0 + max(most - 0.45, 0.0) / 0.55) * alpha, alpha);
     return out;
 }

@@ -140,10 +140,11 @@ impl Shape {
         for o in holes {
             let (l, r, b, u) = (o.x, o.x + o.w, o.y, o.y + o.h);
             let side = |s: &mut Shape, p: [(f32, f32, f32); 4]| s.board(p.map(|(x, y, z)| t.transform_point(Vec3::new(x, y, z))), c * Vec4::new(0.93, 0.93, 0.93, 1.0));
-            side(self, [(l, b, -thick), (l, b, 0.0), (l, u, 0.0), (l, u, -thick)].map(|p| p));
-            side(self, [(r, b, 0.0), (r, b, -thick), (r, u, -thick), (r, u, 0.0)]);
-            side(self, [(l, b, 0.0), (l, b, -thick), (r, b, -thick), (r, b, 0.0)]);
-            side(self, [(l, u, -thick), (l, u, 0.0), (r, u, 0.0), (r, u, -thick)]);
+            // They look into the opening: the other way round they vanish, and one sees through the house
+            side(self, [(l, b, 0.0), (l, b, -thick), (l, u, -thick), (l, u, 0.0)]);
+            side(self, [(r, b, -thick), (r, b, 0.0), (r, u, 0.0), (r, u, -thick)]);
+            side(self, [(l, b, 0.0), (r, b, 0.0), (r, b, -thick), (l, b, -thick)]);
+            side(self, [(l, u, -thick), (r, u, -thick), (r, u, 0.0), (l, u, 0.0)]);
         }
     }
 

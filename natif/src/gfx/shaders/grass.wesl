@@ -85,7 +85,7 @@ fn grow(origin: vec3<f32>, local: vec2<f32>, uv: vec2<f32>, random: vec4<f32>, t
     height *= 1.0 - settings.climate.ground.y * mix(1.0, 0.45, step(0.965, random.x) * tall);
     // Some stems carry a flower
     let bloom = blooming(textureSampleLevel(noise_map, noise_sampler, root / 83.0 + 0.19, 0.0), settings.climate.season);
-    let flower = step(1.0 - 0.24 * bloom.w, fract(random.x * 17.31 + random.z * 5.7)) * (1.0 - settings.climate.ground.y);
+    let flower = step(1.0 - 0.24 * bloom.w, fract(random.x * 17.31 + random.z * 5.7)) * (1.0 - settings.climate.ground.y) * step(0.40 + random.w * 0.45, growth.r);
     height *= 1.0 + 0.35 * flower;
     out.keep = height;
 
@@ -118,7 +118,7 @@ fn grow(origin: vec3<f32>, local: vec2<f32>, uv: vec2<f32>, random: vec4<f32>, t
     let bend = lean * height * t * t;
     let drop = min(dot(lean, lean) * 0.32, 0.72) * height * t * t;
     let far = saturate(distance / reach);
-    let width = settings.land.z * (0.7 + random.y * 0.6) * (1.0 + far * 2.6) * (1.0 - pow(t, 2.2) * 0.92 * (1.0 - flower)) * (1.0 + flower * 2.3 * smoothstep(0.60, 0.66, t));
+    let width = settings.land.z * (0.7 + random.y * 0.6) * (1.0 + far * 2.6) * (1.0 - pow(t, 2.2) * 0.92 * (1.0 - flower)) * (1.0 + flower * 1.9 * smoothstep(0.60, 0.68, t) * (1.0 - 0.55 * smoothstep(0.82, 1.0, t)));
     let side = vec2(-facing.y, facing.x);
     out.pos = vec3(root.x + bend.x + side.x * local.x * width, h + height * t - drop, root.y + bend.y + side.y * local.x * width);
 
@@ -132,7 +132,8 @@ fn grow(origin: vec3<f32>, local: vec2<f32>, uv: vec2<f32>, random: vec4<f32>, t
     var tint = mix(green, straw, dry * 0.8) * meadow_tint(fine, broad, settings.climate.season);
     // Seed heads on the tall ones
     tint = mix(tint, vec3(0.36, 0.28, 0.13), smoothstep(0.75, 1.0, t) * tall * step(0.5, random.y) * 0.75);
-    tint *= mix(0.30, 1.18, t) * mix(0.80, 1.16, tuft.z);
+    // The foot is dark where the grass is thick, not where a few blades stand in the gravel
+    tint *= mix(mix(0.78, 0.30, smoothstep(0.35, 0.90, growth.r)), 1.18, t) * mix(0.80, 1.16, tuft.z);
     tint = mix(tint, bloom.rgb, flower * smoothstep(0.62, 0.72, t));
     tint = mix(tint, vec3(0.75, 0.79, 0.85), settings.climate.ground.y * smoothstep(0.3, 0.9, t) * 0.85);
     out.tint = tint;

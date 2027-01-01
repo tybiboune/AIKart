@@ -570,7 +570,8 @@ pub fn plan(race: &Race, site: &super::site::Site, sight: &super::sight::Sight) 
     taken.extend(gardens.iter().map(|(kind, at)| (at.translation.xz(), if *kind == super::coast::Planted::Pine { 2.0 } else { 0.7 })));
     for (species, tries) in SPECIES.into_iter().zip(tries) {
         let (spacing, margin) = match species {
-            Species::Fir => (1.5, 3.4),
+            // Loaded with snow they spread wide: none reaches over the road, in the face of the driver
+            Species::Fir => (1.5, if winter { 5.0 } else { 3.4 }),
             Species::Oak => (2.8, 0.7),
             Species::Birch => (1.6, 1.2),
             Species::Bush => (0.7, 0.4),
@@ -638,7 +639,19 @@ pub fn plan(race: &Race, site: &super::site::Site, sight: &super::sight::Sight) 
             _ => 0..0,
         };
         if !share.is_empty() {
-            placed.extend(giants.iter().enumerate().filter(|(i, _)| share.contains(&(i % 3))).map(|(_, p)| Placed { at: p.at }));
+            placed.extend(giants.iter().enumerate().filter(|(i, _)| share.contains(&(i % 3))).map(|(_, p)| {
+                let mut at = p.at;
+                if species == Species::Fir {
+                    let (t, lateral) = track.locate(at.translation.x, at.translation.z);
+                    let room = half + SHOULDER_WIDTH + 4.2 * at.scale.x;
+                    if lateral.abs() < room {
+                        let f = track.frame(t);
+                        let q = f.pos + f.left * lateral.signum() * room;
+                        at.translation = Vec3::new(q.x, terrain.ground(track, q.x, q.z) - 0.06, q.z);
+                    }
+                }
+                Placed { at }
+            }));
         }
         let (reach, shade) = match species {
             Species::Fir => (4.4, 0.75),
@@ -1063,8 +1076,8 @@ pub fn spawn(
             for k in 0..(metres * 2.4) as usize {
                 let d = metres * (k as f32 + rng.f()) / (metres * 2.4);
                 // Little grows where daylight never comes
-                let dark = smoothstep(4.0, 26.0, d.min(metres - d));
-                if rng.chance(dark * 0.55) {
+                let dark = smoothstep(2.0, 16.0, d.min(metres - d));
+                if dark > 0.96 || rng.chance(dark) {
                     continue;
                 }
                 let f = track.frame(wrap(tunnel.start + d / track.length));
@@ -1351,8 +1364,8 @@ fn land_maps(track: &Track, terrain: &Terrain, site: &super::site::Site, canopy:
                     let bank = terrain.ground(track, x, z) - h;
                     // Weeds push through the gravel of the verge, in patches, thicker away from the kerb
                     if bank > -0.12 && !track.in_tunnel(t) {
-                        let weeds = smoothstep(-0.02, 0.20, fbm(x / 2.6, z / 2.6, terrain.seed + 77, 2)) * smoothstep(0.55, SHOULDER_WIDTH, edge);
-                        density = density.max(weeds * 0.8);
+                        let weeds = (0.30 + 0.70 * smoothstep(-0.10, 0.16, fbm(x / 2.6, z / 2.6, terrain.seed + 77, 2))) * smoothstep(0.40, SHOULDER_WIDTH * 0.85, edge);
+                        density = density.max(weeds);
                     }
                     lift = (bank / 16.0).clamp(0.0, 1.0);
                     if bank > 0.0 {

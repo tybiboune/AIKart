@@ -194,10 +194,32 @@ fn facing(at: Vec3, front: Vec3) -> Transform {
 /// One leaf or petal: a folded lozenge around `c`, looking towards `n`
 fn blade(s: &mut Shape, c: Vec3, n: Vec3, soft: Vec3, roll: f32, long: f32, wide: f32, color: Vec4) {
     let turn = Quat::from_rotation_arc(Vec3::Z, n) * Quat::from_rotation_z(roll);
-    let p = [Vec3::new(0.0, -long, 0.0), Vec3::new(wide, 0.0, -wide * 0.35), Vec3::new(0.0, long, 0.0), Vec3::new(-wide, 0.0, -wide * 0.35)].map(|q| c + turn * q);
     let light = (n * 0.45 + soft).normalize_or(n);
-    let i = p.map(|q| s.vertex(q, light, Vec2::ZERO, color));
-    s.quad(i[0], i[1], i[2], i[3]);
+    // Rounded, folded along its midrib, which is paler than the edges
+    let pale = (color.truncate() * 1.16).extend(color.w);
+    let dark = (color.truncate() * 0.86).extend(color.w);
+    let mut put = |x: f32, y: f32, z: f32, c_: Vec4| s.vertex(c + turn * Vec3::new(x * wide, y * long, z * wide), light, Vec2::ZERO, c_);
+    let (foot, tip) = (put(0.0, -1.0, 0.0, pale), put(0.0, 1.0, 0.0, pale));
+    let (a, b) = (put(0.84, -0.42, -0.35, dark), put(0.80, 0.42, -0.35, dark));
+    let (d, e) = (put(-0.80, 0.42, -0.35, dark), put(-0.84, -0.42, -0.35, dark));
+    s.quad(foot, a, b, tip);
+    s.quad(foot, tip, d, e);
+}
+/// A leaf of ivy, with its lobes
+fn lobed(s: &mut Shape, c: Vec3, n: Vec3, soft: Vec3, roll: f32, size: f32, color: Vec4) {
+    let turn = Quat::from_rotation_arc(Vec3::Z, n) * Quat::from_rotation_z(roll);
+    let light = (n * 0.6 + soft).normalize_or(n);
+    const HALF: [(f32, f32, f32); 5] = [(0.0, -0.34, 0.0), (0.52, -0.66, -0.16), (0.94, 0.02, -0.26), (0.42, 0.24, -0.06), (0.0, 1.06, -0.20)];
+    let vein = (color.truncate() * 1.34 + Vec3::new(0.012, 0.018, 0.004)).extend(color.w);
+    let mut put = |x: f32, y: f32, z: f32, c_: Vec4| s.vertex(c + turn * Vec3::new(x, y, z) * size, light, Vec2::ZERO, c_);
+    let heart = put(0.0, 0.05, 0.05, vein);
+    let rim = |k: usize| (color.truncate() * [1.15, 0.84, 0.80, 1.02, 0.88][k]).extend(color.w);
+    let right: Vec<u32> = (0..5).map(|k| put(HALF[k].0, HALF[k].1, HALF[k].2, rim(k))).collect();
+    let left: Vec<u32> = (1..4).map(|k| put(-HALF[k].0, HALF[k].1, HALF[k].2, rim(k))).collect();
+    s.quad(heart, right[0], right[1], right[2]);
+    s.quad(heart, right[2], right[3], right[4]);
+    s.quad(heart, right[4], left[2], left[1]);
+    s.quad(heart, left[1], left[0], right[0]);
 }
 fn tone(c: u32, k: f32, kind: f32) -> Vec4 {
     let c = hex(c, kind);
@@ -355,7 +377,7 @@ pub(super) fn ivy(s: &mut Shape, rng: &mut Rng, t: Transform, foot: f32, spread:
             // Fuller at the foot and under the eaves than in the middle
             let f = p.y / top;
             let reach = 0.24 + 0.26 * (f * 2.0 - 1.0).powi(2);
-            let count = if near { 7 } else { 2 };
+            let count = if near { 6 } else { 2 };
             for _ in 0..count {
                 let q = p + Vec2::new(rng.centered() * 2.0 * reach, rng.centered() * 0.3);
                 if q.y > top || holes.iter().any(|o| q.x > o.x - 0.1 && q.x < o.x + o.w + 0.1 && q.y > o.y - 0.05 && q.y < o.y + o.h + 0.05) {
@@ -363,10 +385,17 @@ pub(super) fn ivy(s: &mut Shape, rng: &mut Rng, t: Transform, foot: f32, spread:
                 }
                 let out = rng.f() * rng.f() * 0.22 + 0.05;
                 let n = Vec3::new(rng.centered() * 1.2, rng.f() * 0.9, 1.0).normalize();
-                let size = rng.range(0.06, 0.11) * if near { 1.0 } else { 2.0 };
+                let size = rng.range(0.055, 0.115) * if near { 1.0 } else { 1.8 };
                 let shade = 0.55 + out * 2.2 + rng.f() * 0.25;
                 let c = t.transform_point(Vec3::new(q.x, q.y, out));
-                blade(s, c, t.rotation * n, t.rotation * Vec3::new(0.0, 0.35, 0.9), rng.f() * TAU, size, size * 0.8, tone(*rng.pick(&greens), shade, LEAF));
+                let (n, soft) = (t.rotation * n, t.rotation * Vec3::new(0.0, 0.35, 0.9));
+                let color = tone(*rng.pick(&greens), shade, LEAF);
+                if near {
+                    // They hang: their tips point to the ground, more or less
+                    lobed(s, c, n, soft, PI + rng.centered() * 2.4, size, color);
+                } else {
+                    blade(s, c, n, soft, rng.f() * TAU, size, size * 0.8, color);
+                }
             }
         }
     }

@@ -70,6 +70,8 @@ pub struct Chase {
     bob: Vec2,
     shake: f32,
     look: f32,
+    /// Slope of the road along the way the eye looks
+    slope: f32,
     boost: f32,
     ready: bool,
 }
@@ -239,7 +241,14 @@ pub fn chase(
     let now = time.elapsed_secs();
     let tremor = Vec3::new((now * 61.0).sin() + (now * 37.0).sin(), (now * 53.0).sin() + (now * 71.0).cos(), 0.0) * 0.022 * chase.shake;
     let across = Vec3::Y.cross(chase.heading);
-    let mut eye = chase.position - chase.heading * distance + Vec3::Y * (height + chase.bob.x) - across * chase.look * 0.35 + across * tremor.x + Vec3::Y * tremor.y;
+    // On a climb the eye leans back with the road: it would otherwise look down on the kart and see nothing ahead
+    let slope = {
+        let (track, t) = (&world.track, kart.body.t);
+        let rise = track.road_point((t + 9.0 / track.length).rem_euclid(1.0), 0.0) - track.road_point((t - 4.0 / track.length).rem_euclid(1.0), 0.0);
+        (rise.y / rise.xz().length().max(1.0)).clamp(-0.22, 0.34) * rise.with_y(0.0).normalize_or(Vec3::ZERO).dot(chase.heading)
+    };
+    chase.slope = lerp(chase.slope, slope, ease(3.5));
+    let mut eye = chase.position - chase.heading * distance + Vec3::Y * (height + chase.bob.x - chase.slope * distance * 0.75) - across * chase.look * 0.35 + across * tremor.x + Vec3::Y * tremor.y;
     let floor = world.terrain.ground(&world.track, eye.x, eye.z) + 0.7;
     eye.y = eye.y.max(floor);
     // Under a vault, and just outside its gates, the eye stays between the walls whatever way the kart is thrown
@@ -255,7 +264,7 @@ pub fn chase(
         }
         eye.y = eye.y.min(middle.y + 3.6);
     }
-    let target = chase.position + chase.heading * (3.2 + pace * 1.5) + Vec3::Y * (1.0 + chase.bob.x * 0.6) + across * chase.look * 0.75 + across * tremor.y * 0.6;
+    let target = chase.position + chase.heading * (3.2 + pace * 1.5) + Vec3::Y * (1.0 + chase.bob.x * 0.6 + chase.slope * (3.2 + pace * 1.5) * 0.9) + across * chase.look * 0.75 + across * tremor.y * 0.6;
     **at = Transform::from_translation(eye).looking_at(target, Vec3::Y);
     at.rotate_local_z(chase.roll);
     if let Some(fixed) = view.fixed {

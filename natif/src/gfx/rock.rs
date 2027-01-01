@@ -65,7 +65,7 @@ fn broken(p: Vec3, seed: u32) -> (f32, f32) {
     let warp = Vec3::new(fbm(p.x / 9.0, p.z / 9.0 + p.y / 7.0, 5, 2), fbm(p.z / 8.0, p.y / 8.0, 6, 2), fbm(p.y / 9.0, p.x / 9.0, 7, 2)) * 0.5;
     let (big, wide) = blocks(q / Vec3::new(4.6, 5.8, 4.6) + warp, seed);
     let (small, thin) = blocks(q / Vec3::new(1.7, 2.1, 1.7) + warp * 1.4, seed ^ 0x3c);
-    (big * 1.75 - wide * 0.95 + small * 0.55 - thin * 0.34, (wide * 0.72).max(thin * 0.5))
+    (big * 1.25 - wide * 0.80 + small * 0.66 - thin * 0.38, (wide * 0.72).max(thin * 0.5))
 }
 
 /// Pieces of cliff: their mesh, in world coordinates. In winter the snow swells and rounds the ledges.

@@ -971,7 +971,7 @@ pub fn bounce(race: Option<Res<Race>>, view: Res<View>, time: Res<Time>, mut lam
     let Some(race) = race else { return };
     for (lamp, mut light) in &mut lamps {
         let inside = lamp.0 == view.kart && race.world.track.in_tunnel(race.world.karts[lamp.0].body.t);
-        let goal = if inside { 330_000.0 * lerp(1.0, 0.0032, race.daylight.night) } else { 0.0 };
+        let goal = if inside { 560_000.0 * lerp(1.0, 0.0032, race.daylight.night) } else { 0.0 };
         let ease = if view.snap { 1.0 } else { 1.0 - (-4.0 * time.delta_secs()).exp() };
         let next = light.intensity + (goal - light.intensity) * ease;
         if (next - light.intensity).abs() > goal.max(1.0) * 1e-3 {
@@ -1083,6 +1083,8 @@ pub fn pose(
         let reach = (p - eye - line * f.clamp(0.0, 1.0)).length();
         view.fixed.is_none() && f < 0.8 && reach < 1.9
     };
+    // Nor fill the picture with its flank
+    let brushes = |p: Vec3, kind: VehicleKind| view.fixed.is_none() && p.distance(eye) < if kind == VehicleKind::Truck { 4.6 } else { 2.9 };
     let karts = &race.world.karts;
     let now = time.elapsed_secs();
     for (root, mut at, mut visible) in &mut roots {
@@ -1099,7 +1101,7 @@ pub fn pose(
             at.rotation *= turn;
         }
         let blink = k.respawn > 0.0 && (now * 9.0).fract() < 0.4;
-        *visible = if k.out || blink || (view.alone && root.0 > 0) || (root.0 != view.kart && hides(pose.pos + Vec3::Y * 0.8)) { Visibility::Hidden } else { Visibility::Inherited };
+        *visible = if k.out || blink || (view.alone && root.0 > 0) || (root.0 != view.kart && (hides(pose.pos + Vec3::Y * 0.8) || brushes(pose.pos + Vec3::Y * 1.0, k.body.vehicle))) { Visibility::Hidden } else { Visibility::Inherited };
     }
     for (body, mut at) in &mut bodies {
         let b = &karts[body.0].body;
@@ -1133,7 +1135,7 @@ pub fn pose(
     for (lamp, material) in &lamps {
         let on = karts[lamp.0].body.braking;
         if let Some(m) = materials.get_mut(&material.0) {
-            let glow = if on { 9_000.0 } else { 500.0 + daylight.night * 1_300.0 } * if daylight.night > 0.5 { 0.0085 } else { 1.0 };
+            let glow = if on { 6_500.0 } else { 260.0 + daylight.night * 1_100.0 } * if daylight.night > 0.5 { 0.0085 } else { 1.0 };
             let wanted = LinearRgba::rgb(glow, glow * 0.02, glow * 0.012);
             if m.emissive != wanted {
                 m.into_inner().emissive = wanted;
@@ -1144,7 +1146,7 @@ pub fn pose(
     for (beam, mut light, mut visible) in &mut beams {
         let night = daylight.night > 0.5;
         // Those who follow must not bleach the back of the player's kart
-        light.intensity = if !night { 400_000.0 } else if beam.0 == 0 { 270_000.0 } else { 9_000.0 };
+        light.intensity = if !night { 400_000.0 } else if beam.0 == 0 { 195_000.0 } else { 9_000.0 };
         visible.set_if_neq(if night || (inside && beam.0 == 0) { Visibility::Inherited } else { Visibility::Hidden });
     }
 }

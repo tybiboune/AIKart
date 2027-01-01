@@ -108,7 +108,7 @@ fn mountains(p: vec3<f32>, n: vec3<f32>, distance: f32, broad: vec4<f32>) -> Dis
     // Alpine grass, brown and thin, then rock where it is steep or high
     color = mix(color, vec3(0.17, 0.155, 0.075), smoothstep(limit - 30.0, limit + 160.0, height) * 0.7);
     let beds = textureSampleLevel(noise_map, noise_sampler, vec2(height / 210.0, (p.x + p.z) / 1900.0), level * 0.6);
-    var stone = mix(vec3(0.105, 0.112, 0.125), vec3(0.285, 0.275, 0.262), beds.x * 0.6 + grain.z * 0.4);
+    var stone = mix(vec3(0.066, 0.076, 0.096), vec3(0.205, 0.202, 0.204), beds.x * 0.6 + grain.z * 0.4);
     // The real rock, at the scale of a wall: cracks and ledges that the snow follows
     let fine_ = max(log2(distance * 0.0034), 0.0);
     let wall = textureSampleLevel(albedo_maps, albedo_sampler, vec2((p.x + p.z) * 0.72, p.y) / 240.0, 3u, fine_);
@@ -121,13 +121,13 @@ fn mountains(p: vec3<f32>, n: vec3<f32>, distance: f32, broad: vec4<f32>) -> Dis
     let line = height + (patches.y - 0.5) * 210.0 - out.normal.z * 110.0;
     // It melts on the spurs and stays in the gullies
     let hollow = (0.5 - h / 80.0) * force * 0.16 * (1.0 - winter);
-    let hold = smoothstep(mix(0.26, 0.52, winter), mix(0.15, 0.41, winter), slope - hollow - smoothstep(660.0, 1250.0, line) * 0.13 + (grain.y - 0.5) * 0.16 + (beds.x - 0.5) * 0.12 + (crag - 0.5) * 0.60);
-    var snow = smoothstep(mix(700.0, 640.0, winter), mix(980.0, 860.0, winter), line) * hold;
+    let hold = smoothstep(mix(0.20, 0.52, winter), mix(0.10, 0.41, winter), slope - hollow - smoothstep(660.0, 1250.0, line) * 0.13 + (grain.y - 0.5) * 0.16 + (beds.x - 0.5) * 0.12 + (crag - 0.5) * mix(0.95, 0.60, winter));
+    var snow = smoothstep(mix(790.0, 640.0, winter), mix(1130.0, 860.0, winter), line) * hold;
     // In winter it lies everywhere but on the walls, and powders the woods
     snow = max(snow, winter * smoothstep(0.50, 0.34, slope + (grain.y - 0.5) * 0.18 + (beds.x - 0.5) * 0.12) * mix(1.0, 0.34 + 0.3 * grain.z, wooded));
     color = mix(color, mix(vec3(0.66, 0.70, 0.77), vec3(0.80, 0.84, 0.90), winter), snow);
     // Kilometres of air turn everything towards the blue
-    out.color = mix(color, vec3(0.42, 0.52, 0.66), (1.0 - exp(-distance / 5200.0)) * mix(0.85, 0.62, snow));
+    out.color = mix(color, vec3(0.34, 0.47, 0.68), (1.0 - exp(-distance / 4300.0)) * mix(0.85, 0.62, snow));
     return out;
 }
 
@@ -142,7 +142,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // Projection: from above, or from the side that faces the surface on steep parts
     // Where two projections meet, the border wanders along a noise like a crack of the stone, with a thin
     // dither on it: drawn at random over a wide band, the dark hollows of one show as dots in the other
-    let an = abs(n);
+    // Under a smoothed normal a steep triangle may pass for flat: seen from above, its picture would run down in streaks
+    let facet = normalize(cross(dpdx(p), dpdy(p)));
+    let true_ = facet * select(-1.0, 1.0, dot(facet, n) > 0.0);
+    let an = abs(normalize(mix(n, true_, smoothstep(0.90, 0.62, dot(n, true_)))));
     let share = pow(an, vec3(6.0)) * vec3(1.0, 0.65, 1.0);
     let border = textureSample(noise_map, noise_sampler, p.xz / 5.3 + p.y * vec2(0.151, 0.107));
     let scatter = fract(52.9829189 * fract(dot(in.position.xy, vec2(0.06711056, 0.00583715))) + f32(globals.frame_count % 32u) * 0.61803399);
@@ -245,6 +248,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     color /= max(total, 0.0001);
     surface /= max(total, 0.0001);
     vegetation = vegetation / max(total, 0.0001) * settings.options.x;
+
+    // A cliff is broken in blocks: upright joints, dark and narrow, and blocks that do not all have the same tone
+    if raw.w > 0.35 && side != 0u && distance < 140.0 {
+        let here = uv;
+        let joint = textureSampleGrad(noise_map, noise_sampler, here * vec2(0.34, 0.060), gx * vec2(0.34, 0.060), gy * vec2(0.34, 0.060)).x;
+        let split = textureSampleGrad(noise_map, noise_sampler, here * vec2(0.93, 0.17) + 0.37, gx * vec2(0.93, 0.17), gy * vec2(0.93, 0.17)).y;
+        let tone = textureSampleGrad(noise_map, noise_sampler, here * vec2(0.21, 0.15) + 0.61, gx * 0.21, gy * 0.21).z;
+        let wander = (fine.x - 0.5) * 0.06;
+        let crack = max(smoothstep(0.022, 0.005, abs(joint - 0.5 + wander)), 0.6 * smoothstep(0.016, 0.004, abs(split - 0.5 + wander)) * smoothstep(60.0, 20.0, distance));
+        let much = smoothstep(0.35, 0.75, raw.w) * smoothstep(140.0, 70.0, distance);
+        color = vec4(color.rgb * mix(1.0, mix(0.80, 1.16, smoothstep(0.34, 0.66, tone)) * (1.0 - 0.58 * crack), much), color.a);
+    }
 
     // Under the trees: dead leaves, moss, twigs. Its share is what the colours have beyond one.
     let shade = saturate(in.color.r + in.color.g + in.color.b + in.color.a - 1.0) * settings.options.x * (1.0 - settings.options.z);

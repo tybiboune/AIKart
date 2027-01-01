@@ -46,7 +46,8 @@ fn cumulus(q: vec3<f32>, height: f32, detailed: bool) -> f32 {
     let foot = saturate((cell - least) / 0.34);
     if foot <= 0.0 { return 0.0; }
     // A dome over its footprint: a narrow foot cannot carry a tower
-    let crest = pow(foot, 0.85) * mix(0.24, 0.92, bank * bank);
+    // Its edge comes down to the floor: cut off at half height, it would stand there like a wall
+    let crest = pow(saturate((foot - 0.30) / 0.70), 0.62) * mix(0.24, 0.92, bank * bank) + 0.03;
     if height > crest + 0.22 { return 0.0; }
     // Heads upon heads: 900 m, 500 m, then the cauliflower
     // The noise is stretched upwards: heads stay as wide as they are tall, and never rise in needles
@@ -63,13 +64,13 @@ fn cumulus(q: vec3<f32>, height: f32, detailed: bool) -> f32 {
         let h = textureSampleLevel(detail_map, shape_sampler, q.zxy / 115.0, 0.0).r;
         // Seen from below the edges are frayed: shreds hang there, the floor is never a clean cut
         let under = smoothstep(0.30, 0.02, height);
-        e -= ((1.0 - f) * (0.90 + under * 0.62) + (1.0 - g) * (0.42 + under * 0.32) + (1.0 - h) * 0.15) * (1.0 - saturate(e * 0.8) * mix(0.82, 0.60, under));
+        e -= ((1.0 - f) * (0.90 + under * 0.62) + (1.0 - g) * (0.58 + under * 0.32) + (1.0 - h) * 0.26) * (1.0 - saturate(e * 0.8) * mix(0.82, 0.60, under));
         e *= smoothstep(0.0, 0.05, height - (1.0 - f) * 0.07);
-        return smoothstep(0.0, mix(0.58, 0.85, under), e) * settings.layer.y * 1.25;
+        return smoothstep(0.0, mix(1.15, 1.35, under), e) * settings.layer.y * 1.25;
     }
     // The floor is level: the air condenses at one height
     e *= smoothstep(0.0, 0.045, height);
-    return smoothstep(0.0, 0.30, e) * settings.layer.y * 1.25;
+    return smoothstep(0.0, 0.55, e) * settings.layer.y * 1.25;
 }
 
 fn density(p: vec3<f32>, height: f32, detailed: bool) -> f32 {
@@ -150,6 +151,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // Long strides through the clear air, short ones inside the clouds, where every billow counts
         var stride = dt;
         var clear = 0;
+        // Light of the sky, kept from one step to the next: a value that jumped inside a cloud drew rings on it
+        var open = 1.0;
         for (var i = 0; i < steps * 3; i++) {
             if t > t0 + span { break; }
             let p = dir * t;
@@ -194,7 +197,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
                 let sunlit = settings.sun.rgb * scatter * mix(1.0, powder, 0.55) * 2.9;
                 // The hollows between the heads see less of the sky
                 // What stands above, and between the eye and the sky, models the heads that turn their back to the sun
-                var open = 1.0;
                 if settings.night.y < 0.35 && transmittance > 0.12 {
                     let toward = normalize(vec3(0.0, 1.0, 0.0) - dir * 0.7 + sun * 0.4);
                     var cover = 0.0;

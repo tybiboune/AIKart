@@ -79,8 +79,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var relief = asphalt.a;
     // The aggregate stands out of the bitumen, close by
     let coarse = smoothstep(26.0, 6.0, length(view.world_position - p));
-    color *= mix(1.0, mix(0.84, 1.05, smoothstep(0.30, 0.72, relief)), coarse);
-    tn = normalize(vec3(tn.xy * (1.0 + 0.25 * coarse), tn.z));
+    color *= mix(1.0, mix(0.90, 1.04, smoothstep(0.30, 0.72, relief)), coarse);
+    // Pale stones next to black holes read as salt and pepper: their tones are drawn together
+    color = mix(color, color * even / max(asphalt.rgb, vec3(0.02)), 0.34 * (1.0 - blend));
+    tn = normalize(vec3(tn.xy * (1.0 - 0.10 * coarse), tn.z));
 
     // Repairs: rectangles of fresher asphalt with a sealed joint
     let patch_cell = vec2(floor(along / 13.0), floor(in.uv.x * 2.0));
@@ -302,13 +304,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let eye = normalize(view.world_position - p);
         // The grain is finer than a pixel in the distance: there it only widens the streaks
         let near = smoothstep(55.0, 6.0, distance);
-        let ground = normalize(mix(n, pbr_input.N, mix(0.08, 0.30, near) * (1.0 - film * 0.5)));
+        // Under a vault water drips and runs, it does not stand: no pool cuts the streaks of the lanterns
+        let pool = film * (1.0 - 0.85 * deep);
+        let ground = normalize(mix(n, pbr_input.N, mix(0.08, 0.30, near) * (1.0 - pool * 0.5)));
         // Water stands in the hollows, in patches: the streaks are cut by the drier crests
-        let patches = max(smoothstep(0.38, 0.54, broad.z * 0.35 + fine.y * 0.45 + grain.x * 0.25 - relief * 0.16), icy);
-        let r = mix(mix(0.31, 0.20, patches), 0.095, film);
+        let patches = max(smoothstep(0.28, 0.68, broad.z * 0.35 + fine.y * 0.45 + grain.x * 0.25 - relief * 0.16), icy);
+        let r = mix(mix(0.31, mix(0.20, 0.25, deep), patches), 0.095, pool);
         // Each stone that sticks out of the water catches a spark or stays dark
-        let sparkle = mix(1.0, 0.62 + 0.85 * smoothstep(0.3, 0.8, relief), near * (1.0 - film));
-        let sheen = shine * (1.0 + icy * 0.8) * sparkle * mix(mix(0.13, 1.35, patches), 1.35, film) * (1.0 - on_kerb * 0.35);
+        let sparkle = mix(1.0, 0.80 + 0.42 * smoothstep(0.2, 0.9, relief), near * (1.0 - pool));
+        let sheen = shine * (1.0 + icy * 0.8) * sparkle * mix(mix(0.36, 1.12, patches), 1.25, pool) * (1.0 - on_kerb * 0.35);
         var sum = vec3(0.0);
         for (var i = 0; i < 64; i++) {
             let light = settings.glints[i * 2 + 1];
@@ -318,7 +322,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // The night sky, deep blue, in what lies flat
         let sky = vec3(0.10, 0.20, 0.62) * climate.wind.w * (0.02 + 0.98 * pow(1.0 - saturate(dot(ground, eye)), 5.0)) * mix(0.06, 1.0, max(film, patches * 0.6)) * 2.4;
         // Bright enough to glow, never enough to burn a hole in the picture
-        sum = sum / (1.0 + max(sum.r, max(sum.g, sum.b)) / mix(5200.0, 60.0, climate.wind.w));
+        // and what is brightest goes pale rather than turning into a flat patch of orange
+        let most = max(sum.r, max(sum.g, sum.b));
+        let top = mix(5200.0, 60.0, climate.wind.w);
+        sum = mix(sum, vec3(most) * vec3(1.0, 0.86, 0.66), 0.55 * smoothstep(0.3, 2.5, most / top)) / (1.0 + most / top);
         pbr_input.material.emissive += vec4((sum + sky * (1.0 - deep)) * sheen * view.exposure, 0.0);
         // By day a flooded road mirrors the dark decks and the bright gaps of the storm, broken by its ripples
         let gloom = max(thunder, (1.0 - climate.sun.w) * (1.0 - climate.wind.w) * saturate(climate.ground.w * 2.0));

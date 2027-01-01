@@ -12,7 +12,7 @@ use super::Library;
 use crate::game::{Level, Race};
 use aikart_sim::rng::Rng;
 use aikart_sim::terrain::{Terrain, WATER_LEVEL};
-use aikart_sim::track::{wrap, Layout, Style, Track, SHOULDER_WIDTH, TERRAIN_SIZE};
+use aikart_sim::track::{wrap, Layout, Style, Track, SHOULDER_WIDTH};
 use bevy::camera::visibility::VisibilityRange;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -209,13 +209,27 @@ fn posts(track: &Track, terrain: &Terrain, site: &mut Site, rng: &mut Rng) -> Ve
 /// Boats out on the water: place, cell, side of the cell
 fn fleet(track: &Track, terrain: &Terrain, rng: &mut Rng) -> Vec<(Vec3, usize, f32, f32)> {
     let mut out: Vec<(Vec3, usize, f32, f32)> = vec![];
-    let half = TERRAIN_SIZE / 2.0 - 20.0;
+    let half = terrain.size / 2.0 - 20.0;
     let mut ferry = false;
-    for _ in 0..6000 {
-        if out.len() >= 16 {
+    // Along the coast road first, where the sea fills the view, then on any water
+    let shore: Vec<(f32, f32)> = (0..(track.length / 12.0) as usize)
+        .filter_map(|k| {
+            let t = wrap(k as f32 * 12.0 / track.length);
+            super::coast::seaside(track, t).map(|side| (t, side))
+        })
+        .collect();
+    for k in 0..9000 {
+        if out.len() >= 26 {
             break;
         }
-        let (x, z) = (rng.centered() * 2.0 * half, rng.centered() * 2.0 * half);
+        let (x, z) = if !shore.is_empty() && k < 3000 {
+            let (t, side) = *rng.pick(&shore);
+            let f = track.frame(t);
+            let p = f.pos + f.left * side * rng.range(50.0, 380.0) + f.heading * rng.range(0.0, 140.0);
+            (p.x, p.z)
+        } else {
+            (rng.centered() * 2.0 * half, rng.centered() * 2.0 * half)
+        };
         if terrain.height(x, z) > WATER_LEVEL - 1.1 {
             continue;
         }
@@ -259,6 +273,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, folk: Folk, site: &Site, libr
     let wet = !winter && (weather.sky.rain > 0.15 || weather.sky.storm > 0.3 || weather.puddles() > 0.3);
     let mut rng = Rng::phase(track.spec.look(), "folk-dress");
     let fleet = if winter { vec![] } else { fleet(track, terrain, &mut rng) };
+    info!("folk: {} boats", fleet.len());
 
     // Only the plates of this race and this season are decoded, side by side
     let bytes: [Option<&'static [u8]>; 6] = [

@@ -544,12 +544,18 @@ pub fn update(
                     let root = pose.pos + turn * (mouth - way * 0.03);
                     let along = turn * way * long * 0.5;
                     let middle = root + along;
-                    let across = along.cross(eye - middle).normalize_or(right) * 0.25;
-                    let light = [52_000.0 * dim, 52_000.0 * dim, 52_000.0 * dim, 1.0];
+                    // Seen from behind, a flame is a small hot ring, not a disc as wide as the wheel
+                    let aside = along.cross(eye - middle).length() / (along.length() * eye.distance(middle)).max(0.01);
+                    let across = along.cross(eye - middle).normalize_or(right) * lerp(0.15, 0.25, aside);
+                    let power = 52_000.0 * dim * lerp(0.35, 1.0, aside);
+                    let light = [power, power, power, 1.0];
                     s.quad([middle - along - across, middle - along + across, middle + along + across, middle + along - across], [light; 4], [-2.0 - fx.rng.f(), (time.elapsed_secs() * 1.7).fract()]);
-                    let halo = [14_000.0 * dim, 4_400.0 * dim, 800.0 * dim, 1.0];
-                    let (r, u, at) = (right * 0.20, up * 0.20, root + along * 0.35);
-                    s.quad([at - r - u, at + r - u, at + r + u, at - r + u], [halo; 4], [0.0, 0.0]);
+                    let glow = 9_000.0 * lerp(1.0, 0.024, daylight.night);
+                    let at = root + along * 0.35;
+                    for (size, tint) in [(0.19 * long, Vec3::new(1.0, 0.27, 0.035)), (0.075, Vec3::new(0.55, 0.95, 2.6))] {
+                        let (r, u) = (right * size, up * size);
+                        s.quad([at - r - u, at + r - u, at + r + u, at - r + u], [(tint * glow).extend(1.0).to_array(); 4], [0.0, 0.0]);
+                    }
                 }
             }
         }
