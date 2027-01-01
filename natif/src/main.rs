@@ -20,13 +20,15 @@ fn main() {
             return;
         }
     }
-    let script = capture::Script::from_args();
+    let (script, tour) = capture::Tour::from_args().unwrap_or_else(|| (capture::Script::from_args(), default()));
     let capturing = script.folder.is_some();
     if let Some(folder) = &script.folder {
         std::fs::create_dir_all(folder).expect("capture folder");
         // Old pictures of the same name would be taken for new ones
-        for k in 0..script.times.len() {
-            let _ = std::fs::remove_file(format!("{folder}/{}-{k}.png", script.name));
+        for s in std::iter::once(&script).chain(tour.all()) {
+            for k in 0..s.times.len() {
+                let _ = std::fs::remove_file(format!("{folder}/{}-{k}.png", s.name));
+            }
         }
     }
     let window = Window {
@@ -53,6 +55,7 @@ fn main() {
         .init_resource::<game::Happened>()
         .init_resource::<game::Paused>()
         .insert_resource(script)
+        .insert_resource(tour)
         .add_plugins((gfx::GraphicsPlugin, ui::UiPlugin))
         .add_systems(Startup, first_race)
         .add_systems(PreUpdate, game::read_keys.after(bevy::input::InputSystems))

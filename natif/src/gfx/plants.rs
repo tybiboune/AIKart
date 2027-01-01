@@ -999,7 +999,7 @@ pub fn spawn(
                     if !ring.is_empty() {
                         parts.push((meshes.add(ring.textured()), wreath.clone(), false));
                     }
-                    nursery.kit(Kit { details: vec![parts], ends: vec![42.0], distant: vec![], horizon: vec![] })
+                    nursery.kit(Kit { details: vec![parts], ends: vec![54.0], distant: vec![], horizon: vec![] })
                 })
                 .collect();
             (soil, kits)
@@ -1011,14 +1011,14 @@ pub fn spawn(
         let kits: Vec<usize> = (0..10)
             .map(|k| {
                 let shape = meshes.add(bed(2300 + k, warm_country).textured());
-                nursery.kit(Kit { details: vec![vec![(shape, flowers.clone(), false)]], ends: vec![62.0], distant: vec![], horizon: vec![] })
+                nursery.kit(Kit { details: vec![vec![(shape, flowers.clone(), false)]], ends: vec![84.0], distant: vec![], horizon: vec![] })
             })
             .collect();
         let whole = [(0.0, track.length)];
         let draw = beside(track, &whole, SHOULDER_WIDTH + 0.9, 15.0);
-        for _ in 0..(track.length * 9.0) as usize {
+        for _ in 0..(track.length * 15.0) as usize {
             let p = draw(&mut rng);
-            let drift = smoothstep(-0.10, 0.14, fbm(p.x / 17.0, p.y / 17.0, seed + 83, 3));
+            let drift = smoothstep(-0.16, 0.10, fbm(p.x / 17.0, p.y / 17.0, seed + 83, 3));
             if !rng.chance(drift * smoothstep(0.95, 0.55, wooded(track, &passages, seed, p.x, p.y))) {
                 continue;
             }
@@ -1042,7 +1042,7 @@ pub fn spawn(
             (0..6)
                 .map(|k| {
                     let shape = meshes.add(verge(2600 + k + soil as u32 * 20, soil).textured());
-                    nursery.kit(Kit { details: vec![vec![(shape, wreath.clone(), false)]], ends: vec![48.0], distant: vec![], horizon: vec![] })
+                    nursery.kit(Kit { details: vec![vec![(shape, wreath.clone(), false)]], ends: vec![64.0], distant: vec![], horizon: vec![] })
                 })
                 .collect::<Vec<usize>>()
         });
@@ -1164,7 +1164,7 @@ pub fn spawn(
             .collect();
         let wood = wood(bark_tint, species, foliage);
         let low = matches!(species, Species::Bush | Species::Oleander);
-        let far = if low { [20.0, 60.0, 240.0] } else { [23.0, 78.0, 4000.0] };
+        let far = if low { [20.0, 60.0, 240.0] } else { [31.0, 96.0, 4000.0] };
         let mut crowns = vec![];
         // Those seen most have more shapes
         let sorts = if matches!(species, Species::Fir | Species::Oak | Species::Birch) { 7 } else { 4 };
@@ -1345,8 +1345,8 @@ pub fn spawn(
     });
     commands.insert_resource(Lawn {
         meshes: [
-            meshes.add(grass_tile(1, 5200, 5)),
-            meshes.add(grass_tile(2, 2100, 3)),
+            meshes.add(grass_tile(1, 6600, 5)),
+            meshes.add(grass_tile(2, 2700, 3)),
             meshes.add(grass_tile(3, 760, 2)),
         ],
         material,
@@ -1533,7 +1533,7 @@ pub fn mow(
             if d > GRASS_TILE * 1.6 && !looking_down && to.dot(ahead) / d < cone {
                 continue;
             }
-            wanted.insert(key, if d < 20.0 { 0 } else if d < 48.0 { 1 } else { 2 });
+            wanted.insert(key, if d < 25.0 { 0 } else if d < 60.0 { 1 } else { 2 });
         }
     }
     lawn.tiles.retain(|key, (entity, level)| {

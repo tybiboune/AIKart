@@ -133,7 +133,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if kind == VAULT { layer = 9u; scale = 0.47; }
     // Above the string course the vault is made of cut stones, in long even rows; the walls are rubble
     let hewn = kind == VAULT && n.y < -0.183;
-    if hewn { layer = 18u; scale = 0.36; }
+    if hewn { layer = 17u; scale = 0.42; }
     var uv = in.uv * scale;
     // Thickness of the relief, in metres
     var thick = 0.0;
@@ -211,7 +211,26 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let joint = 1.0 - smoothstep(0.18, 0.55, round_);
         color = mix(color * 1.08, mix(color * 0.45, vec3(0.20, 0.175, 0.145), 0.55) * 0.72, joint * select(1.0, 0.6, hewn)) * mix(vec3(0.62, 0.56, 0.54), vec3(0.60, 0.57, 0.57), f32(hewn));
         let quarry = textureSample(noise_map, noise_sampler, in.uv / 5.3);
-        color *= mix(vec3(1.10, 0.96, 0.80), vec3(0.66, 0.68, 0.76), smoothstep(0.38, 0.60, quarry.x)) * (0.58 + quarry.y * 0.76);
+        let sorts = mix(vec3(1.10, 0.96, 0.80), vec3(0.66, 0.68, 0.76), smoothstep(0.38, 0.60, quarry.x)) * (0.58 + quarry.y * 0.76);
+        if hewn {
+            // Courses along the tunnel, joints broken from one to the next
+            let wave = (textureSample(noise_map, noise_sampler, in.uv / 0.9).xy - 0.5) * 0.045;
+            let size = vec2(0.78, 0.40);
+            let row = floor((in.uv.y + wave.y) / size.y);
+            let spot = vec2((in.uv.x + wave.x) / size.x + fract(row * 0.618) * 0.9 + 0.5 * (row - 2.0 * floor(row * 0.5)), (in.uv.y + wave.y) / size.y);
+            let cell = fract(spot);
+            let gap = min(cell, 1.0 - cell) * size;
+            let soft = fwidth(in.uv.x) + fwidth(in.uv.y);
+            let seam = (1.0 - smoothstep(0.008, 0.026 + soft, min(gap.x, gap.y))) * smoothstep(0.20, 0.03, soft);
+            let dice = fract(sin(dot(vec2(floor(spot.x), row), vec2(12.99, 78.23))) * vec2(43758.5, 24634.6));
+            color *= mix(vec3(0.74, 0.74, 0.78), vec3(1.20, 1.10, 0.94), dice.x) * mix(0.82, 1.16, dice.y) * mix(vec3(1.0), sorts, 0.25);
+            color *= 1.0 - 0.62 * seam;
+            // Each stone is rounded towards its joints
+            let fall = smoothstep(vec2(0.10), vec2(0.0), gap) * sign(0.5 - cell);
+            tn = normalize(tn + vec3(-fall.x, fall.y, 0.0) * 0.55 * smoothstep(0.12, 0.02, soft));
+        } else {
+            color *= sorts;
+        }
         // Moss at the foot and where the water runs
         let moss = smoothstep(0.50, 0.68, quarry.z * 0.6 + fine.y * 0.4 + 0.24 * smoothstep(2.0, 0.2, in.uv.y)) * smoothstep(4.2, 0.6, in.uv.y);
         color = mix(color, color * vec3(0.62, 0.92, 0.36), moss * 0.75);
@@ -219,7 +238,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let seep = smoothstep(0.56, 0.74, textureSample(noise_map, noise_sampler, vec2(in.uv.x / 7.0, in.uv.y / 38.0)).y + (fine.x - 0.5) * 0.30) * smoothstep(0.55, 0.15, -n.y);
         color *= 1.0 - 0.45 * seep;
         // A film of water fills the grain of the stone: a soft sheen, not a dust of sparks
-        rough = mix(rough, 0.44, seep * 0.85);
+        rough = mix(rough, 0.62, seep * 0.7);
+        reflectance = mix(reflectance, 0.22, seep);
         tn = normalize(vec3(tn.xy * 0.95 * (1.0 - 0.75 * seep), tn.z));
     }
     if kind == STONE && in.uv.y > 1.2 {
@@ -257,7 +277,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if kind == FLAME {
         // Frosted panes: bright around the flame, amber towards the iron
         let heart = exp(-dot(in.uv, in.uv) * 90.0);
-        glow = tint * mix(vec3(1.0, 0.44, 0.11), vec3(1.0, 0.74, 0.36), heart) * (0.16 + 1.25 * heart) * mix(7600.0, 34.0, night);
+        glow = tint * mix(vec3(1.0, 0.44, 0.11), vec3(1.0, 0.74, 0.36), heart) * (0.16 + 1.25 * heart) * mix(4300.0, 34.0, night);
         color = vec3(0.7);
         rough = 0.3;
     }

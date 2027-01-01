@@ -85,7 +85,7 @@ fn studio(n: vec3<f32>, eye: vec3<f32>, slide: f32) -> vec2<f32> {
     let side = normalize(cross(vec3(0.0, 1.0, 0.0), eye));
     let q = vec2(dot(n, side), dot(n, cross(eye, side)));
     // A light grey body, the glow of the sky towards the top, a dark line low down, and the road that lights it from below
-    let above = (0.27 + 0.46 * smoothstep(-0.10, 0.62, q.y)) * (1.0 - 0.80 * exp(-pow((q.y + 0.62) / 0.13, 2.0))) + 0.26 * smoothstep(-0.70, -0.92, q.y);
+    let above = (0.13 + 0.62 * smoothstep(0.06, 0.80, q.y)) * (1.0 - 0.80 * exp(-pow((q.y + 0.62) / 0.13, 2.0))) + 0.26 * smoothstep(-0.70, -0.92, q.y);
     let gap = (1.0 - 0.74 * exp(-pow((q.x - 0.44 - slide * 0.2) / 0.13, 2.0))) * (1.0 - 0.70 * exp(-pow((q.x + 0.78) / 0.12, 2.0)));
     let level = smoothstep(-0.85, -0.2, q.y);
     let strips = exp(-pow((q.x + 0.42 - slide * 0.3) / 0.11, 2.0)) + 0.55 * exp(-pow((q.x - 0.72 - slide * 0.2) / 0.065, 2.0)) + 0.75 * exp(-pow((q.y - 0.64) / 0.075, 2.0));
@@ -127,7 +127,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var ceiling = world(vec3(0.0, 1.0, 0.0), p, 1.0) * mix(1.25, 2.0, climate.sun.w);
     // Steel is neutral: of the blue of the sky it keeps a hint, and more contrast than colour
     ceiling = mix(vec3(dot(ceiling, vec3(0.30, 0.59, 0.11))) * vec3(1.03, 1.0, 0.96), ceiling, mix(0.22, 0.50, night));
-    var strip = ceiling * 1.9 + vec3(1.0, 0.62, 0.28) * 5.5 * night;
+    var strip = ceiling * mix(vec3(1.9), vec3(2.25, 1.90, 1.42), climate.sun.w) + vec3(1.0, 0.62, 0.28) * 5.5 * night;
     if vault > 0.5 {
         ceiling = vec3(1.0, 0.82, 0.64) * 3600.0 * (1.0 - night * 0.9975);
         strip = vec3(1.0, 0.84, 0.66) * 9500.0 * (1.0 - night * 0.9975);
@@ -208,8 +208,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // It shows as light crossing the paint, not as a veil of sky that would turn red to pink
         // Under a vault the lanterns are all there is to mirror
         mirror *= mix(mix(0.30, 1.25, smoothstep(0.30, 1.15, dot(mirror, vec3(0.30, 0.59, 0.11)) / max(dot(ceiling, vec3(0.30, 0.59, 0.11)), 0.001))), 1.55, vault);
-        let coat = (mirror * mix(rich * 1.6 + 0.10, vec3(1.0), 0.45 + 0.55 * slant) * (0.165 + 0.80 * pow(slant, 2.8)) * mix(0.12, 1.0, clean) + strip * show.y * show.y * mix(0.27, 0.42, pale) * clean + spark * 0.30 * clean) * (1.0 - grime * 1.6);
-        glow = ((flakes + coat) * (1.0 + edge * 0.7) + rich * (lift + wash + under * 0.45) + rim * mix(vec3(1.0), 0.25 + rich * 1.2, night)) * (1.0 - powder) * (1.0 - gap * 0.9);
+        let coat = (mirror * mix(rich * 1.6 + 0.10, vec3(1.0), 0.45 + 0.55 * slant) * (0.165 + 0.80 * pow(slant, 2.8)) * mix(0.12, 1.0, clean) + strip * show.y * show.y * mix(0.40, 0.42, pale) * clean + spark * 0.30 * clean) * (1.0 - grime * 1.6);
+        glow = ((flakes + coat) * (1.0 + edge * 0.7) + rich * ((lift + wash) * mix(1.0, 0.58, vault) + under * 0.45) + rim * mix(vec3(1.0), 0.25 + rich * 1.2, night)) * (1.0 - powder) * (1.0 - gap * 0.9);
         pbr_input.material.base_color *= vec4(vec3(1.0 - gap * 0.88), 1.0);
     } else if settings.options.x < 1.5 {
         // Chrome: nothing but its reflections
@@ -225,7 +225,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         var metal = (plain * 0.42 + bands) * vec3(1.05, 1.0, 0.93) * grain_;
         // Polished steel is made of blacks as much as of whites: without them it is grey plastic
         let level = dot(metal, vec3(0.30, 0.59, 0.11)) / max(dot(ceiling, vec3(0.30, 0.59, 0.11)), 0.001);
-        metal *= mix(0.34, 1.12, smoothstep(0.10, 0.95, level));
+        metal *= mix(0.24, 1.15, smoothstep(0.12, 0.90, level));
         // Oil and burnt dust stay in the hollows and low down on the engine
         if place_.y > -5.0 {
             let soot = textureSampleLevel(noise_map, noise_sampler, place_ * vec2(1.9, 1.5) + n.xy * 0.23, 0.5);

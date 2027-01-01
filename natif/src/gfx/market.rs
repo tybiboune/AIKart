@@ -17,12 +17,16 @@ const STALLS: [(usize, f32); 7] = [(0, 2.7), (1, 2.7), (2, 2.6), (3, 2.7), (4, 2
 const THINGS: [(usize, f32); 8] = [(8, 1.05), (9, 1.5), (10, 1.35), (11, 1.7), (13, 1.75), (15, 1.75), (6, 1.05), (7, 1.35)];
 const CART: (usize, f32) = (12, 2.7);
 /// Pictures of the plate of linen
+const TRIM: f32 = 0.82;
 const LINEN: [usize; 6] = [0, 1, 2, 3, 4, 5];
 
 /// A picture standing on the ground, `wide` metres for the whole cell. `sway`: how much the wind takes its top
 fn card(s: &mut Shape, t: Transform, wide: f32, cell: usize, sway: f32, phase: f32, hung: bool) {
     let uv = plate_cell(cell);
-    let (h, foot) = (wide / 2.0, if hung { -wide } else { -0.05 * wide });
+    // The knots at both ends of a painted rope are left out: it goes on to the next picture
+    let trim = if hung { TRIM } else { 1.0 };
+    let uv = Rect::from_center_size(uv.center(), uv.size() * Vec2::new(trim, 1.0));
+    let (h, foot) = (wide * trim / 2.0, if hung { -wide } else { -0.05 * wide });
     let n = t.rotation * Vec3::new(0.0, 0.25, 1.0).normalize();
     let (low, high) = if hung { (sway, 0.0) } else { (0.0, sway) };
     let ids = [(-h, 0.0, uv.min.x, uv.max.y, low, 0.86), (h, 0.0, uv.max.x, uv.max.y, low, 0.86), (h, wide, uv.max.x, uv.min.y, high, 1.0), (-h, wide, uv.min.x, uv.min.y, high, 1.0)]
@@ -178,16 +182,30 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, library: &Librar
             let wide = 2.0 * reach / count as f32;
             let high = 6.1;
             let mut s = Shape::default();
+            let mut rope: Vec<Vec3> = vec![];
+            let first = rng.below(LINEN.len());
             for k in 0..count {
                 let along = (k as f32 + 0.5) / count as f32;
                 // The rope hangs: each picture is tilted along it
                 let sag = |u: f32| -1.05 * (1.0 - (2.0 * u - 1.0).powi(2));
                 let (l, r) = (sag(k as f32 / count as f32), sag((k + 1) as f32 / count as f32));
                 let place = f.left * (reach - 2.0 * reach * along) + Vec3::Y * (high + (l + r) / 2.0);
-                let cell = *rng.pick(&LINEN);
+                let cell = LINEN[(first + k * 5) % LINEN.len()];
                 let tilt = Quat::from_rotation_z((r - l).atan2(wide));
-                card(&mut s, Transform::from_translation(place).with_rotation(back * tilt), wide * 1.09, cell, 0.22, rng.f(), true);
+                let hung = Transform::from_translation(place).with_rotation(back * tilt);
+                card(&mut s, hung, wide / TRIM, cell, 0.22, rng.f(), true);
+                // The painted rope is hidden by the real one, that follows its curve
+                rope.extend([(-0.40f32, -0.098f32), (-0.22, -0.135), (0.0, -0.155), (0.22, -0.135), (0.40, -0.098)].map(|(x, y)| hung.transform_point(Vec3::new(x, y, 0.0) * wide / TRIM)));
             }
+            rope.insert(0, f.left * (reach + 0.25) + Vec3::Y * (high + 0.10));
+            rope.push(f.left * -(reach + 0.25) + Vec3::Y * (high + 0.10));
+            let mut line = Shape::tube(&rope, |_| 0.030, 6);
+            for v in &mut line.vertices {
+                // A dark spot of wood on the plate gives it its colour
+                v.uv = Vec2::new(930.0, 415.0) / 1536.0;
+                v.color = Vec4::new(0.0, 1.0, 0.0, 1.0);
+            }
+            s.add(&line, Transform::IDENTITY);
             put(commands, f.pos, s, &linen, 170.0);
             d += rng.range(17.0, 30.0);
         }

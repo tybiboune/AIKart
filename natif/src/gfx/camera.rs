@@ -8,7 +8,8 @@ use bevy::anti_alias::taa::TemporalAntiAliasing;
 use bevy::camera::{Exposure, Hdr};
 use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass, MotionVectorPrepass, NormalPrepass};
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
-use bevy::light::{AtmosphereEnvironmentMapLight, EnvironmentMapLight, GeneratedEnvironmentMapLight, ShadowFilteringMethod, VolumetricFog};
+use bevy::light::atmosphere::ScatteringMedium;
+use bevy::light::{Atmosphere, AtmosphereEnvironmentMapLight, EnvironmentMapLight, GeneratedEnvironmentMapLight, ShadowFilteringMethod, VolumetricFog};
 use bevy::pbr::{AtmosphereSettings, ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel, ScreenSpaceReflections};
 use bevy::post_process::bloom::Bloom;
 use bevy::post_process::motion_blur::MotionBlur;
@@ -77,7 +78,10 @@ pub struct Chase {
     ready: bool,
 }
 
-pub fn spawn(mut commands: Commands, script: Res<crate::capture::Script>, canvas: Option<Res<crate::capture::Canvas>>) {
+pub fn spawn(mut commands: Commands, script: Res<crate::capture::Script>, canvas: Option<Res<crate::capture::Canvas>>, look: Res<Look>, mut mediums: ResMut<Assets<ScatteringMedium>>) {
+    // One air for the whole game. Were it to leave with each race, the light of the sky would stay that of the first one:
+    // the engine keeps reading the tables of the air it began with
+    commands.spawn(Atmosphere::earth(mediums.add(ScatteringMedium::earth(256, 256).with_density_multiplier(look.air))));
     let camera = commands.spawn((
         Camera3d::default(),
         Hdr,

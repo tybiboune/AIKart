@@ -327,9 +327,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // Frost split the stone in blocks with flat faces: each one turns its own way in the light, and dark joints part them
     var hewn = vec3(0.0);
     if broken {
-        let much = smoothstep(0.30, 0.70, raw.w) * smoothstep(170.0, 80.0, distance) * smoothstep(0.84, 0.62, n.y);
+        let much = smoothstep(0.30, 0.70, raw.w) * smoothstep(120.0, 45.0, distance) * smoothstep(0.84, 0.62, n.y);
         let near = smoothstep(46.0, 16.0, distance);
-        hewn = (large.own - 0.5) * 1.15 * much;
+        // Wet, the faces would flash like tiles, each with its piece of sky
+        hewn = (large.own - 0.5) * mix(1.15, 0.40, settings.climate.ground.x) * much;
         var dark = 0.48 * smoothstep(0.060, 0.010, large.edge) * smoothstep(0.34, 0.56, fine.w * 0.5 + large.own.y * 0.5);
         var tone = mix(0.86, 1.12, large.own.z);
         if near > 0.0 {

@@ -6,9 +6,8 @@ use super::{Haze, Library, WorldClimate};
 use crate::game::{Level, Race};
 use aikart_sim::noise::{lerp, smoothstep};
 use bevy::camera::visibility::NoFrustumCulling;
-use bevy::light::atmosphere::ScatteringMedium;
 use bevy::light::{
-    light_consts::lux, Atmosphere, CascadeShadowConfigBuilder, FogVolume, NotShadowCaster, NotShadowReceiver, SunDisk, VolumetricLight,
+    light_consts::lux, CascadeShadowConfigBuilder, FogVolume, NotShadowCaster, NotShadowReceiver, SunDisk, VolumetricLight,
 };
 use bevy::mesh::MeshVertexBufferLayoutRef;
 use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
@@ -139,15 +138,12 @@ pub fn spawn(
     commands: &mut Commands,
     race: &Race,
     library: &Library,
-    look: &Look,
-    mediums: &mut Assets<ScatteringMedium>,
     meshes: &mut Assets<Mesh>,
     clouds: &mut Assets<CloudMaterial>,
     passages: &[(f32, f32)],
 ) {
     let daylight = hour(race, passages);
     commands.insert_resource(daylight);
-    commands.spawn((Level, Atmosphere::earth(mediums.add(ScatteringMedium::earth(256, 256).with_density_multiplier(look.air)))));
     commands.spawn((
         Level,
         Sun,

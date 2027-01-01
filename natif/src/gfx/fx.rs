@@ -547,19 +547,27 @@ pub fn update(
                     let (mouth, way) = (lean.transform_point(mouth), lean.rotation * way);
                     let long = fx.rng.range(0.85, 1.2);
                     let root = stance.transform_point(mouth - way * 0.03);
-                    let along = stance.rotation * way * long * 0.58;
+                    let along = stance.rotation * way * long * 0.46;
                     let middle = root + along;
                     // Seen from behind, a flame is a small hot ring, not a disc as wide as the wheel
                     let aside = along.cross(eye - middle).length() / (along.length() * eye.distance(middle)).max(0.01);
                     let across = along.cross(eye - middle).normalize_or(right) * lerp(0.17, 0.28, aside);
-                    let power = 52_000.0 * dim * lerp(0.35, 1.0, aside);
+                    let power = 44_000.0 * dim * lerp(0.12, 1.0, aside);
                     let light = [power, power, power, 1.0];
                     s.quad([middle - along - across, middle - along + across, middle + along + across, middle + along - across], [light; 4], [-2.0 - fx.rng.f(), (time.elapsed_secs() * 1.7).fract()]);
                     let glow = 9_000.0 * lerp(1.0, 0.0065, daylight.night);
-                    let at = root + along * 0.35;
-                    for (size, tint) in [(0.15 * long, Vec3::new(1.0, 0.27, 0.035)), (0.075, Vec3::new(0.55, 0.95, 2.6))] {
+                    // The jet has a body from every side: beads of fire that overlap, blue at the pipe, gold, then red,
+                    // and that the wind shakes more and more towards the tip
+                    let beat = time.elapsed_secs() * 38.0 + i as f32 * 1.7 + mouth.x * 9.0;
+                    for j in 0..10 {
+                        let g = j as f32 / 9.0;
+                        let shake = (right * (beat - g * 7.0).sin() + up * (beat * 1.3 - g * 5.0).cos()) * 0.045 * g;
+                        let at = root + along * 2.0 * g + up * 0.10 * g * g + shake;
+                        let size = (0.085 + 0.095 * (std::f32::consts::PI * (0.12 + 0.72 * g)).sin()) * (1.0 - 0.45 * g * g) * long;
+                        let tint = if g < 0.15 { Vec3::new(0.60, 0.95, 2.3) } else { Vec3::new(1.75, 0.86, 0.24).lerp(Vec3::new(1.15, 0.20, 0.016), ((g - 0.15) / 0.6).min(1.0)) };
+                        let light = (tint * glow * 0.85 * (1.0 - g).powf(0.7)).extend(1.0).to_array();
                         let (r, u) = (right * size, up * size);
-                        s.quad([at - r - u, at + r - u, at + r + u, at - r + u], [(tint * glow).extend(1.0).to_array(); 4], [0.0, 0.0]);
+                        s.quad([at - r - u, at + r - u, at + r + u, at - r + u], [light; 4], [0.0, 0.0]);
                     }
                 }
             }

@@ -397,6 +397,9 @@ fn striped(mut shape: Shape, to: Vec3, cloth: Vec4, band: Vec4) -> Shape {
     shape
 }
 
+/// Channels around the tread of a road tyre, as shares of its half width
+const CHANNELS: [f32; 4] = [-0.56, -0.19, 0.19, 0.56];
+
 /// Tyre, rim, hub and dark parts of a wheel that faces +x
 fn wheel_shapes(radius: f32, width: f32, knobbly: bool) -> (Shape, Shape, Shape, Shape) {
     let h = width / 2.0;
@@ -407,11 +410,9 @@ fn wheel_shapes(radius: f32, width: f32, knobbly: bool) -> (Shape, Shape, Shape,
         profile.extend([(-h * 0.3, r), (h * 0.3, r)]);
     } else {
         // Nearly slick: channels around the tread
-        let count = (width / 0.040).round() as i32;
-        for k in 0..count {
-            let c = ((k as f32 + 0.5) / count as f32 - 0.5) * 1.42;
-            let (a, b) = (h * c - 0.0030, h * c + 0.0030);
-            profile.extend([(a - 0.002, r), (a, r - 0.006), (b, r - 0.006), (b + 0.002, r)]);
+        for c in CHANNELS {
+            let (a, b) = (h * (c - 0.046), h * (c + 0.046));
+            profile.extend([(a - 0.003, r), (a, r - 0.010), (b, r - 0.010), (b + 0.003, r)]);
         }
     }
     profile.extend([(h * 0.76, r * 0.99), (h * 0.9, r * 0.955), (h, rim + (r - rim) * 0.62), (h * 0.97, rim + (r - rim) * 0.35), (h * 0.8, rim)]);
@@ -431,9 +432,17 @@ fn wheel_shapes(radius: f32, width: f32, knobbly: bool) -> (Shape, Shape, Shape,
             let out = p.pos.with_x(0.0);
             p.normal = (out.normalize_or(Vec3::Y) + Vec3::X * p.pos.x / h * 0.42).normalize();
             // Each rib is worn in its own way
-            let rib = ((p.pos.x / h / 1.42 + 0.5) * (width / 0.040).round() + 0.5).floor() as i32;
-            let worn = [1.0, 0.80, 0.94, 0.74, 1.06, 0.86][rib.rem_euclid(6) as usize];
-            p.color *= (Vec3::splat(if out.length() < r - 0.003 { 0.30 } else { worn })).extend(1.0);
+            let rib = CHANNELS.iter().filter(|c| **c * h < p.pos.x).count();
+            let worn = [0.92, 1.12, 1.0, 1.15, 0.90][rib];
+            p.color *= (Vec3::splat(if out.length() < r - 0.005 { 0.20 } else { worn })).extend(1.0);
+        }
+        // Slanting cuts from the channels to the shoulders
+        for i in 0..24 {
+            for side in [-1.0f32, 1.0] {
+                let a = (i as f32 + if side > 0.0 { 0.5 } else { 0.0 }) / 24.0 * TAU;
+                let cut = block((h * 0.27, 0.005, 0.013), 0.001).tinted(Vec4::new(0.30, 0.30, 0.30, 1.0)).moved(Transform::from_xyz(side * h * 0.375, r * 0.9982, 0.0).with_rotation(Quat::from_rotation_y(side * 0.45)));
+                tyre.add(&cut, Transform::from_rotation(Quat::from_rotation_x(a)));
+            }
         }
         // A raised line of moulded marks on the sidewall
         for i in 0..44 {
@@ -533,16 +542,17 @@ fn kart(color: Vec4) -> Model {
     m.pair(Matt, block((0.3, 0.24, 0.02), 0.01).at(0.72, 0.36, 0.475), grey(0.008));
     m.pair(Matt, block((0.06, 0.05, 1.12), 0.02).at(0.93, 0.19, -0.05), CARBON);
     // Engine: block, cylinder with cooling fins, air box, chain guard
-    m.body(Metal, block((0.5, 0.3, 0.46), 0.05).at(0.12, 0.48, -0.98), grey(0.62));
+    m.body(Metal, block((0.5, 0.3, 0.46), 0.07).at(0.12, 0.48, -0.98), grey(0.55));
     // The cover of the crankcase, held by four bolts
     m.body(Metal, block((0.40, 0.20, 0.02), 0.012).at(0.12, 0.48, -1.215), grey(0.74));
     for (x, y) in [(-0.17, -0.07), (0.17, -0.07), (-0.17, 0.07), (0.17, 0.07)] {
         m.body(Metal, Shape::sphere(0.014, 10).at(0.12 + x, 0.48 + y, -1.226), grey(0.4));
     }
-    for k in 0..6 {
-        m.body(Metal, block((0.36, 0.024, 0.38), 0.011).at(0.12, 0.655 + k as f32 * 0.040, -0.98), grey(0.8));
+    // Thick round fins with a dark gap between them: each one draws its own line of light
+    for k in 0..5 {
+        m.body(Metal, block((0.37, 0.033, 0.39), 0.0162).at(0.12, 0.662 + k as f32 * 0.050, -0.98), grey(0.84));
     }
-    m.body(Matt, block((0.2, 0.2, 0.24), 0.02).at(0.12, 0.76, -0.98), CARBON);
+    m.body(Matt, block((0.27, 0.24, 0.29), 0.02).at(0.12, 0.76, -0.98), grey(0.012));
     m.body(Metal, block((0.30, 0.07, 0.32), 0.032).at(0.12, 0.915, -0.98), grey(0.82));
     for x in [-0.07, 0.07] {
         m.body(Metal, Shape::sphere(0.022, 12).at(0.12 + x, 0.955, -1.06), grey(0.5));
@@ -564,7 +574,7 @@ fn kart(color: Vec4) -> Model {
             top.lerp(foot, 0.10 + f * 0.72) + (a * turn.cos() + b * turn.sin()) * 0.050
         })
         .collect();
-    m.pair(Metal, Shape::tube(&coil, |_| 0.0115, 8), grey(0.42));
+    m.pair(Paint, Shape::tube(&coil, |_| 0.0115, 8), rgb(0xffb81a));
     // Air filter: a drum of gauze between two polished caps, and the bowl of the carburettor under it
     for (x, wide, radius, tone) in [(0.47, 0.13, 0.088, 0.30), (0.40, 0.022, 0.097, 0.92), (0.54, 0.022, 0.097, 0.92)] {
         m.body(Metal, Shape::lathe_x(&[(-wide / 2.0, 0.0), (-wide / 2.0, radius), (wide / 2.0, radius), (wide / 2.0, 0.0)], 28).smooth(0.5).at(x - 0.02, 0.80, -0.93), grey(tone));
@@ -612,6 +622,10 @@ fn kart(color: Vec4) -> Model {
     // A polished beam carries the rear lamps, in housings of the colour of the body
     m.body(Metal, pipe(&[v(-0.66, 0.415, -1.43), v(0.0, 0.415, -1.43), v(0.66, 0.415, -1.43)], 0.036), grey(0.85));
     m.pair(Paint, block((0.275, 0.130, 0.05), 0.022).at(0.5, 0.42, -1.485), color);
+    // The name of the race between the rear lamps, where those who follow look
+    m.body(Matt, block((0.66, 0.155, 0.018), 0.008).at(0.0, 0.445, -1.552), CARBON);
+    m.body(Metal, block((0.68, 0.012, 0.024), 0.005).at(0.0, 0.527, -1.552), grey(0.8));
+    m.decals.push((Transform::from_xyz(0.0, 0.450, -1.564).with_rotation(Quat::from_rotation_x(-FRAC_PI_2)), Vec2::new(0.58, 0.131)));
     m.pair(Metal, block((0.05, 0.10, 0.03), 0.008).at(0.5, 0.35, -1.49), grey(0.7));
     m.pair(Matt, block((0.034, 0.022, 0.57), 0.010).at(0.7205, 1.302, -1.42), CARBON);
     m.decals.push((Transform::from_xyz(0.0, 1.2428, -1.5860).with_rotation(Quat::from_rotation_x(-0.85)), Vec2::new(0.55, 0.124)));
@@ -1240,7 +1254,7 @@ pub fn pose(
     for (lamp, material) in &lamps {
         let on = karts[lamp.0].body.braking;
         // In a tunnel the same lamp would burn white
-        let eased = if race.world.track.in_tunnel(karts[lamp.0].body.t) { 0.17 } else { 0.42 };
+        let eased = if race.world.track.in_tunnel(karts[lamp.0].body.t) { 0.085 } else if daylight.night > 0.5 { 0.42 } else { 0.22 };
         if let Some(m) = materials.get_mut(&material.0) {
             let glow = eased * if on { 1_900.0 } else { 150.0 + daylight.night * 850.0 } * if daylight.night > 0.5 { 0.0042 } else { 1.0 };
             // Pure red: any more of the others and the glass turns pink where it is brightest

@@ -36,7 +36,6 @@ pub mod village;
 pub mod winter;
 
 use crate::game::{Level, Race};
-use bevy::light::atmosphere::ScatteringMedium;
 use bevy::light::DirectionalLightShadowMap;
 use bevy::pbr::DefaultOpaqueRendererMethod;
 use bevy::prelude::*;
@@ -187,6 +186,18 @@ impl Plugin for GraphicsPlugin {
         bevy::asset::embedded_asset!(app, "shaders/foliage.wesl");
         bevy::asset::embedded_asset!(app, "shaders/lens.wesl");
         bevy::asset::embedded_asset!(app, "shaders/print.wesl");
+        // While pictures are being judged, the shaders are read from this folder instead: no build is needed to try one
+        if app.world().resource::<crate::capture::Script>().folder.is_some()
+            && let Ok(folder) = std::env::var("AIKART_SHADERS")
+        {
+            let registry = app.world().resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>();
+            for file in std::fs::read_dir(folder).expect("folder of shaders").flatten() {
+                let (path, name) = (file.path(), file.file_name());
+                let Ok(text) = std::fs::read(&path) else { continue };
+                let place = if name == "smoothing.wesl" { "bevy_anti_alias/taa/taa.wesl".into() } else { std::path::Path::new("aikart/gfx/shaders").join(name) };
+                registry.insert_asset(path, &place, text);
+            }
+        }
         app.add_plugins(bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin::<lens::Lens>::default());
         app.add_plugins(bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin::<lens::Print>::default());
         let shaders = Shaders::default();
@@ -199,7 +210,7 @@ impl Plugin for GraphicsPlugin {
             render.insert_resource(blocks);
             render.insert_resource(shaders.clone()).add_systems(bevy::render::Render, count_shaders.in_set(bevy::render::RenderSystems::Cleanup));
         }
-        app.insert_resource(shaders);
+        app.insert_resource(shaders).init_resource::<Scenery>();
         app.insert_resource(DefaultOpaqueRendererMethod::deferred())
             .insert_resource(ClearColor(Color::BLACK))
             .insert_resource(GlobalAmbientLight::NONE)
@@ -242,6 +253,13 @@ impl Plugin for GraphicsPlugin {
     }
 }
 
+/// How far the scenery has come: the race it was built for, and the meshes the card has yet to receive
+#[derive(Resource, Default)]
+pub struct Scenery {
+    pub built: u32,
+    pub waiting: usize,
+}
+
 /// Set when a circuit has just been built
 #[derive(Resource)]
 struct Fresh;
@@ -254,10 +272,13 @@ fn trickle(
     mut waiting: Local<std::collections::HashMap<AssetId<Mesh>, (Mesh, Vec<(Entity, Mesh3d)>)>>,
     mut meshes: ResMut<Assets<Mesh>>,
     holders: Query<(Entity, &Mesh3d), With<Level>>,
+    race: Option<Res<Race>>,
+    mut scenery: ResMut<Scenery>,
 ) {
     if fresh.is_some() {
         commands.remove_resource::<Fresh>();
         waiting.clear();
+        scenery.built = race.map_or(0, |r| r.id);
         for (entity, mesh) in &holders {
             let id = mesh.0.id();
             if !waiting.contains_key(&id) {
@@ -279,6 +300,9 @@ fn trickle(
                 e.try_insert(handle);
             }
         }
+    }
+    if scenery.waiting != waiting.len() {
+        scenery.waiting = waiting.len();
     }
 }
 
@@ -326,7 +350,7 @@ fn build_level(
     mut roads: ResMut<Assets<RoadMaterial>>,
     mut clouds: ResMut<Assets<sky::CloudMaterial>>,
     (mut grass, mut foliage, mut water): (ResMut<Assets<GrassMaterial>>, ResMut<Assets<FoliageMaterial>>, ResMut<Assets<WaterMaterial>>),
-    (mut mediums, script, mut buildings, look, mut beams): (ResMut<Assets<ScatteringMedium>>, Res<crate::capture::Script>, ResMut<Assets<BuildingMaterial>>, Res<camera::Look>, ResMut<Assets<shafts::ShaftMaterial>>),
+    (script, mut buildings, mut beams): (Res<crate::capture::Script>, ResMut<Assets<BuildingMaterial>>, ResMut<Assets<shafts::ShaftMaterial>>),
 ) {
     if *built == race.id {
         return;
@@ -390,7 +414,7 @@ fn build_level(
     if on("life") {
         life::spawn(&mut commands, &race, &finishes, &mut meshes, &mut standard);
     }
-    sky::spawn(&mut commands, &race, &library, &look, &mut mediums, &mut meshes, &mut clouds, &woods);
+    sky::spawn(&mut commands, &race, &library, &mut meshes, &mut clouds, &woods);
     if on("shafts") {
         shafts::spawn(&mut commands, &race, &library, &woods, sky::hour(race, &woods).to_sun(), &mut meshes, &mut beams);
     }

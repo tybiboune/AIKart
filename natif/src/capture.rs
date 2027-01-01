@@ -1,5 +1,7 @@
 //! Automatic screenshots and timings, to judge the picture without playing:
 //! `aikart --capture folder --level 1 --weather Pluie --at 12,25,40`
+//! or, for a whole series in one go, `aikart --capture folder --tour list.txt`: one picture per line, its name then the
+//! same options. Textures and shaders are then prepared only once.
 
 use crate::game::{config, daylight, circuit, Race, View};
 use aikart_sim::ai::{Driver, PERSONALITIES};
@@ -45,7 +47,9 @@ pub struct Script {
 }
 impl Script {
     pub fn from_args() -> Self {
-        let args: Vec<String> = std::env::args().collect();
+        Self::parse(&std::env::args().collect::<Vec<String>>())
+    }
+    fn parse(args: &[String]) -> Self {
         let get = |key: &str| args.iter().position(|a| a == key).and_then(|i| args.get(i + 1)).cloned();
         let numbers = |s: String| s.split(',').filter_map(|x| x.trim().parse::<f32>().ok()).collect::<Vec<f32>>();
         Self {
@@ -70,6 +74,11 @@ impl Script {
             off: get("--off").map(|s| s.split(',').map(str::to_string).collect()).unwrap_or_default(),
         }
     }
+    /// The same scenery can serve for both
+    fn same_place(&self, other: &Script) -> bool {
+        let place = |s: &Script| (s.level, s.seed, s.weather.clone(), s.night, s.elevation.map(f32::to_bits), s.battle, s.trial, s.off.clone());
+        place(self) == place(other)
+    }
     pub fn race(&self, id: u32) -> Race {
         let mut c = config(self.level, self.seed);
         if let Some(name) = &self.weather.as_ref().map(|w| w.replace("_", " ")) {
@@ -88,7 +97,37 @@ impl Script {
             c.mode = aikart_sim::world::Mode::TimeTrial;
         }
         let (_, elevation, azimuth) = circuit(self.level);
-        Race::new(id, c, daylight(self.elevation.unwrap_or(elevation), azimuth, self.night))
+        let mut race = Race::new(id, c, daylight(self.elevation.unwrap_or(elevation), azimuth, self.night));
+        // Two versions of the game are compared on the same instant of the same race
+        race.world.replay(self.seed ^ 0x51ce);
+        race
+    }
+}
+
+/// The pictures still to take, the next one last
+#[derive(Resource, Default)]
+pub struct Tour(Vec<Script>);
+impl Tour {
+    /// The first picture of the list given by `--tour`, and the others
+    pub fn from_args() -> Option<(Script, Tour)> {
+        let args: Vec<String> = std::env::args().collect();
+        let after = |key: &str| args.iter().position(|a| a == key).and_then(|i| args.get(i + 1));
+        let (folder, list) = (after("--capture")?, std::fs::read_to_string(after("--tour")?).ok()?);
+        let mut stops: Vec<Script> = list
+            .lines()
+            .filter_map(|line| {
+                let mut words: Vec<String> = line.split_whitespace().map(str::to_string).collect();
+                words.first()?;
+                words.insert(0, "--name".into());
+                words.extend(["--capture".into(), folder.clone()]);
+                Some(Script::parse(&words))
+            })
+            .collect();
+        stops.reverse();
+        Some((stops.pop()?, Tour(stops)))
+    }
+    pub fn all(&self) -> impl Iterator<Item = &Script> {
+        self.0.iter()
     }
 }
 
@@ -118,7 +157,7 @@ impl Plugin for CapturePlugin {
         // A steady clock: the pictures do not depend on what else the computer is doing
         let step = std::time::Duration::from_secs_f64(1.0 / 30.0);
         // The pause between two pictures spares the computer, but must not be there when the pace is measured
-        let pause = if app.world().resource::<Script>().pace > 0.0 { 0 } else { 45 };
+        let pause = if app.world().resource::<Script>().pace > 0.0 { 0 } else { 12 };
         app.add_plugins((FrameTimeDiagnosticsPlugin::default(), bevy::render::diagnostic::RenderDiagnosticsPlugin))
             .add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(std::time::Duration::from_millis(pause)))
             .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(step))
@@ -328,7 +367,7 @@ fn rehearse(script: &Script, from: f32) -> f32 {
 /// a second is played at normal pace so that the temporal effects settle before the picture.
 fn run(
     mut commands: Commands,
-    script: Res<Script>,
+    (mut current, mut tour, scenery): (ResMut<Script>, ResMut<Tour>, Res<crate::gfx::Scenery>),
     race: Option<ResMut<Race>>,
     mut progress: ResMut<Progress>,
     mut view: ResMut<View>,
@@ -341,6 +380,7 @@ fn run(
     mut look: ResMut<crate::gfx::camera::Look>,
     mut timed: Local<(Option<std::time::Instant>, Vec<f32>)>,
 ) {
+    let script = current.clone();
     let Some(folder) = &script.folder else { return };
     if script.ui.as_deref() == Some("parcours") {
         return;
@@ -356,6 +396,18 @@ fn run(
     view.fixed = script.eyes.get(progress.shot.min(script.eyes.len().max(1) - 1)).map(|e| Transform::from_xyz(e[0], e[1], e[2]).looking_at(Vec3::new(e[3], e[4], e[5]), Vec3::Y));
     if progress.shot >= shots {
         progress.done += 1;
+        // The picture is drawn: on to the next one, in the same scenery if it can serve
+        if !tour.0.is_empty() {
+            if progress.done >= 3 {
+                let next = tour.0.pop().unwrap();
+                commands.insert_resource(next.race(race.id + !next.same_place(&script) as u32));
+                *current = next;
+                *ready = 0;
+                *progress = Progress { shot: 0, frames: 0, raced: 0.0, slow: 0.0, done: 0 };
+                *timed = (None, vec![]);
+            }
+            return;
+        }
         let last = format!("{folder}/{}-{}.png", script.name, shots - 1);
         if std::path::Path::new(&last).exists() && progress.done > 30 || progress.done > 900 {
             exit.write(AppExit::Success);
@@ -363,8 +415,9 @@ fn run(
         return;
     }
     // Everything must be drawn at least once, and its shaders compiled
-    *ready = if shaders.waiting() == 0 && shaders.total() > 0 { *ready + 1 } else { 0 };
-    if progress.shot == 0 && progress.frames == 0 && *ready < 60 {
+    let drawn = shaders.waiting() == 0 && shaders.total() > 0 && scenery.built == race.id && scenery.waiting == 0;
+    *ready = if drawn { *ready + 1 } else { 0 };
+    if progress.shot == 0 && progress.frames == 0 && *ready < if race.id == 1 { 60 } else { 32 } {
         return;
     }
     if progress.shot == 0 && progress.frames == 0 {

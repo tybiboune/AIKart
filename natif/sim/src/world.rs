@@ -259,6 +259,11 @@ impl World {
         world
     }
 
+    /// From here on the race draws the same lots as any other one given this seed
+    pub fn replay(&mut self, seed: u32) {
+        self.rng = Rng::new(seed);
+    }
+
     fn line_up(&mut self) {
         let rng = &mut self.rng;
         let count = if self.config.mode.opponents() { FIELD } else { 1 };
