@@ -5,6 +5,7 @@
 use super::masonry::*;
 use super::shape::Shape;
 use super::site::{Building, Plot, Site};
+use aikart_sim::noise::smoothstep;
 use aikart_sim::rng::Rng;
 use aikart_sim::terrain::Terrain;
 use aikart_sim::track::{wrap, Style, Track, PAVEMENT};
@@ -790,6 +791,24 @@ pub fn pavement(track: &Track) -> Vec<Shape> {
                 }
                 if s.vertices.len() > 3000 {
                     out.push(std::mem::take(&mut s));
+                }
+            }
+            // At both ends of the street the pavement comes down to the verge in a slope of trodden gravel
+            let gravel = hex(0xa08c70, GRAVEL);
+            for (t, dir) in [(street.start, -1.0f32), (street.start + street.len, 1.0)] {
+                let edge = PAVEMENT + SETBACK + 0.45;
+                let point = |f: f32, x: f32| {
+                    let low = -0.07 - 0.62 * x - 0.5 * smoothstep(0.7, 1.0, f);
+                    let y = 0.045 + (low - 0.045) * smoothstep(0.0, 1.0, f);
+                    track.road_point(wrap(t + dir * (f * 6.5 - 0.05) / track.length), (half + 0.02 + x * edge) * side) + Vec3::Y * y
+                };
+                for i in 0..6 {
+                    for j in 0..5 {
+                        let (f, g, x, z) = (i as f32 / 6.0, (i + 1) as f32 / 6.0, j as f32 / 5.0, (j + 1) as f32 / 5.0);
+                        let quad = [point(f, x), point(g, x), point(g, z), point(f, z)];
+                        let uv = [Vec2::new(f * 6.5, x * edge), Vec2::new(g * 6.5, x * edge), Vec2::new(g * 6.5, z * edge), Vec2::new(f * 6.5, z * edge)];
+                        if side * dir > 0.0 { s.face(quad, uv, gravel) } else { s.face([quad[1], quad[0], quad[3], quad[2]], [uv[1], uv[0], uv[3], uv[2]], gravel) }
+                    }
                 }
             }
             if !s.is_empty() {

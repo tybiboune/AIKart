@@ -143,7 +143,7 @@ fn lamp(s: &mut Shape, t: Transform) -> Vec3 {
         let uv = [Vec2::new(-lo, low) / 2.0, Vec2::new(lo, low) / 2.0, Vec2::new(hi, top) / 2.0, Vec2::new(-hi, top) / 2.0].map(|q| q * 2.0 + Vec2::Y * 0.07);
         facing(s, p.map(|q| head.transform_point(q)), uv, hex(0xffffff, FLAME), head.rotation * away);
         let bar = [corner(k, lo + 0.004, low), corner(k, hi + 0.004, top)].map(|q| head.transform_point(q));
-        s.add(&Shape::tube(&bar, |_| 0.011 * t.scale.x, 5).tinted(iron), Transform::IDENTITY);
+        s.add(&Shape::tube(&bar, |_| 0.0165 * t.scale.x, 5).tinted(iron), Transform::IDENTITY);
     }
     let base = [(-0.35, 0.0), (-0.35, 0.012), (-0.31, 0.022), (-0.285, 0.055), (-0.265, 0.115), (-0.24, 0.115), (-0.24, 0.0)];
     s.add(&Shape::lathe_y(&base, 6).tinted(iron), head);
@@ -210,7 +210,7 @@ pub fn build(track: &Track, start: f32, long: f32, seed: u32) -> Tunnel {
     // It comes out under the portals, down to the grass
     let (from, over) = (-2.6, long + 5.2);
     let steps = (over / 1.5).ceil() as usize;
-    let earth = hex(0x7d6c55, GRAVEL);
+    let earth = hex(0xa39a90, PAVING);
     for side in [1.0f32, -1.0] {
         for k in 0..steps {
             let (a, b) = (from + over * k as f32 / steps as f32, from + over * (k + 1) as f32 / steps as f32);
@@ -231,6 +231,8 @@ pub fn build(track: &Track, start: f32, long: f32, seed: u32) -> Tunnel {
 
     // Arches: plinth, upright pier, then the wedges of the arch, of one pale stone hardly varied
     let mut lanterns = vec![];
+    // Inside, a grey stone: under the lanterns a yellow one would turn to mustard
+    let grey = |rng: &mut Rng| hex(*rng.pick(&[0xa09aa0_u32, 0x979298, 0xa8a2a6]), DRESSED) * Vec4::splat(rng.range(0.88, 1.06)).with_w(1.0);
     let dressed = |rng: &mut Rng| hex(*rng.pick(&[0xcdc0ad_u32, 0xc6b9a6, 0xd3c7b5]), DRESSED) * Vec4::splat(rng.range(0.93, 1.07)).with_w(1.0);
     // One block: `out` points out of the tunnel, `inner` is the distance of its visible face from the axis
     let set = |s: &mut Shape, f: &aikart_sim::track::Frame, centre: Vec2, out: Vec2, size: Vec3, push: f32, c: Vec4| {
@@ -248,11 +250,11 @@ pub fn build(track: &Track, start: f32, long: f32, seed: u32) -> Tunnel {
         for side in [1.0f32, -1.0] {
             let out = Vec2::new(side, 0.0);
             let at = |y: f32, thick: f32, proud: f32| Vec2::new(side * (RADIUS - proud + thick / 2.0), y);
-            set(&mut s, &f, at(0.25, 0.8, proud + 0.12), out, Vec3::new(0.8, 0.90, wide + 0.26), 0.0, dressed(&mut rng));
+            set(&mut s, &f, at(0.25, 0.8, proud + 0.12), out, Vec3::new(0.8, 0.90, wide + 0.26), 0.0, grey(&mut rng));
             let courses = 3;
             let tall = (SPRING - 0.70) / courses as f32;
             for i in 0..courses {
-                set(&mut s, &f, at(0.70 + tall * (i as f32 + 0.5), thick, proud), out, Vec3::new(thick, tall - JOINT, wide), 0.0, dressed(&mut rng));
+                set(&mut s, &f, at(0.70 + tall * (i as f32 + 0.5), thick, proud), out, Vec3::new(thick, tall - JOINT, wide), 0.0, grey(&mut rng));
             }
         }
         let wedges = 17;
@@ -261,7 +263,7 @@ pub fn build(track: &Track, start: f32, long: f32, seed: u32) -> Tunnel {
             // Cut on the inner face: the outer one is hidden in the vault
             let tall = 2.0 * (RADIUS - proud) * (PI / wedges as f32 / 2.0).tan();
             let centre = out * (RADIUS - proud + thick / 2.0) + Vec2::Y * SPRING;
-            set(&mut s, &f, centre, out, Vec3::new(thick, tall - JOINT * 0.4, wide), 0.0, dressed(&mut rng));
+            set(&mut s, &f, centre, out, Vec3::new(thick, tall - JOINT * 0.4, wide), 0.0, grey(&mut rng));
         }
         if edge && long > 30.0 {
             continue;
@@ -270,8 +272,32 @@ pub fn build(track: &Track, start: f32, long: f32, seed: u32) -> Tunnel {
             let place = f.pos + Vec3::Y * (SPRING + 0.25) + f.left * side * (RADIUS - proud - 0.01);
             let look = Transform::from_translation(place).looking_to(f.left * side, Vec3::Y).with_scale(Vec3::splat(1.45));
             // The light is set a little before the pier, on the side of those who arrive: its face shows
-            lanterns.push(lamp(&mut s, look) - f.left * side * 0.25 - f.heading * 0.75);
+            lanterns.push(lamp(&mut s, look) - f.left * side * 0.55 - f.heading * 1.05);
         }
+    }
+
+    // A course of large worn blocks along the foot of the walls, stained by the spray, and the cable that feeds the lanterns
+    for side in [1.0f32, -1.0] {
+        let mut d = 0.9;
+        while d < long - 1.2 {
+            let len = rng.range(0.75, 1.55).min(long - 0.6 - d);
+            let f = frame(d + len / 2.0);
+            let tall = rng.range(0.56, 0.72);
+            let dirt = rng.range(0.52, 0.80);
+            let out = Vec2::new(side, 0.0);
+            set(&mut s, &f, Vec2::new(side * (RADIUS + 0.10 - rng.range(0.0, 0.05)), 0.12 + tall / 2.0), out, Vec3::new(0.62, tall, len - JOINT), 0.0, grey(&mut rng) * Vec4::new(dirt, dirt * 1.01, dirt * 0.94, 1.0));
+            d += len;
+        }
+        let count = (long / 1.1) as usize;
+        let cable: Vec<Vec3> = (0..=count)
+            .map(|k| {
+                let d = 0.6 + (long - 1.2) * k as f32 / count as f32;
+                let f = frame(d);
+                let sag = 0.10 * (d / BAY * 2.0 * PI).cos();
+                f.pos + f.left * side * (RADIUS - 0.17) + Vec3::Y * (SPRING - 0.16 + sag)
+            })
+            .collect();
+        s.add(&Shape::tube(&cable, |_| 0.024, 6).tinted(hex(0x1a1816, LACQUER)), Transform::IDENTITY);
     }
 
     // Portals: quoins and a ring of long stones round the mouth, in a wall of rubble under a coping

@@ -316,7 +316,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let patches = max(smoothstep(0.28, 0.68, broad.z * 0.35 + fine.y * 0.45 + grain.x * 0.25 - relief * 0.16), icy);
         let r = mix(mix(0.31, mix(0.20, 0.25, deep), patches), 0.095, pool);
         // Each stone that sticks out of the water catches a spark or stays dark
-        let sparkle = mix(1.0, 0.80 + 0.42 * smoothstep(0.2, 0.9, relief), near * (1.0 - pool));
+        let sparkle = mix(1.0, mix(0.80, 0.46, deep) + mix(0.42, 1.15, deep) * smoothstep(0.25, 0.85, relief), near * (1.0 - pool));
         let sheen = shine * (1.0 + icy * 0.8) * sparkle * mix(mix(0.36, 1.12, patches), 1.25, pool) * (1.0 - on_kerb * 0.35);
         var sum = vec3(0.0);
         for (var i = 0; i < 64; i++) {

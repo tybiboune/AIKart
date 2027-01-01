@@ -145,7 +145,8 @@ pub fn spawn(
         DirectionalLight {
             illuminance: lux::RAW_SUNLIGHT,
             shadow_maps_enabled: true,
-            contact_shadows_enabled: true,
+            // Those of the screen copied the fins of the karts onto the road
+            contact_shadows_enabled: false,
             soft_shadow_size: Some(9.0),
             shadow_depth_bias: 0.03,
             shadow_normal_bias: 1.2,

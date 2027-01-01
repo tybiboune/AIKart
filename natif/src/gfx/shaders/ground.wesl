@@ -93,7 +93,7 @@ fn mountains(p: vec3<f32>, n: vec3<f32>, distance: f32, broad: vec4<f32>) -> Dis
     let dz = (spurs(p.xz + vec2(0.0, step_), level) - h) / step_;
     var out: Distant;
     // Snow fills the gullies and rounds the spurs
-    out.normal = normalize(n - vec3(dx, 0.0, dz) * mix(0.14, mix(0.44, 0.42, winter), force));
+    out.normal = normalize(n - vec3(dx, 0.0, dz) * mix(0.14, mix(0.33, 0.42, winter), force));
     let slope = 1.0 - out.normal.y;
     let patches = textureSampleLevel(noise_map, noise_sampler, p.xz / 640.0, level);
     let grain = textureSampleLevel(noise_map, noise_sampler, p.xz / 95.0, max(level - 1.0, 0.0));
@@ -121,13 +121,13 @@ fn mountains(p: vec3<f32>, n: vec3<f32>, distance: f32, broad: vec4<f32>) -> Dis
     let line = height + (patches.y - 0.5) * 210.0 - out.normal.z * 110.0;
     // It melts on the spurs and stays in the gullies
     let hollow = (0.5 - h / 80.0) * force * 0.16 * (1.0 - winter);
-    let hold = smoothstep(mix(0.20, 0.52, winter), mix(0.10, 0.41, winter), slope - hollow - smoothstep(660.0, 1250.0, line) * 0.13 + (grain.y - 0.5) * 0.16 + (beds.x - 0.5) * 0.12 + (crag - 0.5) * mix(0.95, 0.60, winter));
+    let hold = smoothstep(mix(0.165, 0.52, winter), mix(0.085, 0.41, winter), slope - hollow - smoothstep(660.0, 1250.0, line) * 0.13 + (grain.y - 0.5) * 0.16 + (beds.x - 0.5) * 0.12 + (crag - 0.5) * mix(0.95, 0.60, winter));
     var snow = smoothstep(mix(790.0, 640.0, winter), mix(1130.0, 860.0, winter), line) * hold;
     // In winter it lies everywhere but on the walls, and powders the woods
     snow = max(snow, winter * smoothstep(0.50, 0.34, slope + (grain.y - 0.5) * 0.18 + (beds.x - 0.5) * 0.12) * mix(1.0, 0.34 + 0.3 * grain.z, wooded));
     color = mix(color, mix(vec3(0.66, 0.70, 0.77), vec3(0.80, 0.84, 0.90), winter), snow);
     // Kilometres of air turn everything towards the blue
-    out.color = mix(color, vec3(0.34, 0.47, 0.68), (1.0 - exp(-distance / 4300.0)) * mix(0.85, 0.62, snow));
+    out.color = mix(color, vec3(0.34, 0.47, 0.68), (1.0 - exp(-distance / 3500.0)) * mix(0.85, 0.62, snow));
     return out;
 }
 
@@ -222,6 +222,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 layers[k].color = mix(layers[k].color, old.color, flat_);
                 layers[k].surface = mix(layers[k].surface, old.surface, flat_);
             }
+        }
+        // Close to a wall the same rock again, four times finer: its picture alone is a blur at that distance
+        if k == 3u && side != 0u && distance < 55.0 {
+            let q = uv * s * 3.9 + 0.31;
+            let grain = sample_layer(settings.layers[k], q, gx * s * 3.9, gy * s * 3.9, pick);
+            let even = textureSampleLevel(albedo_maps, albedo_sampler, q, settings.layers[k], 7.0).rgb;
+            let share = smoothstep(55.0, 18.0, distance);
+            let more = clamp(dot(grain.color.rgb, vec3(0.3, 0.6, 0.1)) / max(dot(even, vec3(0.3, 0.6, 0.1)), 0.02), 0.42, 1.65);
+            layers[k].color = vec4(layers[k].color.rgb * mix(1.0, more, 0.72 * share), layers[k].color.a);
+            layers[k].surface = vec4(layers[k].surface.xy + (grain.surface.xy - 0.5) * 0.65 * share, layers[k].surface.zw);
         }
         // Far away, a larger version of the same material replaces the fine one
         let far = smoothstep(25.0, 120.0, distance) * 0.6;

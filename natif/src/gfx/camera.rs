@@ -8,7 +8,7 @@ use bevy::camera::{Exposure, Hdr};
 use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass, MotionVectorPrepass, NormalPrepass};
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::light::{AtmosphereEnvironmentMapLight, EnvironmentMapLight, GeneratedEnvironmentMapLight, ShadowFilteringMethod, VolumetricFog};
-use bevy::pbr::{AtmosphereSettings, ContactShadows, ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel, ScreenSpaceReflections};
+use bevy::pbr::{AtmosphereSettings, ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel, ScreenSpaceReflections};
 use bevy::post_process::bloom::Bloom;
 use bevy::post_process::motion_blur::MotionBlur;
 use bevy::prelude::*;
@@ -98,8 +98,6 @@ pub fn spawn(mut commands: Commands, script: Res<crate::capture::Script>, canvas
                 radius: 0.9,
                 constant_object_thickness: 0.35,
             },
-            // Short: it only joins an object to the ground, its shadow is the business of the sun
-            ContactShadows { linear_steps: 12, thickness: 0.05, length: 0.10 },
             ScreenSpaceReflections {
                 min_perceptual_roughness: 0.0..0.0,
                 max_perceptual_roughness: 0.38..0.5,
@@ -139,7 +137,6 @@ pub fn spawn(mut commands: Commands, script: Res<crate::capture::Script>, canvas
             "ssr" => c.remove::<ScreenSpaceReflections>(),
             "print" => c.remove::<super::lens::Print>(),
             "lens" => c.remove::<super::lens::Lens>(),
-            "contact" => c.remove::<ContactShadows>(),
             "fog" => c.remove::<VolumetricFog>(),
             "sky" => c.remove::<(AtmosphereSettings, AtmosphereEnvironmentMapLight)>(),
             "ibl" => c.remove::<AtmosphereEnvironmentMapLight>(),

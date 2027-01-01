@@ -203,18 +203,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         behind = smoothstep(0.12, -0.30, dot(face, sun)) * day * (1.0 - settings.tint.w * 2.6);
         let towards = saturate(dot(-pbr_input.V, sun));
         let glow = mix(0.60, 1.42, towards * towards) * mix(0.75, 1.15, surface.a);
-        let crossed = pow(color, vec3(0.92)) * vec3(0.66, 0.84, 0.38) * glow;
+        let crossed = pow(color, vec3(0.92)) * vec3(0.55, 0.72, 0.37) * glow;
         let front = color * mix(vec3(1.0), vec3(0.88, 0.97, 0.66), day);
         color = min(mix(front, crossed * mix(vec3(1.0), vec3(1.22, 1.0, 0.86), climate.season.x), behind), vec3(0.88));
         // The light that crosses is received by the far face
-        n = normalize(mix(normalize(n + face * 0.9), normalize(n * 0.5 - face * 0.8 + sun * 0.7), behind));
+        n = normalize(mix(normalize(n + face * 0.6), normalize(n * 0.5 - face * 0.8 + sun * 0.7), behind));
     }
     // Winter leaves already carry their snow: neither the hour of autumn nor the shade of the crown may soil it
     let white = select(0.0, smoothstep(0.35, 0.75, min(texel.r, texel.b)), settings.tint.w < -0.5);
     if settings.tint.w < 0.5 {
         color *= mix(mix(vec3(1.0), vec3(1.18, 1.03, 0.72), warm * warm * 0.7), vec3(1.0), white);
         // The heart of the crown is deep and cool, the leaves of its edge take the light
-        color *= mix(vec3(0.66, 0.74, 0.76), vec3(1.14), smoothstep(0.10, 0.85, in.color.g));
+        color *= mix(vec3(0.78, 0.86, 0.86), vec3(1.10), smoothstep(0.10, 0.85, in.color.g));
         // Close to the eye a spray shows more than its picture holds: needles, veins, grains of snow
         let close_ = smoothstep(8.0, 2.5, distance(view.world_position, in.world_position.xyz));
         color *= 1.0 + (value2(in.uv * 760.0) * 0.6 + value2(in.uv * 1710.0) * 0.4 - 0.5) * 0.62 * close_;

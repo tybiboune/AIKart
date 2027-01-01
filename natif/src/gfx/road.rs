@@ -67,8 +67,8 @@ pub fn spawn(
         for at in built.lanterns {
             commands.spawn((
                 Level,
-                PointLight { color: Color::srgb(1.0, 0.80, 0.57), intensity: 2_900_000.0 * dim, range: 9.0, radius: 0.14, ..default() },
-                super::glints::Glint { light: Vec3::new(1.0, 0.46, 0.12) * lerp(520_000.0, 900.0, race.daylight.night), radius: 0.2, kart: None },
+                PointLight { color: Color::srgb(1.0, 0.74, 0.47), intensity: 3_300_000.0 * dim, range: 9.5, radius: 0.14, ..default() },
+                super::glints::Glint { light: Vec3::new(1.0, 0.46, 0.12) * lerp(880_000.0, 1400.0, race.daylight.night), radius: 0.2, kart: None },
                 Transform::from_translation(at),
             ));
         }
@@ -76,7 +76,7 @@ pub fn spawn(
         let mut inside = EnvironmentMapLight::hemispherical_gradient(
             images,
             LinearRgba::rgb(46.0 * dim, 34.0 * dim, 26.0 * dim),
-            LinearRgba::rgb(64.0 * dim, 46.0 * dim, 32.0 * dim),
+            LinearRgba::rgb(66.0 * dim, 43.0 * dim, 27.0 * dim),
             LinearRgba::rgb(34.0 * dim, 28.0 * dim, 24.0 * dim),
         );
         inside.specular_map = images.add(lantern_light(dim));

@@ -130,11 +130,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if kind == WOOD { layer = 11u; scale = 0.55; }
     if kind == GRAVEL { layer = 5u; scale = 0.4; }
     if kind == ASPHALT { layer = 4u; scale = 0.3; }
-    if kind == VAULT { layer = 9u; scale = 0.30; }
+    if kind == VAULT { layer = 9u; scale = 0.40; }
     var uv = in.uv * scale;
     // Thickness of the relief, in metres
     var thick = 0.0;
-    if kind == VAULT { thick = 0.17; }
+    if kind == VAULT { thick = 0.15; }
     if kind == STONE { thick = 0.11; }
     if kind == PAVING { thick = 0.055; }
     if kind == TILES { thick = 0.075; }
@@ -201,9 +201,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     if kind == VAULT {
         // Dark joints, stones of several quarries, and water that seeps down the wall
-        color *= mix(0.55, 1.06, smoothstep(0.15, 0.62, texel.a));
+        color *= mix(0.34, 1.10, smoothstep(0.15, 0.62, texel.a)) * vec3(0.94, 0.86, 0.84);
         let quarry = textureSample(noise_map, noise_sampler, in.uv / 5.3);
-        color *= mix(vec3(1.06, 0.95, 0.82), vec3(0.72, 0.78, 0.86), smoothstep(0.35, 0.65, quarry.x)) * (0.66 + quarry.y * 0.60);
+        color *= mix(vec3(1.06, 0.95, 0.82), vec3(0.72, 0.71, 0.76), smoothstep(0.35, 0.65, quarry.x)) * (0.66 + quarry.y * 0.60);
         // (from the springing down: at the crown it would draw rings)
         let seep = smoothstep(0.56, 0.74, textureSample(noise_map, noise_sampler, vec2(in.uv.x / 7.0, in.uv.y / 38.0)).y + (fine.x - 0.5) * 0.30) * smoothstep(0.55, 0.15, -n.y);
         color *= 1.0 - 0.45 * seep;
@@ -238,7 +238,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if kind == FLAME {
         // Frosted panes: bright around the flame, amber towards the iron
         let heart = exp(-dot(in.uv, in.uv) * 90.0);
-        glow = tint * mix(vec3(1.0, 0.50, 0.15), vec3(1.0, 0.80, 0.46), heart) * (0.12 + 0.95 * heart) * mix(12500.0, 80.0, night);
+        glow = tint * mix(vec3(1.0, 0.50, 0.15), vec3(1.0, 0.80, 0.46), heart) * (0.16 + 0.95 * heart) * mix(8200.0, 62.0, night);
         color = vec3(0.7);
         rough = 0.3;
     }

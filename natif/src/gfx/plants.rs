@@ -1076,8 +1076,9 @@ pub fn spawn(
             for k in 0..(metres * 2.4) as usize {
                 let d = metres * (k as f32 + rng.f()) / (metres * 2.4);
                 // Little grows where daylight never comes
-                let dark = smoothstep(2.0, 16.0, d.min(metres - d));
-                if dark > 0.96 || rng.chance(dark) {
+                // and by the lanterns
+                let dark = smoothstep(2.0, 16.0, d.min(metres - d)) * 0.80;
+                if rng.chance(dark) {
                     continue;
                 }
                 let f = track.frame(wrap(tunnel.start + d / track.length));

@@ -59,7 +59,7 @@ fn cumulus(q: vec3<f32>, height: f32, detailed: bool) -> f32 {
     let knobs = textureSampleLevel(shape_map, shape_sampler, r.zxy / 1500.0, 0.0).r;
     var e = min(foot * 2.4, (crest - height) * 4.6) + (heads - 0.42) * 0.95 + (knobs - 0.42) * 0.90;
     // Crumbs of cloud are smaller than the stride of the ray and would only sparkle
-    e -= 1.55 * smoothstep(0.52, 0.20, foot) + 0.9 * smoothstep(0.62, 0.25, foot) * smoothstep(0.10, 0.45, height);
+    e -= 2.1 * smoothstep(0.60, 0.24, foot) + 0.9 * smoothstep(0.62, 0.25, foot) * smoothstep(0.10, 0.45, height);
     if e <= 0.0 { return 0.0; }
     if detailed {
         let f = textureSampleLevel(detail_map, shape_sampler, q / 1050.0 + vec3(0.0, globals.time * 0.003, 0.0), 0.0).r;
@@ -67,9 +67,11 @@ fn cumulus(q: vec3<f32>, height: f32, detailed: bool) -> f32 {
         let h = textureSampleLevel(detail_map, shape_sampler, q.zxy / 115.0, 0.0).r;
         // Seen from below the edges are frayed: shreds hang there, the floor is never a clean cut
         let under = smoothstep(0.30, 0.02, height);
-        e -= ((1.0 - f) * (0.90 + under * 0.62) + (1.0 - g) * (0.58 + under * 0.32) + (1.0 - h) * 0.26) * (1.0 - saturate(e * 0.8) * mix(0.82, 0.60, under));
+        e -= ((1.0 - f) * (0.90 + under * 0.62) + (1.0 - g) * (0.64 + under * 0.30) + (1.0 - h) * 0.36) * (1.0 - saturate(e * 0.8) * mix(0.82, 0.60, under));
         e *= smoothstep(0.0, 0.05, height - (1.0 - f) * 0.07);
-        return smoothstep(0.0, mix(1.15, 1.35, under), e) * settings.layer.y * 1.25;
+        // Thin at its edge, where the sky shows through: a cloud as dense there as in its heart looks like plaster
+        let body = smoothstep(0.0, mix(1.30, 1.50, under), e);
+        return body * sqrt(body) * settings.layer.y * 1.45;
     }
     // The floor is level: the air condenses at one height
     e *= smoothstep(0.0, 0.045, height);

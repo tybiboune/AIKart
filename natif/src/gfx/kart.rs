@@ -950,7 +950,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, library: &Library, finishes: 
                 }
             });
             if i == 0 {
-                root.spawn((Bounce(i), PointLight { color: Color::srgb(1.0, 0.82, 0.62), intensity: 0.0, range: 6.0, radius: 0.5, ..default() }, Transform::from_xyz(0.8, 2.4, -2.4)));
+                root.spawn((Bounce(i), PointLight { color: Color::srgb(1.0, 0.87, 0.72), intensity: 0.0, range: 6.0, radius: 0.5, ..default() }, Transform::from_xyz(0.8, 2.4, -2.4)));
             }
             for (k, w) in model.wheels.iter().enumerate() {
                 let _ = w.width;
@@ -979,7 +979,7 @@ pub fn bounce(race: Option<Res<Race>>, view: Res<View>, time: Res<Time>, mut lam
     let Some(race) = race else { return };
     for (lamp, mut light) in &mut lamps {
         let inside = lamp.0 == view.kart && race.world.track.in_tunnel(race.world.karts[lamp.0].body.t);
-        let goal = if inside { 560_000.0 * lerp(1.0, 0.0032, race.daylight.night) } else { 0.0 };
+        let goal = if inside { 900_000.0 * lerp(1.0, 0.0032, race.daylight.night) } else { 0.0 };
         let ease = if view.snap { 1.0 } else { 1.0 - (-4.0 * time.delta_secs()).exp() };
         let next = light.intensity + (goal - light.intensity) * ease;
         if (next - light.intensity).abs() > goal.max(1.0) * 1e-3 {
@@ -1142,8 +1142,10 @@ pub fn pose(
     }
     for (lamp, material) in &lamps {
         let on = karts[lamp.0].body.braking;
+        // In a tunnel the same lamp would burn white
+        let eased = if race.world.track.in_tunnel(karts[lamp.0].body.t) && daylight.night < 0.5 { 0.42 } else { 1.0 };
         if let Some(m) = materials.get_mut(&material.0) {
-            let glow = if on { 6_500.0 } else { 260.0 + daylight.night * 1_100.0 } * if daylight.night > 0.5 { 0.0085 } else { 1.0 };
+            let glow = eased * if on { 6_500.0 } else { 260.0 + daylight.night * 1_100.0 } * if daylight.night > 0.5 { 0.0085 } else { 1.0 };
             let wanted = LinearRgba::rgb(glow, glow * 0.02, glow * 0.012);
             if m.emissive != wanted {
                 m.into_inner().emissive = wanted;
