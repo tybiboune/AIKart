@@ -334,7 +334,23 @@ impl Model {
         for s in [1.0, -1.0] {
             let p = v(at.x * s, at.y, at.z);
             self.body(Finish::Matt, block((size.0 + 0.04, size.1 + 0.04, size.2), 0.015).moved(Transform::from_translation(p - Vec3::Z * p.z.signum() * 0.02)), BLACK);
-            self.body(finish, block(size, 0.02).moved(Transform::from_translation(p)), Vec4::ONE);
+            if finish == Finish::Headlamp {
+                // A dark bowl, polished reflectors with a small bulb in each, and a thin line of light along the foot
+                let front = p + Vec3::Z * size.2 * 0.5;
+                self.body(Finish::Matt, block(size, 0.012).moved(Transform::from_translation(p)), grey(0.02));
+                let count = (size.0 / size.1 / 1.25).round().clamp(1.0, 3.0) as usize;
+                let r = size.1 * 0.36;
+                for k in 0..count {
+                    let c = front + Vec3::new((k as f32 - (count - 1) as f32 / 2.0) * size.0 / count as f32 * 0.94, size.1 * 0.07, 0.0);
+                    let turn = Quat::from_rotation_y(-FRAC_PI_2);
+                    let bowl = Shape::lathe_x(&[(0.0, r * 0.30), (0.004, r * 0.55), (0.012, r * 0.86), (0.016, r), (0.008, r * 1.10), (-0.004, r * 1.12)], 20).smooth(0.5);
+                    self.body(Finish::Metal, bowl.moved(Transform::from_translation(c).with_rotation(turn)), grey(0.92));
+                    self.body(finish, Shape::sphere(1.0, 12).moved(Transform::from_translation(c).with_scale(Vec3::new(r * 0.44, r * 0.44, 0.014))), Vec4::ONE);
+                }
+                self.body(finish, block((size.0 * 0.90, size.1 * 0.07, 0.01), 0.003).moved(Transform::from_translation(front - Vec3::Y * size.1 * 0.42)), Vec4::ONE);
+            } else {
+                self.body(finish, block(size, 0.02).moved(Transform::from_translation(p)), Vec4::ONE);
+            }
             if finish == Finish::Headlamp {
                 self.lamps.push(p);
             } else if finish == Finish::Brake {
@@ -669,6 +685,22 @@ fn truck(color: Vec4) -> Model {
     }
     m.body(Metal, Shape::loft(&[(1.56, 0.93, 0.44, 0.72, 5.0), (1.72, 0.92, 0.44, 0.72, 5.0), (1.8, 0.86, 0.47, 0.69, 4.0)], 36), grey(0.7));
     m.pair(Matt, Shape::tube(&[v(0.84, 1.75, 1.42), v(1.06, 1.78, 1.45)], |_| 0.018, 8), BLACK);
+    // Doors: their joints, a handle, a step; a sun visor, wipers, a badge, indicators and fog lamps
+    for z in [0.56, 1.40] {
+        m.pair(Matt, block((0.012, 0.86, 0.012), 0.004).at(0.868, 0.95, z), grey(0.006));
+    }
+    m.pair(Matt, block((0.012, 0.012, 0.84), 0.004).at(0.868, 0.53, 0.98), grey(0.006));
+    m.pair(Metal, block((0.03, 0.035, 0.15), 0.01).at(0.878, 1.22, 0.68), grey(0.85));
+    m.pair(Metal, block((0.14, 0.03, 0.40), 0.01).at(0.88, 0.50, 0.98), grey(0.55));
+    m.body(Matt, block((1.62, 0.05, 0.30), 0.02).moved(Transform::from_xyz(0.0, 1.985, 1.56).with_rotation(Quat::from_rotation_x(0.30))), grey(0.02));
+    for x in [-0.42f32, 0.30] {
+        m.body(Matt, Shape::tube(&[v(x, 1.40, 1.60), v(x + 0.34, 1.62, 1.535)], |_| 0.011, 6), grey(0.01));
+    }
+    m.body(Matt, quad_sheet([v(-0.80, 1.36, 1.575), v(0.80, 1.36, 1.575), v(0.80, 1.41, 1.572), v(-0.80, 1.41, 1.572)]), grey(0.01));
+    m.body(Metal, Shape::sphere(1.0, 16).moved(Transform::from_xyz(0.0, 1.30, 1.655).with_scale(v(0.085, 0.060, 0.016))), grey(0.95));
+    m.pair(Paint, block((0.10, 0.13, 0.03), 0.012).at(0.795, 1.10, 1.655), Vec4::new(0.95, 0.26, 0.02, 1.0));
+    m.body(Matt, block((0.86, 0.13, 0.03), 0.02).at(0.0, 0.575, 1.795), grey(0.008));
+    m.pair(Metal, Shape::sphere(1.0, 14).moved(Transform::from_xyz(0.62, 0.575, 1.775).with_scale(v(0.075, 0.075, 0.03))), grey(0.95));
     m.pair(Matt, block((0.07, 0.32, 0.16), 0.03).at(1.08, 1.72, 1.45), BLACK);
     // Cargo box: ribbed panels, frame, stripe, rear doors
     m.body(Paint, block((1.8, 1.3, 1.95), 0.05).at(0.0, 1.68, -0.64), WHITE);
@@ -783,7 +815,7 @@ fn coupe(color: Vec4) -> Model {
     // Pillars carry the roof, a black seal runs along the foot of the glass
     m.pair(Paint, pipe(&[v(0.50, 0.70, 0.71), v(0.525, 0.91, 0.43), v(0.47, 1.10, 0.13)], 0.030), color);
     m.pair(Matt, pipe(&[v(0.565, 0.72, -0.34), v(0.572, 0.90, -0.34), v(0.52, 1.09, -0.34)], 0.030), CARBON);
-    m.pair(Paint, pipe(&[v(0.46, 1.08, -0.66), v(0.505, 0.94, -0.92), v(0.46, 0.79, -1.13)], 0.052), color);
+    m.pair(Paint, pipe(&[v(0.455, 1.08, -0.60), v(0.495, 0.95, -0.84), v(0.47, 0.78, -1.10)], 0.082), color);
     m.pair(Matt, pipe(&[v(0.47, 0.80, -1.12), v(0.555, 0.765, -0.6), v(0.565, 0.73, 0.0), v(0.51, 0.70, 0.70)], 0.016), CARBON);
     m.body(Paint, Shape::loft(&[(-0.72, 0.46, 1.05, 1.1, 3.0), (-0.45, 0.52, 1.08, 1.17, 3.0), (0.0, 0.52, 1.09, 1.18, 3.0), (0.16, 0.48, 1.07, 1.13, 3.0)], 36), color);
     // Splitter, skirts, diffuser with fins
@@ -798,7 +830,9 @@ fn coupe(color: Vec4) -> Model {
     m.body(Matt, block((0.9, 0.13, 0.05), 0.03).at(0.0, 0.34, 1.7), grey(0.008));
     // Big wing on swan-neck struts
     m.body(Matt, block((1.66, 0.035, 0.36), 0.016).moved(Transform::from_xyz(0.0, 1.3, -1.56).with_rotation(Quat::from_rotation_x(-0.14))), CARBON);
-    m.pair(Paint, block((0.026, 0.26, 0.46), 0.012).at(0.84, 1.27, -1.56), color);
+    m.pair(Matt, block((0.022, 0.20, 0.47), 0.010).at(0.84, 1.28, -1.56), CARBON);
+    m.pair(Paint, block((0.030, 0.035, 0.48), 0.012).at(0.84, 1.385, -1.56), color);
+    m.pair(Paint, block((0.028, 0.12, 0.14), 0.012).moved(Transform::from_xyz(0.84, 1.17, -1.70).with_rotation(Quat::from_rotation_x(0.45))), color);
     for s in [1.0f32, -1.0] {
         m.decals.push((Transform::from_xyz(s * 0.8555, 1.28, -1.56).with_rotation(outward(s)), Vec2::new(0.40, 0.090)));
     }

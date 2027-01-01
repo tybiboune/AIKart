@@ -138,10 +138,13 @@ fn mountains(p: vec3<f32>, n: vec3<f32>, distance: f32, broad: vec4<f32>) -> Dis
 
     // Trees by their mass: dark, broken by clearings, thinning towards their upper limit
     let pasture = mix(vec3(0.115, 0.165, 0.040), vec3(0.185, 0.205, 0.065), patches.y);
+    // In the south the hills are scrub to the top: green turning grey, little bare stone
+    let dry = max(settings.climate.season.y, saturate(settings.options.z - 1.0));
+    let scrub = mix(pasture, vec3(0.092, 0.112, 0.052) * (0.7 + 0.6 * grain.z), dry * 0.85);
     let forest = vec3(0.022, 0.042, 0.020) * (0.6 + grain.x * 0.9);
     let limit = 330.0 + (patches.z - 0.5) * 260.0;
     let wooded = smoothstep(0.44, 0.52, patches.x + grain.y * 0.22 - 0.06 + slope * 0.35) * smoothstep(limit + 40.0, limit - 40.0, height);
-    var color = mix(pasture, forest, wooded);
+    var color = mix(scrub, forest, wooded);
     // Alpine grass, brown and thin, then rock where it is steep or high
     color = mix(color, vec3(0.17, 0.155, 0.075), smoothstep(limit - 30.0, limit + 160.0, height) * 0.7);
     let beds = textureSampleLevel(noise_map, noise_sampler, vec2(height / 210.0, (p.x + p.z) / 1900.0), level * 0.6);
@@ -152,19 +155,19 @@ fn mountains(p: vec3<f32>, n: vec3<f32>, distance: f32, broad: vec4<f32>) -> Dis
     let broad_wall = textureSampleLevel(albedo_maps, albedo_sampler, vec2((p.x - p.z) * 0.72, p.y) / 790.0 + 0.37, 3u, max(fine_ - 1.7, 0.0));
     let crag = wall.a * 0.55 + broad_wall.a * 0.45;
     stone *= mix(0.42, 1.55, smoothstep(0.28, 0.72, crag));
-    let bare = smoothstep(0.26, 0.44, slope + smoothstep(limit, limit + 420.0, height) * 0.16 + (grain.x - 0.5) * 0.12);
+    let bare = smoothstep(0.26 + 0.14 * dry, 0.44 + 0.16 * dry, slope + smoothstep(limit, limit + 420.0, height) * 0.16 + (grain.x - 0.5) * 0.12);
     color = mix(color, stone, bare);
     // Snow: lower on the slopes that turn away from the sun, never on the walls
     let line = height + (patches.y - 0.5) * 210.0 - out.normal.z * 110.0;
     // It melts on the spurs and stays in the gullies
     let hollow = (0.5 - h / 80.0) * force * 0.16 * (1.0 - winter);
     let hold = smoothstep(mix(0.165, 0.52, winter), mix(0.085, 0.41, winter), slope - hollow - smoothstep(660.0, 1250.0, line) * 0.13 + (grain.y - 0.5) * 0.16 + (beds.x - 0.5) * 0.12 + (crag - 0.5) * mix(0.95, 0.60, winter));
-    var snow = smoothstep(mix(960.0, 640.0, winter), mix(1380.0, 860.0, winter), line) * hold;
+    var snow = smoothstep(mix(960.0, 640.0, winter), mix(1380.0, 860.0, winter), line - 900.0 * dry * (1.0 - winter)) * hold;
     // In winter it lies everywhere but on the walls, and powders the woods
     snow = max(snow, winter * smoothstep(0.50, 0.34, slope + (grain.y - 0.5) * 0.18 + (beds.x - 0.5) * 0.12) * mix(1.0, 0.34 + 0.3 * grain.z, wooded));
     color = mix(color, mix(vec3(0.66, 0.70, 0.77), vec3(0.80, 0.84, 0.90), winter), snow);
     // Kilometres of air turn everything towards the blue
-    out.color = mix(color, vec3(0.34, 0.47, 0.68), (1.0 - exp(-distance / 3500.0)) * mix(0.85, 0.62, snow));
+    out.color = mix(color, mix(vec3(0.34, 0.47, 0.68), vec3(0.20, 0.32, 0.45), dry), (1.0 - exp(-distance / 3500.0)) * mix(0.85, 0.62, snow));
     return out;
 }
 
@@ -470,7 +473,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     if settings.options.z > 0.5 {
         let far = mountains(p, n, distance, broad);
-        let blend = smoothstep(350.0, 1100.0, distance);
+        let island = saturate(settings.options.z - 1.0);
+        let blend = smoothstep(mix(350.0, 90.0, island), mix(1100.0, 520.0, island), distance);
         albedo = mix(albedo, far.color, blend);
         bend = mix(bend, far.normal - n, blend);
         ao = mix(ao, 1.0, blend);

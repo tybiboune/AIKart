@@ -67,7 +67,7 @@ pub fn plan(track: &Track, terrain: &Terrain, site: &mut Site) {
             let mut s = from + rng.range(0.5, 4.0);
             let mut open = from;
             let close = |site: &mut Site, a: f32, b: f32, rng: &mut Rng| {
-                if b - a < 1.2 {
+                if b - a < 2.6 {
                     return;
                 }
                 let border = if rng.chance(0.55) { Border::Bed } else { Border::Railing };
@@ -144,7 +144,8 @@ pub fn plan(track: &Track, terrain: &Terrain, site: &mut Site) {
         while s < to {
             let t = wrap(street.start + s * metre);
             let f = track.frame(t);
-            let foot = f.pos + f.left * side * (front - 0.18);
+            // clear of the walls and of their capping stones
+            let foot = f.pos + f.left * side * (front - 0.62);
             if site.edges.iter().any(|e| e.side == side && wrap(t - e.start) * track.length > 0.8 && wrap(t - e.start) < e.len - 0.8 * metre) {
                 let to_road = -f.left * side;
                 site.lamps.push(facing(foot, to_road));
@@ -200,9 +201,9 @@ fn blade(s: &mut Shape, c: Vec3, n: Vec3, soft: Vec3, roll: f32, long: f32, wide
     let pale = (color.truncate() * 1.16).extend(color.w);
     let dark = (color.truncate() * 0.86).extend(color.w);
     let mut put = |x: f32, y: f32, z: f32, c_: Vec4| s.vertex(c + turn * Vec3::new(x * wide, y * long, z * wide), light, Vec2::ZERO, c_);
-    let (foot, tip) = (put(0.0, -1.0, 0.0, pale), put(0.0, 1.0, 0.0, pale));
-    let (a, b) = (put(0.84, -0.42, -0.35, dark), put(0.80, 0.42, -0.35, dark));
-    let (d, e) = (put(-0.80, 0.42, -0.35, dark), put(-0.84, -0.42, -0.35, dark));
+    let (foot, tip) = (put(0.0, -0.96, 0.0, pale), put(0.0, 0.90, 0.0, pale));
+    let (a, b) = (put(0.84, -0.46, -0.35, dark), put(0.78, 0.56, -0.35, dark));
+    let (d, e) = (put(-0.78, 0.56, -0.35, dark), put(-0.84, -0.46, -0.35, dark));
     s.quad(foot, a, b, tip);
     s.quad(foot, tip, d, e);
 }
@@ -241,8 +242,8 @@ struct Bloom {
     density: f32,
 }
 const GERANIUM: Bloom = Bloom { colors: [0xe0201c, 0xc81418, 0xf23a2a], head: 0.08, petals: 12, density: 30.0 };
-const HYDRANGEA: Bloom = Bloom { colors: [0xe89ac8, 0xd878b4, 0xf6b8d8], head: 0.15, petals: 26, density: 8.5 };
-const SNOWBALL: Bloom = Bloom { colors: [0xf6f2e2, 0xe9ecd2, 0xfffaf0], head: 0.15, petals: 26, density: 8.5 };
+const HYDRANGEA: Bloom = Bloom { colors: [0xe89ac8, 0xd878b4, 0xf6b8d8], head: 0.15, petals: 40, density: 8.5 };
+const SNOWBALL: Bloom = Bloom { colors: [0xf6f2e2, 0xe9ecd2, 0xfffaf0], head: 0.15, petals: 40, density: 8.5 };
 
 /// A cushion of leaves with round heads of flowers on it. `near`: 1 close by, less from afar
 fn cushion(s: &mut Shape, rng: &mut Rng, t: Transform, radii: Vec3, leaves: &[u32], leaf: f32, bloom: Option<Bloom>, near: bool) {
@@ -571,7 +572,7 @@ pub fn townhouse(seed: u32, size: Vec3, near: bool, coast: bool) -> Built {
     let mut s = Shape::default();
     let (w, d, floors) = (size.x, size.z, size.y as usize);
     // One family of colours for the whole village
-    let walls = [0xf4d398u32, 0xf6dfb4, 0xeab087, 0xf3e2c4, 0xe39a72, 0xc9d3cf, 0xf1c7b2, 0xefe9da, 0xe9bd74, 0xb9c8c4, 0xd98f78];
+    let walls = [0xf0d8acu32, 0xf3e0c0, 0xe6b596, 0xf1e3ca, 0xdba184, 0xc9d3cf, 0xeecbb8, 0xefe9da, 0xe4c592, 0xb9c8c4, 0xd98f78];
     let walls = if coast { [0xf0b8a8, 0xf5e0cc, 0xe89c86, 0xf2c8a2, 0xf6eadb, 0xf0c0b4, 0xf5e0cc, 0xe8a890, 0xf2d8a8, 0xc8d6d4, 0xf6eadb] } else { walls };
     // One house in five shows its stones
     let bare = !coast && rng.chance(0.2);

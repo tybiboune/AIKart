@@ -81,7 +81,8 @@ pub fn spawn(commands: &mut Commands, race: &Race, canopy: &Canopy, library: &Li
         1.0,
         1.0,
     );
-    far.extension.settings.options.z = 1.0;
+    // 1: the mountains of the mainland, 2: the bare green hills of an island
+    far.extension.settings.options.z = if track.land.is_some() { 2.0 } else { 1.0 };
     let far = materials.add(far);
     let bare = if race.world.weather.winter() { 0.0 } else { 420.0 };
     for mesh in horizon(terrain, far_seed(track, terrain), track.land.as_ref(), bare) {

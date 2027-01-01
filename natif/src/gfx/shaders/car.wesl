@@ -119,7 +119,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let vault = saturate(settings.options.y);
     let gloom = (1.0 - climate.sun.w) * (1.0 - night);
     // Stronger from above: a light without direction would flatten the shapes
-    let lift = (mix(110.0 * gloom, 430.0, vault) * (1.0 - night) + mix(0.56, 0.30, vault) * night) * mix(mix(0.30, 0.10, night), mix(1.35, 1.75, night), saturate(n.y * 0.5 + 0.5));
+    let lift = (mix(110.0 * gloom, 300.0, vault) * (1.0 - night) + mix(0.56, 0.30, vault) * night) * mix(mix(0.30, 0.10, night), mix(1.35, 1.75, night), saturate(n.y * 0.5 + 0.5));
     // Tyres and frame in the shade of the trees: what the sky and the road send under there. In the sun it does not show
     let under = vec3(0.90, 0.99, 1.10) * 720.0 * climate.sun.w * (1.0 - night) * (1.0 - vault) * mix(0.55, 1.25, saturate(n.y * 0.5 + 0.5));
     let rim = slant * slant * slant * (vec3(0.55, 0.70, 1.0) * 3.0 * night + vec3(1.0, 0.82, 0.58) * 1500.0 * vault * (1.0 - night * 0.9975));
@@ -138,7 +138,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let left_ = saturate(dot(n, normalize(aside * 0.78 + vec3(0.0, 0.58, 0.0) + eye * 0.30)));
     let right_ = saturate(dot(n, normalize(aside * -0.78 + vec3(0.0, 0.58, 0.0) + eye * 0.30)));
     let amber = vec3(1.0, 0.72, 0.46) * vault * 1.4 * (1.0 - night * 0.9970);
-    let wash = amber * 3100.0 * (left_ * left_ * (0.62 + passing * 1.8) + right_ * right_ * (0.62 - passing * 1.8));
+    let wash = amber * 3100.0 * (left_ * left_ * max(0.60 + passing * 3.6, 0.10) + right_ * right_ * max(0.60 - passing * 3.6, 0.10));
     let spark = amber * 9000.0 * (pow(left_, 26.0) * (0.7 + passing * 2.0) + pow(right_, 26.0) * (0.7 - passing * 2.0));
     // Sheets of metal are never quite flat, and their grain draws the light out
     var place_ = vec2(0.0, -9.0);
@@ -187,11 +187,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let rich = mix(pigment, vec3(0.150, 0.118, 0.085), grime);
         // Pigment, flakes of metal under it that shine in the direction of the light, and the lacquer over both
         // In winter the splashes are snow, and some of it holds on what looks up
-        var powder = saturate(((1.0 - clean) * 1.4 + 0.45 * smoothstep(0.82, 0.99, n.y)) * smoothstep(0.35, 0.8, climate.ground.y));
+        // on the sides only low down, where the wheels throw it
+        let held = smoothstep(0.30, 0.85, n.y);
+        let thrown = smoothstep(0.42, 0.20, place.y) * step(-5.0, place.y);
+        var powder = saturate(((1.0 - clean) * 1.4 * max(held, thrown) + 0.45 * smoothstep(0.82, 0.99, n.y)) * smoothstep(0.35, 0.8, climate.ground.y));
         // in crusts with clean lacquer between them, never a veil that would turn red to pink
         let crust = textureSampleLevel(noise_map, noise_sampler, place * 1.7 + n.xz * 0.21, 0.0);
         powder = smoothstep(0.30, 0.42, powder * (0.45 + crust.x * 0.9)) * 0.92;
-        pbr_input.material.base_color = vec4(mix(rich * mix(0.34, 0.92, smoothstep(-0.5, 0.8, n.y)), vec3(0.78, 0.83, 0.90), powder), 1.0);
+        pbr_input.material.base_color = vec4(mix(rich * mix(0.24, 0.76, smoothstep(-0.5, 0.8, n.y)), vec3(0.78, 0.83, 0.90), powder), 1.0);
         pbr_input.material.metallic = 0.0;
         // Rough enough for the reflections of the screen to leave it alone: they would tear on its edges
         pbr_input.material.perceptual_roughness = mix(0.74, 0.56, clean);
@@ -201,7 +204,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.material.base_color *= vec4(vec3(1.0 + 0.16 * pale), 1.0);
         let flakes = mix(1.0, 0.34, pale) * rich * (world(normalize(mix(r, n, 0.35)), p, 1.0) * 0.16 + ceiling * show.x * 0.24 + strip * show.y * 0.30) * clean;
         // The lacquer is a clean mirror laid over the pigment: the line of the trees and the clouds run along it
-        let coat = (world(r, p, 0.07) * (0.135 + 0.80 * pow(slant, 2.8)) * mix(0.12, 1.0, clean) + strip * show.y * show.y * mix(0.27, 0.42, pale) * clean + spark * 0.30 * clean) * (1.0 - grime * 1.6);
+        var mirror = world(r, p, 0.045);
+        // It shows as light crossing the paint, not as a veil of sky that would turn red to pink
+        mirror *= mix(0.30, 1.25, smoothstep(0.30, 1.15, dot(mirror, vec3(0.30, 0.59, 0.11)) / max(dot(ceiling, vec3(0.30, 0.59, 0.11)), 0.001)));
+        let coat = (mirror * mix(rich * 1.6 + 0.10, vec3(1.0), 0.45 + 0.55 * slant) * (0.165 + 0.80 * pow(slant, 2.8)) * mix(0.12, 1.0, clean) + strip * show.y * show.y * mix(0.27, 0.42, pale) * clean + spark * 0.30 * clean) * (1.0 - grime * 1.6);
         glow = ((flakes + coat) * (1.0 + edge * 0.7) + rich * (lift + wash + under * 0.45) + rim * mix(vec3(1.0), 0.25 + rich * 1.2, night)) * (1.0 - powder) * (1.0 - gap * 0.9);
         pbr_input.material.base_color *= vec4(vec3(1.0 - gap * 0.88), 1.0);
     } else if settings.options.x < 1.5 {
@@ -235,7 +241,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Rubber and dull parts: grey rather than black, with a broad sheen and the light of the place in their hollows
         // In full sun a tyre stays nearly black, and never turns brown
         let black = smoothstep(0.13, 0.05, max(tint.r, max(tint.g, tint.b)));
-        pbr_input.material.base_color = vec4(tint * mix(vec3(1.0), vec3(0.52, 0.54, 0.57), black * (1.0 - 0.3 * night)), 1.0);
+        pbr_input.material.base_color = vec4(tint * mix(vec3(1.0), vec3(0.27, 0.28, 0.30), black * (1.0 - 0.45 * night)), 1.0);
         pbr_input.material.metallic = 0.0;
         pbr_input.material.perceptual_roughness = 0.72;
         pbr_input.material.reflectance = vec3(0.24);

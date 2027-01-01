@@ -8,7 +8,7 @@ mod gfx;
 mod ui;
 
 use bevy::prelude::*;
-use bevy::render::settings::{PowerPreference, RenderCreation, WgpuSettings};
+use bevy::render::settings::{MemoryHints, PowerPreference, RenderCreation, WgpuSettings};
 use bevy::render::RenderPlugin;
 use bevy::window::{ExitCondition, PresentMode, WindowMode, WindowResolution};
 
@@ -37,7 +37,7 @@ fn main() {
         ..default()
     };
     let render = RenderPlugin {
-        render_creation: RenderCreation::Automatic(Box::new(WgpuSettings { power_preference: PowerPreference::HighPerformance, ..default() })),
+        render_creation: RenderCreation::Automatic(Box::new(WgpuSettings { power_preference: PowerPreference::HighPerformance, memory_hints: MemoryHints::MemoryUsage, ..default() })),
         ..default()
     };
     let mut app = App::new();

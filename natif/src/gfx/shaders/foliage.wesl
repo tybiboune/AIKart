@@ -251,7 +251,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let close_ = smoothstep(8.0, 2.5, distance(view.world_position, in.world_position.xyz));
         color *= 1.0 + (value2(in.uv * 760.0) * 0.6 + value2(in.uv * 1710.0) * 0.4 - 0.5) * 0.62 * close_;
         // Under a closed sky the light comes from everywhere and goes through the crown: it is never a black mass
-        color *= 1.0 + 0.75 * (1.0 - climate.sun.w) * (1.0 - climate.wind.w) * (1.0 - climate.ground.y) * (1.0 - 0.55 * climate.season.x);
+        color *= 1.0 + 0.75 * (1.0 - 0.8 * climate.wind.z) * (1.0 - climate.sun.w) * (1.0 - climate.wind.w) * (1.0 - climate.ground.y) * (1.0 - 0.55 * climate.season.x);
         // Young leaves are fresh green, not lime: what leans to yellow is brought back
         let lime = smoothstep(0.62, 0.86, color.r / max(color.g, 0.01)) * step(color.r, color.g * 1.02) * (1.0 - climate.season.x) * (1.0 - climate.wind.w);
         color *= mix(vec3(1.0), vec3(0.74, 0.90, 0.98), lime * (0.75 + 0.25 * (1.0 - climate.sun.w)));
@@ -272,7 +272,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // White petals keep their shape in the sun
         color *= 1.0 - 0.40 * smoothstep(0.38, 0.70, min(color.r, color.g));
         // Under a closed sky nothing lights them but the clouds
-        color *= 1.0 + 0.85 * (1.0 - climate.sun.w) * (1.0 - climate.wind.w) * (1.0 - climate.ground.y);
+        color *= 1.0 + 0.85 * (1.0 - 0.8 * climate.wind.z) * (1.0 - climate.sun.w) * (1.0 - climate.wind.w) * (1.0 - climate.ground.y);
         behind = 0.0;
         n = normalize(normalize(in.world_normal) + (t * tn.x + b * tn.y) * 0.5);
     }

@@ -196,8 +196,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let cloud = textureSample(noise_map, noise_sampler, in.uv / 6.1 + vec2(tint.g * 7.0, tint.r * 3.0));
             let patch_ = textureSample(noise_map, noise_sampler, in.uv / 2.7 + vec2(tint.r * 5.0, 0.4));
             let grey = dot(color, vec3(0.3, 0.6, 0.1));
-            color *= mix(0.80, 1.16, smoothstep(0.28, 0.72, cloud.x));
-            color = mix(color, mix(vec3(grey), color, 0.55) * vec3(1.24, 1.18, 1.08), smoothstep(0.54, 0.70, patch_.y) * 0.62);
+            color *= mix(0.90, 1.08, smoothstep(0.28, 0.72, cloud.x));
+            color = mix(color, mix(vec3(grey), color, 0.55) * vec3(1.24, 1.18, 1.08), smoothstep(0.50, 0.78, patch_.y) * 0.42);
             color *= mix(vec3(1.0), vec3(0.74, 0.70, 0.62), smoothstep(0.55, 0.80, cloud.z * 0.6 + patch_.x * 0.4) * 0.6);
         }
     }
@@ -210,8 +210,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // (from the springing down: at the crown it would draw rings)
         let seep = smoothstep(0.56, 0.74, textureSample(noise_map, noise_sampler, vec2(in.uv.x / 7.0, in.uv.y / 38.0)).y + (fine.x - 0.5) * 0.30) * smoothstep(0.55, 0.15, -n.y);
         color *= 1.0 - 0.45 * seep;
-        rough = mix(rough, 0.24, seep * 0.85);
-        tn = normalize(vec3(tn.xy * 0.95, tn.z));
+        // A film of water fills the grain of the stone: a soft sheen, not a dust of sparks
+        rough = mix(rough, 0.44, seep * 0.85);
+        tn = normalize(vec3(tn.xy * 0.95 * (1.0 - 0.75 * seep), tn.z));
     }
     if kind == STONE && in.uv.y > 1.2 {
         // A wall of bare stone keeps rags of its old render, and tones that change from one end to the other

@@ -193,7 +193,7 @@ impl Plugin for GraphicsPlugin {
         if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
             // A block of meshes that grows exists twice for a moment: small blocks keep that affordable
             let blocks = bevy::render::mesh::allocator::MeshAllocatorSettings {
-                slab_allocator_settings: bevy::render::slab_allocator::SlabAllocatorSettings { max_slab_size: 96 << 20, large_threshold: 48 << 20, ..default() },
+                slab_allocator_settings: bevy::render::slab_allocator::SlabAllocatorSettings { min_slab_size: 24 << 20, max_slab_size: 96 << 20, large_threshold: 48 << 20, growth_factor: 4.0 },
                 ..default()
             };
             render.insert_resource(blocks);
@@ -230,7 +230,8 @@ impl Plugin for GraphicsPlugin {
             .add_systems(
                 Update,
                 (
-                    build_level.run_if(resource_exists::<Race>),
+                    build_level.run_if(resource_exists::<Race>).run_if(|mut pictures: Local<u32>| { *pictures += 1; *pictures > 4 }),
+                    trickle,
                     redress.run_if(resource_exists_and_changed::<Redress>),
                     ((kart::pose, kart::dull).chain(), (kart::cast, kart::bounce).chain(), camera::chase, plants::mow, nursery::tend, sky::follow_weather, props::animate, powers::animate, life::animate, village::animate, village::furnish, country::vehicles, country::creatures, coast::rock, fx::update).chain(),
                     (weather_materials::<GroundMaterial>, weather_materials::<RoadMaterial>, weather_materials::<GrassMaterial>, weather_materials::<WaterMaterial>, weather_materials::<FoliageMaterial>, weather_materials::<BuildingMaterial>, weather_materials::<CarMaterial>),
@@ -238,6 +239,46 @@ impl Plugin for GraphicsPlugin {
                     .chain()
                     .after(crate::game::advance),
             );
+    }
+}
+
+/// Set when a circuit has just been built
+#[derive(Resource)]
+struct Fresh;
+
+/// What is sent to the card passes through its memory twice: a little in each picture, never a whole circuit at once.
+/// The meshes of a new circuit wait here, and their objects receive them in small lots
+fn trickle(
+    mut commands: Commands,
+    fresh: Option<Res<Fresh>>,
+    mut waiting: Local<std::collections::HashMap<AssetId<Mesh>, (Mesh, Vec<(Entity, Mesh3d)>)>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    holders: Query<(Entity, &Mesh3d), With<Level>>,
+) {
+    if fresh.is_some() {
+        commands.remove_resource::<Fresh>();
+        waiting.clear();
+        for (entity, mesh) in &holders {
+            let id = mesh.0.id();
+            if !waiting.contains_key(&id) {
+                let Some(taken) = meshes.remove(id) else { continue };
+                waiting.insert(id, (taken, vec![]));
+            }
+            waiting.get_mut(&id).unwrap().1.push((entity, mesh.clone()));
+            commands.entity(entity).remove::<Mesh3d>();
+        }
+    }
+    let mut sent = 0;
+    while sent < 48 << 20 {
+        let Some(id) = waiting.keys().next().copied() else { break };
+        let (mesh, to) = waiting.remove(&id).unwrap();
+        sent += mesh.get_vertex_buffer_size() + mesh.indices().map_or(0, |i| i.len() * 4);
+        let _ = meshes.insert(id, mesh);
+        for (entity, handle) in to {
+            if let Ok(mut e) = commands.get_entity(entity) {
+                e.try_insert(handle);
+            }
+        }
     }
 }
 
@@ -353,6 +394,7 @@ fn build_level(
     if on("shafts") {
         shafts::spawn(&mut commands, &race, &library, &woods, sky::hour(race, &woods).to_sun(), &mut meshes, &mut beams);
     }
+    commands.insert_resource(Fresh);
     info!("level built in {:.2} s", start.elapsed().as_secs_f32());
 }
 

@@ -706,7 +706,7 @@ fn cow(seed: u32) -> (Shape, Shape) {
     (s, head)
 }
 fn sheep(seed: u32) -> (Shape, Shape) {
-    let wool = hex(if seed % 9 == 0 { 0x4a4039 } else { 0xe9e2d0 }, MATT);
+    let wool = hex(if seed % 9 == 0 { 0x4a4039 } else { 0xc4bba6 }, MATT);
     let skin = hex(if seed % 2 == 0 { 0x211c1a } else { 0xcbb9a2 }, MATT);
     let fleece = |r: Vec3, segments: usize| {
         let mut b = Shape::sphere(1.0, segments);

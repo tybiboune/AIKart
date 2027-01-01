@@ -16,6 +16,9 @@ const AHEAD: f32 = 7.0;
 /// Over how much of its distance a level of detail melts into the next one
 const BLEND: f32 = 1.12;
 
+/// From this distance to its centre, a tile shows its simplest trees
+const HORIZON: f32 = 215.0;
+
 /// A model of plant: at each distance, its meshes and the material of each
 pub struct Kit {
     pub details: Vec<Vec<(Handle<Mesh>, Handle<FoliageMaterial>, bool)>>,
@@ -23,6 +26,8 @@ pub struct Kit {
     pub ends: Vec<f32>,
     /// Shapes and materials for the melted tiles; none for what is not seen from afar
     pub distant: Vec<(Shape, Handle<FoliageMaterial>)>,
+    /// The same, still simpler, for the tiles beyond `HORIZON`
+    pub horizon: Vec<(Shape, Handle<FoliageMaterial>)>,
 }
 
 struct Plant {
@@ -62,6 +67,7 @@ pub fn melt<'a>(
     plants: impl Iterator<Item = (Transform, &'a [(Shape, Handle<FoliageMaterial>)])>,
     centre: Vec3,
     casts: bool,
+    range: Option<VisibilityRange>,
 ) -> Vec<Entity> {
     let mut whole: HashMap<AssetId<FoliageMaterial>, (Handle<FoliageMaterial>, Shape)> = Default::default();
     for (at, parts) in plants {
@@ -82,6 +88,9 @@ pub fn melt<'a>(
             let mut tile = commands.spawn((Level, Mesh3d(meshes.add(shape.packed())), MeshMaterial3d(material), Transform::from_translation(centre), Visibility::default()));
             if !casts {
                 tile.insert(NotShadowCaster);
+            }
+            if let Some(range) = &range {
+                tile.insert(range.clone());
             }
             tile.id()
         })
@@ -110,7 +119,11 @@ impl Nursery {
             let centre = (key.as_vec2() + 0.5) * self.side;
             let height = plants.iter().map(|p| p.at.translation.y).sum::<f32>() / plants.len() as f32;
             let parts = plants.iter().map(|p| (p.at, self.kits[p.kit].distant.as_slice()));
-            let melted = melt(commands, meshes, parts, Vec3::new(centre.x, height, centre.y), true);
+            let centre3 = Vec3::new(centre.x, height, centre.y);
+            let swap = HORIZON..HORIZON * BLEND;
+            let mut melted = melt(commands, meshes, parts, centre3, true, Some(VisibilityRange { start_margin: 0.0..0.0, end_margin: swap.clone(), use_aabb: false }));
+            let parts = plants.iter().map(|p| (p.at, self.kits[p.kit].horizon.as_slice()));
+            melted.extend(melt(commands, meshes, parts, centre3, false, Some(VisibilityRange { start_margin: swap, end_margin: 1.0e6..1.1e6, use_aabb: false })));
             self.tiles.push(Tile { centre, plants, melted, near: false });
         }
     }

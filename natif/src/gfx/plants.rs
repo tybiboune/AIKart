@@ -78,11 +78,12 @@ fn tuft(out: &mut Shape, at: Vec3, dir: Vec3, size: f32, uv: Rect, (crown, radiu
     }
 }
 
-/// `detail`: 0 near, 1 middle, 2 far, 3 melted into a tile of distant trees
+/// `detail`: 0 near, 1 middle, 2 far, 3 melted into a tile of distant trees, 4 melted into a tile on the horizon
 fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
     let mut rng = Rng::new(seed);
     let (mut wood, mut leaves) = (Shape::default(), Shape::default());
     let distant = detail > 2;
+    let thin = detail > 3;
     let detail = detail.min(2);
     let sides = [9, 6, 4][detail];
     match species {
@@ -130,7 +131,7 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
             // Without its leaves the crown lets the sky through
             let (every, cards, scale) = if bare { [(1, 2, 0.8), (2, 2, 1.05), (3, 1, 1.5)] } else { [(1, 2, 1.0), (2, 2, 1.36), (3, 2, 1.7)] }[detail];
             // The same mass of leaves in fewer sprays
-            let (every, scale) = if distant { (every * 2, scale * 1.36) } else { (every, scale) };
+            let (every, cards, scale) = if thin { (every * 3, 1, scale * 1.85) } else if distant { (every * 2, cards, scale * 1.36) } else { (every, cards, scale) };
             // The leaves gather around the ends of the boughs, and leave windows between them
             let cushions: Vec<Vec3> = crown.boughs.iter().filter(|b| b.level == 1).map(|b| b.path[3]).collect();
             let wide = height * 0.155;
@@ -168,6 +169,7 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
             let boughs = if birch { 15 } else { 13 };
             // Without its leaves the crown lets the sky through
             let (per, cards, scale) = if bare { [(5, 2, 0.95), (3, 2, 1.2), (2, 1, 1.6)] } else { [(8, 2, 1.0), (5, 2, 1.30), (4, 1, 1.6)] }[detail];
+            let (per, scale) = if thin { (2, scale * 1.35) } else { (per, scale) };
             let cell = if birch { Vec2::new(1.0, 0.0) } else { Vec2::ZERO };
             for b in 0..boughs {
                 let f = (b as f32 + rng.f() * 0.6) / boughs as f32;
@@ -209,12 +211,12 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
             // One side has less light than the other
             let (poor, loss) = (rng.f() * TAU, rng.range(0.1, 0.34));
             // Loaded with snow, the boughs gather in broad tiers with dark gaps between them
-            let whorls = if bare { [15, 12, 9] } else { [24, 17, 12] }[detail];
+            let whorls = if bare { [15, 12, 9] } else { [24, 17, 12] }[detail] - if thin { 3 } else { 0 };
             for w in 0..whorls {
                 let f = w as f32 / whorls as f32;
                 let y = height * (0.09 + 0.88 * f.powf(0.92));
                 let reach = height * if bare { 0.285 } else { 0.25 } * (1.0 - f).powf(0.8) + 0.48;
-                let count = ([9, 7, 5][detail] as f32 * (1.0 - f * 0.45)) as usize;
+                let count = ([9, 7, 5, 4][detail + thin as usize] as f32 * (1.0 - f * 0.45)) as usize;
                 let turn = rng.f() * TAU;
                 for k in 0..count {
                     let a = turn + k as f32 / count as f32 * TAU + rng.centered() * 0.3;
@@ -229,13 +231,14 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
                     let (shade, phase) = (0.38 + f * 0.32, rng.f());
                     // Older branches hang more: seen from the side, each tier covers the next
                     let droop = rng.range(0.62, 0.95) * (1.0 - f * 0.45);
-                    let half = len * if bare { 0.56 } else { 0.46 };
+                    let half = len * if bare { 0.56 } else { 0.46 } * if thin { 1.25 } else { 1.0 };
                     // A branch is a folded card: its two halves hang on each side like a roof
                     let mid = from + dir * len * 0.55 + Vec3::Y * len * 0.05;
                     let tip = from + dir * len;
                     let rows = [(from, 0.0, 0.25), (mid, 0.55, 0.85), (tip, 1.0, 1.0)];
                     let mut ids = vec![];
-                    for (p, g, free) in rows {
+                    // On the horizon the bend of the branch does not show
+                    for (p, g, free) in rows.into_iter().filter(|r| !thin || r.1 != 0.55) {
                         for side in [-1.0f32, 0.0, 1.0] {
                             let q = p + across * side * half * (1.0 - g * 0.15) - Vec3::Y * side.abs() * half * droop;
                             let n = (Vec3::new(a.cos(), 0.75, a.sin()) + across * side * 0.6).normalize();
@@ -243,7 +246,7 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
                             ids.push(leaves.vertex(q, n, uv, Vec4::new(free * 0.7, shade + g * 0.45, phase, 1.0)));
                         }
                     }
-                    for j in 0..2 {
+                    for j in 0..ids.len() / 3 - 1 {
                         for i in 0..2 {
                             let q = j * 3 + i;
                             leaves.quad(ids[q], ids[q + 1], ids[q + 4], ids[q + 3]);
@@ -927,7 +930,7 @@ pub fn spawn(
     let tufts: Vec<usize> = (0..4)
         .map(|k| {
             let tuft = meshes.add(fern(300 + k, foliage_cell(Vec2::new(2.0, 0.0))).textured());
-            nursery.kit(Kit { details: vec![vec![(tuft, fronds.clone(), false)]], ends: vec![30.0], distant: vec![] })
+            nursery.kit(Kit { details: vec![vec![(tuft, fronds.clone(), false)]], ends: vec![30.0], distant: vec![], horizon: vec![] })
         })
         .collect();
     let mut ferns = 0;
@@ -995,7 +998,7 @@ pub fn spawn(
                     if !ring.is_empty() {
                         parts.push((meshes.add(ring.textured()), wreath.clone(), false));
                     }
-                    nursery.kit(Kit { details: vec![parts], ends: vec![42.0], distant: vec![] })
+                    nursery.kit(Kit { details: vec![parts], ends: vec![42.0], distant: vec![], horizon: vec![] })
                 })
                 .collect();
             (soil, kits)
@@ -1007,7 +1010,7 @@ pub fn spawn(
         let kits: Vec<usize> = (0..10)
             .map(|k| {
                 let shape = meshes.add(bed(2300 + k, warm_country).textured());
-                nursery.kit(Kit { details: vec![vec![(shape, flowers.clone(), false)]], ends: vec![62.0], distant: vec![] })
+                nursery.kit(Kit { details: vec![vec![(shape, flowers.clone(), false)]], ends: vec![62.0], distant: vec![], horizon: vec![] })
             })
             .collect();
         let whole = [(0.0, track.length)];
@@ -1038,7 +1041,7 @@ pub fn spawn(
             (0..6)
                 .map(|k| {
                     let shape = meshes.add(verge(2600 + k + soil as u32 * 20, soil).textured());
-                    nursery.kit(Kit { details: vec![vec![(shape, wreath.clone(), false)]], ends: vec![48.0], distant: vec![] })
+                    nursery.kit(Kit { details: vec![vec![(shape, wreath.clone(), false)]], ends: vec![48.0], distant: vec![], horizon: vec![] })
                 })
                 .collect::<Vec<usize>>()
         });
@@ -1167,20 +1170,22 @@ pub fn spawn(
         let variants: Vec<usize> = (0..sorts)
             .map(|k| {
                 let leaf = coats[k as usize % coats.len()].clone();
-                let mut distant = vec![];
+                let (mut distant, mut horizon) = (vec![], vec![]);
                 let details = (0..3)
                     .map(|d| {
                         let g = grow(species, 100 + k * 17 + species as u32 * 1000, d, winter);
                         let _ = g.height;
                         if d == 2 {
-                            crowns.push([(g.leaves.clone(), leaf.clone())]);
                             let g = grow(species, 100 + k * 17 + species as u32 * 1000, 3, winter);
                             distant = vec![(g.wood, wood.clone()), (g.leaves, leaf.clone())];
+                            let g = grow(species, 100 + k * 17 + species as u32 * 1000, 4, winter);
+                            crowns.push([(g.leaves.clone(), leaf.clone())]);
+                            horizon = vec![(g.wood, wood.clone()), (g.leaves, leaf.clone())];
                         }
                         vec![(meshes.add(g.wood.textured()), wood.clone(), !low), (meshes.add(g.leaves.textured()), leaf.clone(), true)]
                     })
                     .collect();
-                nursery.kit(Kit { details, ends: far.to_vec(), distant })
+                nursery.kit(Kit { details, ends: far.to_vec(), distant, horizon })
             })
             .collect();
         info!("{species:?}: {} triangles from afar", crowns.iter().map(|c| c[0].0.indices.len() / 3).sum::<usize>() / sorts as usize);
@@ -1217,13 +1222,13 @@ pub fn spawn(
                     continue;
                 }
                 planted += 1;
-                let size = far_rng.range(1.1, 1.9);
+                let size = far_rng.range(0.8, 1.35);
                 let at = Transform::from_xyz(x, h - 0.8, z).with_rotation(Quat::from_rotation_y(far_rng.f() * TAU)).with_scale(Vec3::splat(size));
                 hillsides.entry((Vec2::new(x, z) / 500.0).floor().as_ivec2()).or_default().push((at, planted % sorts as usize));
             }
             for (key, woods) in hillsides {
                 let centre = (key.as_vec2() + 0.5) * 500.0;
-                melt(commands, meshes, woods.iter().map(|(at, k)| (*at, crowns[*k].as_slice())), Vec3::new(centre.x, 0.0, centre.y), false);
+                melt(commands, meshes, woods.iter().map(|(at, k)| (*at, crowns[*k].as_slice())), Vec3::new(centre.x, 0.0, centre.y), false, None);
             }
         }
         settled.extend(places.iter().enumerate().map(|(i, p)| (p.at, variants[i % variants.len()])));
