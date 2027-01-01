@@ -259,13 +259,14 @@ impl Effects {
                     }
                 }
                 Event::Explosion { pos } => {
-                    self.burst(*pos, Vec3::Y * 2.0, 60, 9.0, Vec3::new(1.0, 0.42, 0.08) * 90_000.0, 0.05);
-                    for k in 0..34 {
+                    self.burst(*pos, Vec3::Y * 2.0, 34, 7.0, Vec3::new(1.0, 0.42, 0.08) * 80_000.0, 0.026);
+                    // Small dense balls that roll upwards, rather than one veil over the race
+                    for k in 0..20 {
                         let d = self.dir();
                         if k % 2 == 0 {
-                            self.spark(*pos + d * 0.5, d * 3.0 + Vec3::Y * 1.5, Vec3::new(1.0, 0.36, 0.06) * 22_000.0, 0.9, 0.35, 0.0);
+                            self.spark(*pos + d * 0.5, d * 3.0 + Vec3::Y * 1.5, Vec3::new(1.0, 0.36, 0.06) * 20_000.0, 0.5, 0.20, 0.0);
                         }
-                        self.smoke(*pos + d * 0.6, d * 3.4 + Vec3::Y * 2.2, Vec4::new(0.13, 0.125, 0.12, 0.60), 0.8, 1.15);
+                        self.smoke(*pos + d * 0.5 + Vec3::Y * 0.5, d * 1.9 + Vec3::Y * (2.4 + 2.6 * (k as f32 / 20.0)), Vec4::new(0.085, 0.08, 0.078, 0.92), 0.36, 0.80);
                     }
                 }
                 Event::ShieldBreak { kart } => self.burst(world.karts[*kart].body.pos + Vec3::Y * 0.7, world.karts[*kart].body.vel * 0.6, 30, 5.0, Vec3::new(0.25, 0.7, 1.0) * 60_000.0, 0.035),

@@ -94,7 +94,8 @@ fn mountains(p: vec3<f32>, n: vec3<f32>, distance: f32, broad: vec4<f32>) -> Dis
     var out: Distant;
     // Snow fills the gullies and rounds the spurs
     out.normal = normalize(n - vec3(dx, 0.0, dz) * mix(0.14, mix(0.33, 0.42, winter), force));
-    let slope = 1.0 - out.normal.y;
+    // The rock shows by the true steepness of the spurs, more than the light does: otherwise all is snow, as crumpled paper
+    let slope = 1.0 - normalize(n - vec3(dx, 0.0, dz) * mix(0.14, mix(0.62, 0.42, winter), force)).y;
     let patches = textureSampleLevel(noise_map, noise_sampler, p.xz / 640.0, level);
     let grain = textureSampleLevel(noise_map, noise_sampler, p.xz / 95.0, max(level - 1.0, 0.0));
     let height = p.y + (h - 40.0) * force;
@@ -122,7 +123,7 @@ fn mountains(p: vec3<f32>, n: vec3<f32>, distance: f32, broad: vec4<f32>) -> Dis
     // It melts on the spurs and stays in the gullies
     let hollow = (0.5 - h / 80.0) * force * 0.16 * (1.0 - winter);
     let hold = smoothstep(mix(0.165, 0.52, winter), mix(0.085, 0.41, winter), slope - hollow - smoothstep(660.0, 1250.0, line) * 0.13 + (grain.y - 0.5) * 0.16 + (beds.x - 0.5) * 0.12 + (crag - 0.5) * mix(0.95, 0.60, winter));
-    var snow = smoothstep(mix(790.0, 640.0, winter), mix(1130.0, 860.0, winter), line) * hold;
+    var snow = smoothstep(mix(960.0, 640.0, winter), mix(1380.0, 860.0, winter), line) * hold;
     // In winter it lies everywhere but on the walls, and powders the woods
     snow = max(snow, winter * smoothstep(0.50, 0.34, slope + (grain.y - 0.5) * 0.18 + (beds.x - 0.5) * 0.12) * mix(1.0, 0.34 + 0.3 * grain.z, wooded));
     color = mix(color, mix(vec3(0.66, 0.70, 0.77), vec3(0.80, 0.84, 0.90), winter), snow);

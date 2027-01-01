@@ -185,14 +185,14 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
             let side = Vec3::new(rng.centered(), 0.0, rng.centered()).normalize_or(Vec3::X) * height * rng.range(0.015, 0.06);
             let swing = Vec3::new(-side.z, 0.0, side.x) * 0.5;
             let stem = |f: f32| side * (f * PI * 0.75).sin() + swing * (f * TAU * 0.8).sin() * f + Vec3::Y * height * 0.97 * f;
-            trunk(&mut wood, &(0..=7).map(|k| stem(k as f32 / 7.0)).collect::<Vec<_>>(), r, r * 0.12, 0.9, &roots, sides, seed as i32);
+            trunk(&mut wood, &(0..=7).map(|k| stem(k as f32 / 7.0 * 0.90)).collect::<Vec<_>>(), r, r * 0.10, 0.9, &roots, sides, seed as i32);
             // One side has less light than the other
             let (poor, loss) = (rng.f() * TAU, rng.range(0.1, 0.34));
             let whorls = [24, 17, 12][detail];
             for w in 0..whorls {
                 let f = w as f32 / whorls as f32;
                 let y = height * (0.09 + 0.88 * f.powf(0.92));
-                let reach = height * 0.25 * (1.0 - f).powf(0.8) + 0.3;
+                let reach = height * 0.25 * (1.0 - f).powf(0.8) + 0.48;
                 let count = ([9, 7, 5][detail] as f32 * (1.0 - f * 0.45)) as usize;
                 let turn = rng.f() * TAU;
                 for k in 0..count {
@@ -591,7 +591,7 @@ pub fn plan(race: &Race, site: &super::site::Site, sight: &super::sight::Sight) 
             }
             let w = wooded(track, &passages, seed, x, z);
             // Old oaks along the road, unless it is high in the mountains
-            let kind = fbm(x / 70.0, z / 70.0, seed + 43, 2) + h * 0.012 + if winter { 0.30 } else { 0.0 } - if mountain { 0.0 } else { 0.35 * through(track, &passages, x, z) };
+            let kind = fbm(x / 70.0, z / 70.0, seed + 43, 2) + h * 0.012 + if winter { 0.55 } else { 0.0 } - if mountain { 0.0 } else { 0.35 * through(track, &passages, x, z) };
             let chance = match species {
                 Species::Fir => w * smoothstep(-0.2, 0.3, kind),
                 Species::Oak => 0.04 + w * 0.9 * smoothstep(0.3, -0.2, kind),
@@ -634,8 +634,7 @@ pub fn plan(race: &Race, site: &super::site::Site, sight: &super::sight::Sight) 
         // Under the snow firs loaded to the ground replace most of the bare oaks
         let share = match (winter, species) {
             (false, Species::Oak) => 0..3,
-            (true, Species::Oak) => 0..1,
-            (true, Species::Fir) => 1..3,
+            (true, Species::Fir) => 0..3,
             _ => 0..0,
         };
         if !share.is_empty() {
@@ -1104,7 +1103,7 @@ pub fn spawn(
             continue;
         }
         // Cold bark, in the light of the snow
-        let bark_tint = if winter { bark_tint * Vec3::new(0.58, 0.62, 0.72) } else { bark_tint };
+        let bark_tint = if winter { bark_tint * if species == Species::Fir { Vec3::new(0.95, 1.02, 1.16) } else { Vec3::new(0.58, 0.62, 0.72) } } else { bark_tint };
         // In autumn no two trees have the same colour: gold, orange, red, and some still green
         let shades: &[Vec3] = if country == super::season::Country::Autumn && matches!(species, Species::Oak | Species::Birch | Species::Bush) {
             &[Vec3::new(1.55, 1.75, 1.10), Vec3::new(1.45, 1.30, 0.90), Vec3::new(1.35, 2.10, 1.0), Vec3::new(1.60, 1.10, 1.0)]
@@ -1365,7 +1364,7 @@ fn land_maps(track: &Track, terrain: &Terrain, site: &super::site::Site, canopy:
                     let bank = terrain.ground(track, x, z) - h;
                     // Weeds push through the gravel of the verge, in patches, thicker away from the kerb
                     if bank > -0.12 && !track.in_tunnel(t) {
-                        let weeds = (0.30 + 0.70 * smoothstep(-0.10, 0.16, fbm(x / 2.6, z / 2.6, terrain.seed + 77, 2))) * smoothstep(0.40, SHOULDER_WIDTH * 0.85, edge);
+                        let weeds = (0.30 + 0.70 * smoothstep(-0.10, 0.16, fbm(x / 2.6, z / 2.6, terrain.seed + 77, 2))) * smoothstep(0.30, SHOULDER_WIDTH * 0.60, edge);
                         density = density.max(weeds);
                     }
                     lift = (bank / 16.0).clamp(0.0, 1.0);

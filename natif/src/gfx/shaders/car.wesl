@@ -145,7 +145,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var grain_ = 1.0;
     if place_.y > -5.0 {
         let dent = textureSampleLevel(noise_map, noise_sampler, place_ * 0.55 + n.xz * 0.13, 1.0);
-        sheet = normalize(n + (dent.xyz - 0.5) * vec3(0.34, 0.60, 0.34));
+        sheet = normalize(n + (dent.xyz - 0.5) * vec3(0.34, 0.60, 0.34) * select(0.55, 0.22, settings.options.x < 0.5));
         let brushed = textureSampleLevel(noise_map, noise_sampler, vec2(place_.x * 0.6 + p.x * 0.02, place_.y * 9.0), 1.0).y;
         grain_ = 0.80 + 0.40 * brushed;
     }
@@ -187,9 +187,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Rough enough for the reflections of the screen to leave it alone: they would tear on its edges
         pbr_input.material.perceptual_roughness = mix(0.74, 0.56, clean);
         pbr_input.material.reflectance = vec3(0.12);
-        let flakes = rich * (world(normalize(mix(r, n, 0.35)), p, 1.0) * 0.16 + ceiling * show.x * 0.24 + strip * show.y * 0.30) * clean;
+        // White lacquer is no metal: it takes its light from the day, and only its highlights from the studio
+        let pale = smoothstep(0.35, 0.70, min(tint.r, min(tint.g, tint.b)));
+        pbr_input.material.base_color *= vec4(vec3(1.0 + 0.16 * pale), 1.0);
+        let flakes = mix(1.0, 0.34, pale) * rich * (world(normalize(mix(r, n, 0.35)), p, 1.0) * 0.16 + ceiling * show.x * 0.24 + strip * show.y * 0.30) * clean;
         // The lacquer is a clean mirror laid over the pigment: the line of the trees and the clouds run along it
-        let coat = (world(r, p, 0.17) * (0.105 + 0.74 * pow(slant, 3.2)) * mix(0.12, 1.0, clean) + strip * show.y * show.y * 0.19 * clean + spark * 0.30 * clean) * (1.0 - grime * 1.6);
+        let coat = (world(r, p, 0.10) * (0.105 + 0.74 * pow(slant, 3.2)) * mix(0.12, 1.0, clean) + strip * show.y * show.y * 0.19 * clean + spark * 0.30 * clean) * (1.0 - grime * 1.6);
         glow = ((flakes + coat) * (1.0 + edge * 0.7) + rich * (lift + wash) + rim) * (1.0 - powder) * (1.0 - gap * 0.9);
         pbr_input.material.base_color *= vec4(vec3(1.0 - gap * 0.88), 1.0);
     } else if settings.options.x < 1.5 {
@@ -205,7 +208,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         var metal = (plain * 0.80 + bands * 0.52) * grain_;
         // Polished steel is made of blacks as much as of whites: without them it is grey plastic
         let level = dot(metal, vec3(0.30, 0.59, 0.11)) / max(dot(ceiling, vec3(0.30, 0.59, 0.11)), 0.001);
-        metal *= mix(0.13, 1.34, smoothstep(0.22, 0.92, level));
+        metal *= mix(0.22, 1.28, smoothstep(0.16, 1.0, level));
         // Oil and burnt dust stay in the hollows and low down on the engine
         if place_.y > -5.0 {
             let soot = textureSampleLevel(noise_map, noise_sampler, place_ * vec2(1.9, 1.5) + n.xy * 0.23, 0.5);

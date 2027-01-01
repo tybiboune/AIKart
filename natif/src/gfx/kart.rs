@@ -995,21 +995,21 @@ pub(crate) struct Shade(usize);
 fn shade(model: &Model) -> Shape {
     let reach = model.wheels.iter().fold(Vec2::ZERO, |r, w| r.max(Vec2::new(w.at.x.abs() + w.width * 0.5, w.at.z.abs() + w.radius * 0.5)));
     let (cols, rows) = (26usize, 36usize);
-    let size = reach + Vec2::splat(0.55);
+    let size = reach + Vec2::splat(0.95);
     let mut s = Shape::default();
     for j in 0..=rows {
         for i in 0..=cols {
             let p = Vec2::new(i as f32 / cols as f32 * 2.0 - 1.0, j as f32 / rows as f32 * 2.0 - 1.0) * size;
-            // Under the floor, soft towards the outside
-            let out = (p.abs() - reach * Vec2::new(0.8, 0.86)).max(Vec2::ZERO).length();
-            let floor = 0.72 * smoothstep(0.66, 0.0, out);
+            // Under the floor, soft towards the outside: it must reach past the bumper, where the camera sees it
+            let out = (p.abs() - reach * Vec2::new(0.92, 0.97)).max(Vec2::ZERO).length();
+            let floor = 0.80 * smoothstep(0.84, 0.0, out);
             // Where the tyres touch, almost black
             let touch = model.wheels.iter().fold(0.0f32, |a, w| {
                 let d = (p - w.at.xz()).abs() - Vec2::new(w.width * 0.42, 0.10);
-                a.max(smoothstep(0.26, -0.02, d.max(Vec2::ZERO).length()))
+                a.max(smoothstep(0.34, -0.02, d.max(Vec2::ZERO).length()))
             });
             let edge = smoothstep(1.0, 0.8, (p / size).abs().max_element());
-            s.vertex(v(p.x, 0.0, p.y), Vec3::Y, Vec2::ZERO, Vec4::new(0.0, 0.0, 0.0, floor.max(touch * 0.92) * edge));
+            s.vertex(v(p.x, 0.0, p.y), Vec3::Y, Vec2::ZERO, Vec4::new(0.0, 0.0, 0.0, floor.max(touch * 0.94) * edge));
         }
     }
     let row = cols as u32 + 1;
@@ -1060,7 +1060,7 @@ pub fn cast(race: Option<Res<Race>>, roots: Query<(&KartRoot, &Transform, &Visib
         let ahead = (root.rotation * Vec3::Z).with_y(0.0).normalize_or(Vec3::Z);
         let up = if b.airborne { track.frame(b.t).tangent.cross(track.frame(b.t).left).normalize_or(Vec3::Y) } else { b.normal };
         let up = if up.y < 0.0 { -up } else { up };
-        *at = Transform::from_translation(pos.with_y(ground) + up * 0.022).looking_to(-(ahead - up * ahead.dot(up)), up).with_scale(Vec3::splat(1.0 + height * 0.12));
+        *at = Transform::from_translation(pos.with_y(ground) + up * 0.055).looking_to(-(ahead - up * ahead.dot(up)), up).with_scale(Vec3::splat(1.0 + height * 0.12));
         visible.set_if_neq(if b.falling || height > 2.2 || *shown == Visibility::Hidden { Visibility::Hidden } else { Visibility::Inherited });
     }
 }

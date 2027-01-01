@@ -796,6 +796,10 @@ pub fn pavement(track: &Track) -> Vec<Shape> {
             // At both ends of the street the pavement comes down to the verge in a slope of trodden gravel
             let gravel = hex(0xa08c70, GRAVEL);
             for (t, dir) in [(street.start, -1.0f32), (street.start + street.len, 1.0)] {
+                // where there is a pavement to come down from
+                if !track.on_street(wrap(t - dir * 1.5 / track.length)) {
+                    continue;
+                }
                 let edge = PAVEMENT + SETBACK + 0.45;
                 let point = |f: f32, x: f32| {
                     let low = -0.07 - 0.62 * x - 0.5 * smoothstep(0.7, 1.0, f);

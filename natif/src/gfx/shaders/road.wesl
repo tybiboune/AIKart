@@ -300,6 +300,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.reflectance *= 1.0 - 0.40 * film * (1.0 - climate.wind.w) * saturate(dot(normalize(view.world_position - p), vec3(0.0, 1.0, 0.0)) * 3.0);
     // and by night the even light of the engine's sky would make it a white stain
     pbr_input.material.reflectance *= 1.0 - 0.86 * film * climate.wind.w;
+    // nor may the moon be the only light in the water: the shadow of a kart would be a black hole in it
+    pbr_input.material.reflectance *= 1.0 - 0.62 * wet * climate.wind.w;
     pbr_input.material.emissive = vec4((color * ao * 84.0 + 0.30) * settings.bounce.rgb * deep * view.exposure, 0.0);
     pbr_input.N = normalize(mix(vec3(n.x + tn.x, n.y * tn.z, n.z + tn.y), crystal.xyz, crystal.w));
 
@@ -325,7 +327,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             sum += glint(p, ground, eye, r, settings.glints[i * 2], light.rgb);
         }
         // The night sky, deep blue, in what lies flat
-        let sky = vec3(0.10, 0.20, 0.62) * climate.wind.w * (0.02 + 0.98 * pow(1.0 - saturate(dot(ground, eye)), 5.0)) * mix(0.06, 0.62, max(film * 0.75, patches * 0.6)) * 2.4;
+        let sky = vec3(0.10, 0.20, 0.62) * climate.wind.w * (0.16 + 0.84 * pow(1.0 - saturate(dot(ground, eye)), 4.0)) * mix(0.16, 0.62, max(film * 0.75, patches * 0.6)) * 2.4;
         // Bright enough to glow, never enough to burn a hole in the picture
         // and what is brightest goes pale rather than turning into a flat patch of orange
         let most = max(sum.r, max(sum.g, sum.b));
@@ -355,7 +357,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let seen = mix(low_, above, open);
             let facing = 1.0 - saturate(dot(wavy, eye));
             // The film keeps some of the sky right up to the wheels
-            let mirror = 0.085 + 0.915 * facing * facing * facing * facing;
+            let mirror = 0.135 + 0.865 * facing * facing * facing * sqrt(facing);
             let flood = mix(0.46 + patches * 0.44, 1.05, film) * (1.0 - on_kerb * 0.7) * (1.0 - paint * wear * 0.5);
             let grey = 2100.0 * pow(max(climate.sun.y, 0.02), 0.7);
             pbr_input.material.emissive += vec4(seen * grey * mirror * flood * shine * gloom * (1.0 - deep) * view.exposure, 0.0);

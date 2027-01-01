@@ -51,6 +51,17 @@ fn crisp(uv: vec2<f32>) -> vec3<f32> {
     let strength = 0.30 * (1.0 - smoothstep(vec3(0.35), vec3(0.85), range));
     return clamp(c + (c - (a + b + d + e) * 0.25) * strength * 2.0, low * 0.92, high * 1.08);
 }
+/// What a drop shows: the scene through thick water, never sharper than the picture itself
+fn watery(uv: vec2<f32>, reach: f32) -> vec3<f32> {
+    let aspect = vec2<f32>(textureDimensions(screen));
+    let s = vec2(reach * aspect.y / aspect.x, reach);
+    var sum = scene(uv) * 2.0;
+    for (var k = 0; k < 8; k++) {
+        let a = f32(k) * 0.785 + 0.2;
+        sum += min(scene(uv + vec2(cos(a), sin(a)) * s * select(1.0, 0.55, k % 2 == 0)), vec3(1.6));
+    }
+    return sum * 0.1;
+}
 fn wander(y: f32, seed: f32) -> f32 {
     return 0.006 * sin(y * 23.0 + seed * 40.0) + 0.0032 * sin(y * 57.0 + seed * 91.0);
 }
@@ -108,7 +119,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let turn = hash22(cell + floor(cycle) * 3.1 + 11.0);
         let f = fract(cycle);
         if hash21(cell * 1.7 + floor(cycle)) > beads * middle * middle * middle * 0.022 { continue; }
-        let radius = (0.10 + 0.24 * turn.x * turn.x) * smoothstep(0.0, 0.03, f) * (1.0 - f * f);
+        let radius = (0.15 + 0.19 * turn.x * turn.x) * smoothstep(0.0, 0.03, f) * (1.0 - f * f);
         let q = (fract(g) - 0.5 - (turn - 0.5) * 0.5) / max(radius, 0.001);
         let l = length(q * vec2(1.0, 0.9 + own.x * 0.2));
         if l < 1.0 { cap = vec4(q, smoothstep(1.0, 0.8, l), radius / (24.0 + f32(k) * 19.0)); }
@@ -131,7 +142,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             if abs(u) < 1.0 {
                 let film = (1.0 - u * u) * smoothstep(0.0, 0.25, along) * d.w;
                 // The film bends the view on its two edges and shines a little on one of them
-                slide.x += u * abs(u) * film * r * 3.4;
+                slide.x += u * (1.0 - u * u) * film * r * 1.1;
                 slide.y -= film * r * 0.35;
                 sheen += film * smoothstep(0.35, 0.95, -u) * 0.16;
                 wiped = max(wiped, film);
@@ -139,9 +150,9 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             let step = r * 1.9;
             let row = floor(p.y / step);
             let h = hash22(vec2(row, t.y * 917.0));
-            if h.x < 0.8 {
+            if h.x < 0.45 && r > 0.008 {
                 let at = (row + 0.3 + h.y * 0.4) * step;
-                let radius = r * (0.16 + 0.26 * h.y) * smoothstep(0.0, 0.3, along) * d.w;
+                let radius = r * (0.26 + 0.18 * h.y) * smoothstep(0.0, 0.3, along) * d.w;
                 let q = (p - vec2(d.x + t.w * at + wander(at, t.y) + (h.x - 0.31) * r * 0.5, at)) / max(radius, 0.0001);
                 let l = length(q);
                 if l < 1.0 { cap = vec4(q, smoothstep(1.0, 0.55, l), radius); }
@@ -200,10 +211,10 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         // A drop is a tiny fish-eye: it shows the whole scene upside down
         let q = cap.xy;
         let l = min(length(q), 1.0);
-        let bend = -q * (cap.w + 0.05 + 0.16 * l * l);
-        var inside = scene(uv + vec2(bend.x / aspect, bend.y));
-        inside = mix(inside, scene(uv + vec2(bend.x / aspect, bend.y) * 1.25), 0.4);
-        inside = mix(inside, color, 0.35) * (1.0 + 0.10 * smoothstep(0.45, 0.95, l));
+        let bend = -q * (cap.w + 0.03 + 0.03 * l * l);
+        var inside = watery(uv + vec2(bend.x / aspect, bend.y), 0.010);
+        // Dark along its upper edge, bright along the lower one
+        inside *= 1.0 + smoothstep(0.35, 1.0, l) * (q.y * 0.42 - 0.10);
         let glint = smoothstep(0.24, 0.06, length(q - vec2(-0.34, -0.42))) + 0.35 * smoothstep(0.55, 0.95, l) * smoothstep(0.1, 0.9, q.y);
         inside += above * glint * 0.55;
         // Melted flakes leave thin water, that hardly shows on a white scene

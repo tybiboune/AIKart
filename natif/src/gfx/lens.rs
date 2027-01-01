@@ -132,20 +132,20 @@ impl Glass {
             across = aspect * if rng.chance(0.5) { rng.range(0.0, 0.2) } else { rng.range(0.8, 1.0) };
         }
         // The rain runs down the sides: the road ahead stays in clear view
-        if !flake && rng.chance(0.95) {
-            let side = 0.17 * rng.f().powf(1.4);
+        if !flake {
+            let side = 0.13 * rng.f().powf(1.4);
             across = aspect * if rng.chance(0.5) { side } else { 1.0 - side };
         }
         let seed = rng.f();
         // The wind of the race pushes the water away from the middle
         let slant = (across / aspect - 0.5) * 0.55 * pace.min(1.2) + rng.centered() * 0.1;
-        let radius = if flake { rng.range(0.012, 0.026) } else { 0.0042 + rng.f().powi(2) * 0.0165 };
+        let radius = if flake { rng.range(0.012, 0.026) } else { 0.0062 + rng.f().powi(2) * 0.0125 };
         let x = across - slant * y - wander(y, seed);
         self.drops.push(Drop { x, y, radius, speed: 0.0, top: y, seed, slant, age: 0.0, hold: rng.range(0.7, 2.2), melt: if flake { 0.0 } else { 1.0 }, trail: 0.0 });
     }
 
     fn step(&mut self, dt: f32, rain: f32, snow: f32, pace: f32, aspect: f32) {
-        self.owed += Vec2::new(rain * (4.0 + pace * 4.0), snow * (1.6 + pace * 1.8)) * dt;
+        self.owed += Vec2::new(rain * (1.5 + pace * 1.5), snow * (1.6 + pace * 1.8)) * dt;
         while self.owed.x >= 1.0 {
             self.owed.x -= 1.0;
             if self.drops.len() < DROPS {

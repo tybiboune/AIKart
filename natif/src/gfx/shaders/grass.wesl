@@ -102,6 +102,8 @@ fn grow(origin: vec3<f32>, local: vec2<f32>, uv: vec2<f32>, random: vec4<f32>, t
     let wave = smoothstep(0.35, 0.75, gust);
     let shiver = sin(time * (3.5 + random.z * 3.0) + random.x * 40.0) * 0.06;
     var lean = facing * (0.25 + random.x * 0.5) + along * (0.12 + wave * 0.75) * min(force, 2.6) + facing.yx * shiver * force;
+    // A flower stands straighter than the blades around it
+    lean *= 1.0 - 0.55 * flower;
 
     // Pressed down and blown aside by the karts
     for (var k = 0; k < 8; k++) {
@@ -133,8 +135,9 @@ fn grow(origin: vec3<f32>, local: vec2<f32>, uv: vec2<f32>, random: vec4<f32>, t
     // Seed heads on the tall ones
     tint = mix(tint, vec3(0.36, 0.28, 0.13), smoothstep(0.75, 1.0, t) * tall * step(0.5, random.y) * 0.75);
     // The foot is dark where the grass is thick, not where a few blades stand in the gravel
-    tint *= mix(mix(0.78, 0.30, smoothstep(0.35, 0.90, growth.r)), 1.18, t) * mix(0.80, 1.16, tuft.z);
-    tint = mix(tint, bloom.rgb, flower * smoothstep(0.62, 0.72, t));
+    tint *= mix(mix(0.80, 0.44, smoothstep(0.35, 0.90, growth.r)), 1.18, t) * mix(0.80, 1.16, tuft.z);
+    
+    tint = mix(tint, bloom.rgb * 0.72, flower * smoothstep(0.62, 0.72, t));
     tint = mix(tint, vec3(0.75, 0.79, 0.85), settings.climate.ground.y * smoothstep(0.3, 0.9, t) * 0.85);
     out.tint = tint;
     return out;
@@ -190,7 +193,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.perceptual_roughness = mix(0.62, 0.36, wet);
     pbr_input.material.reflectance = vec3(0.2);
     pbr_input.material.flags = pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE | pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
-    pbr_input.diffuse_occlusion = vec3(mix(0.35, 1.0, smoothstep(0.0, 0.7, in.color.a)));
+    pbr_input.diffuse_occlusion = vec3(mix(0.52, 1.0, smoothstep(0.0, 0.7, in.color.a)));
     pbr_input.specular_occlusion = smoothstep(0.1, 0.9, in.color.a);
 @if(PREPASS_PIPELINE)
     return deferred_output(in, pbr_input);

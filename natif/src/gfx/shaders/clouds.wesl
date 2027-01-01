@@ -48,18 +48,18 @@ fn cumulus(q: vec3<f32>, height: f32, detailed: bool) -> f32 {
     let heads = textureSampleLevel(shape_map, shape_sampler, r / 3900.0, 0.0).r;
     // The flanks swell and draw back as they rise: no wall stands straight above its footprint
     let foot_at = q.xz + (heads - 0.42) * vec2(1500.0, -1200.0) * smoothstep(0.05, 0.45, height);
-    let cell = textureSampleLevel(shape_map, shape_sampler, vec3(foot_at.x / 13500.0, 0.37, foot_at.y / 10000.0), 0.0).r;
-    let least = mix(0.62, 0.27, bank) - (settings.layer.x - 0.4) * 0.45;
+    let cell = textureSampleLevel(shape_map, shape_sampler, vec3(foot_at.x / 10500.0, 0.37, foot_at.y / 8000.0), 0.0).r;
+    let least = mix(0.64, 0.33, bank) - (settings.layer.x - 0.4) * 0.45;
     let foot = saturate((cell - least) / 0.34);
     if foot <= 0.0 { return 0.0; }
     // A dome over its footprint: a narrow foot cannot carry a tower
     // Its edge comes down to the floor: cut off at half height, it would stand there like a wall
-    let crest = pow(saturate((foot - 0.30) / 0.70), 0.62) * mix(0.24, 0.92, bank * bank) + 0.03;
+    let crest = pow(saturate((foot - 0.30) / 0.70), 0.62) * mix(0.20, 0.66, bank * bank) + 0.03;
     if height > crest + 0.22 { return 0.0; }
     let knobs = textureSampleLevel(shape_map, shape_sampler, r.zxy / 1500.0, 0.0).r;
     var e = min(foot * 2.4, (crest - height) * 4.6) + (heads - 0.42) * 0.95 + (knobs - 0.42) * 0.90;
     // Crumbs of cloud are smaller than the stride of the ray and would only sparkle
-    e -= 2.1 * smoothstep(0.60, 0.24, foot) + 0.9 * smoothstep(0.62, 0.25, foot) * smoothstep(0.10, 0.45, height);
+    e -= 2.7 * smoothstep(0.66, 0.28, foot) + 0.9 * smoothstep(0.62, 0.25, foot) * smoothstep(0.10, 0.45, height);
     if e <= 0.0 { return 0.0; }
     if detailed {
         let f = textureSampleLevel(detail_map, shape_sampler, q / 1050.0 + vec3(0.0, globals.time * 0.003, 0.0), 0.0).r;
@@ -67,11 +67,11 @@ fn cumulus(q: vec3<f32>, height: f32, detailed: bool) -> f32 {
         let h = textureSampleLevel(detail_map, shape_sampler, q.zxy / 115.0, 0.0).r;
         // Seen from below the edges are frayed: shreds hang there, the floor is never a clean cut
         let under = smoothstep(0.30, 0.02, height);
-        e -= ((1.0 - f) * (0.90 + under * 0.62) + (1.0 - g) * (0.64 + under * 0.30) + (1.0 - h) * 0.36) * (1.0 - saturate(e * 0.8) * mix(0.82, 0.60, under));
+        e -= ((1.0 - f) * (1.02 + under * 0.50) + (1.0 - g) * (0.84 + under * 0.20) + (1.0 - h) * 0.42) * (1.0 - saturate(e * 0.52) * mix(0.86, 0.66, under));
         e *= smoothstep(0.0, 0.05, height - (1.0 - f) * 0.07);
         // Thin at its edge, where the sky shows through: a cloud as dense there as in its heart looks like plaster
         let body = smoothstep(0.0, mix(1.30, 1.50, under), e);
-        return body * sqrt(body) * settings.layer.y * 1.45;
+        return body * sqrt(body) * settings.layer.y * 0.95;
     }
     // The floor is level: the air condenses at one height
     e *= smoothstep(0.0, 0.045, height);
