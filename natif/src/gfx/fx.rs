@@ -365,21 +365,28 @@ impl Effects {
                     let contact = contact - b.vel * dt * (round as f32 + self.rng.f()) / rounds;
                     // Mist and powder leave by the outer side of the tyre: before it, they would rub it out
                     let beside = contact + left * s * 0.46 + back * 0.55;
-                    if grounded && b.slide > 0.35 && !b.off_road && wet < 0.4 && self.rng.chance(0.4 + b.slide * 0.6) {
+                    if grounded && b.slide > 0.35 && !b.off_road && wet < 0.4 && snow < 0.3 && self.rng.chance(0.4 + b.slide * 0.6) {
                         self.smoke(contact + up * 0.16 + back * 0.55, b.vel * 0.3 + up * 0.5 + left * s * 0.5, Vec4::new(0.74, 0.74, 0.76, 0.03 + b.slide * 0.09), 0.30, 0.85);
                     }
                     if grounded && b.off_road && self.rng.chance(pace * 0.8) {
-                        let dust = if snow > 0.3 { Vec4::new(0.85, 0.88, 0.94, 0.4) } else { Vec4::new(0.36, 0.29, 0.19, 0.34 * (1.0 - wet * 0.8)) };
+                        let dust = if snow > 0.3 { Vec4::new(1.84, 1.90, 2.0, 0.34) } else { Vec4::new(0.36, 0.29, 0.19, 0.34 * (1.0 - wet * 0.8)) };
                         self.smoke(contact + up * 0.15 + back * 0.55, b.vel * 0.3 + up * 1.0, dust, 0.42, 1.25);
                     }
                     // Powder thrown up by the wheels, and the grains that fall back
-                    if grounded && snow > 0.3 && !sheltered && self.rng.chance(pace * (0.55 + b.slide * 0.6)) {
+                    if grounded && snow > 0.3 && !sheltered && self.rng.chance((pace * (1.0 + b.slide * 0.6)).min(1.0)) {
                         let thrown = b.vel * 0.45 + up * (1.2 + pace * 2.3) + left * s * (0.7 + b.slide * 1.4);
-                        self.smoke(beside + up * 0.08, thrown + left * s * 1.3, Vec4::new(0.92, 0.95, 1.0, 0.42 + 0.40 * pace + b.slide * 0.12), 0.30 + 0.34 * pace, 1.35);
-                        for _ in 0..15 {
+                        self.smoke(beside + up * 0.08, thrown + left * s * 1.3, Vec4::new(1.84, 1.90, 2.0, 0.22 + 0.22 * pace + b.slide * 0.12), 0.26 + 0.30 * pace, 1.2);
+                        // Torn sheets of powder, drawn, that give the plume its body right behind the tyre
+                        let force = (0.45 + 0.55 * pace + b.slide * 0.3).min(1.3);
+                        for _ in 0..2 {
+                            let cell = *self.rng.pick(&[2usize, 7, 9, 11, 12, 1, 15]);
+                            let (seed, k, carried) = (self.rng.f(), self.rng.range(0.7, 1.3), self.rng.range(0.66, 0.88));
+                            self.emit(Puff { pos: beside + up * (0.05 + 0.12 * k), vel: b.vel * carried + up * (1.5 + 2.0 * k) * force + left * s * (0.7 + 1.5 * k), color: Vec4::new(1.86, 1.92, 2.0, 0.88 * force.min(1.0)), size: 0.20 + 0.20 * k * force, grow: 1.7, age: 0.0, life: 0.38 + 0.20 * k, gravity: 6.5, drag: 0.9, seed: 2.0 + cell as f32 + seed * 0.98, glow: false, stretch: 0.0 });
+                        }
+                        for _ in 0..18 {
                             let d = self.dir();
                             let (seed, k, carried) = (self.rng.f(), self.rng.range(0.6, 1.4), self.rng.range(0.40, 0.85));
-                            self.emit(Puff { pos: contact + up * 0.06 + d * 0.10, vel: b.vel * carried + up * (1.4 + 1.8 * k) * pace.max(0.3) + left * s * (0.8 * k) + d * 0.9, color: Vec4::new(0.90, 0.93, 0.98, 0.95), size: 0.012 + 0.026 * k * seed * seed, grow: 0.0, age: 0.0, life: 0.55 * k, gravity: 9.0, drag: 0.4, seed, glow: false, stretch: 0.016 });
+                            self.emit(Puff { pos: contact + up * 0.06 + d * 0.10, vel: b.vel * carried + up * (1.4 + 1.8 * k) * pace.max(0.3) + left * s * (0.8 * k) + d * 0.9, color: Vec4::new(1.88, 1.92, 2.0, 0.95), size: 0.014 + 0.030 * k * seed * seed, grow: 0.0, age: 0.0, life: 0.55 * k, gravity: 9.0, drag: 0.4, seed, glow: false, stretch: 0.016 });
                         }
                     }
                     if grounded && (wet > 0.25 || b.puddle > 0.2) && drops > 0 && self.rng.chance(pace * (0.35 + wet * 0.4 + b.puddle)) {

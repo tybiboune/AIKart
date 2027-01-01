@@ -471,8 +471,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Waves left by the wind
         crystal = glitter(p, normalize(n + vec3(gusts.x - 0.5, 0.0, gusts.y - 0.5) * 0.35), distance);
         crystal.w *= snow;
-        bend = vec3(gusts.x - 0.5, 0.0, gusts.y - 0.5) * 0.42 * snow * smoothstep(0.6, 0.9, n.y);
-        albedo = mix(albedo, s.color.rgb * mix(vec3(0.70, 0.78, 0.90), vec3(0.98), smoothstep(0.30, 0.62, gusts.x * 0.7 + fine.y * 0.3)), snow);
+        // Long drifts first, then the low ridges the wind has combed across them
+        let drifts = textureSample(noise_map, noise_sampler, (p.xz * mat2x2(0.76, -0.64, 0.64, 0.76)) / vec2(9.5, 3.4) + 0.19);
+        bend = (vec3(gusts.x - 0.5, 0.0, gusts.y - 0.5) * 0.62 + vec3(drifts.x - 0.5, 0.0, drifts.y - 0.5) * 0.50 * smoothstep(90.0, 30.0, distance)) * snow * smoothstep(0.6, 0.9, n.y);
+        albedo = mix(albedo, s.color.rgb * mix(vec3(0.62, 0.73, 0.90), vec3(0.98), smoothstep(0.30, 0.62, gusts.x * 0.5 + drifts.x * 0.35 + fine.y * 0.15)), snow);
         rough = mix(rough, s.surface.b, snow);
         ao = mix(ao, s.surface.a, snow);
         tn = normalize(mix(tn, tangent_normal(s.surface), snow));

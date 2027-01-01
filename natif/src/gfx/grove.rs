@@ -70,8 +70,10 @@ pub fn trunk(out: &mut Shape, path: &[Vec3], r0: f32, r1: f32, flare: f32, roots
                 .map(|k| {
                     let a = k as f32 / sides as f32 * TAU;
                     let lobe = roots.iter().map(|b| (a - b).cos().max(0.0).powi(7)).fold(0.0, f32::max);
-                    let knot = fbm(a.cos() * 1.4 + y * 0.45, a.sin() * 1.4, seed, 3) * 0.16;
-                    let r = r0.lerp(r1, f.powf(0.85)) * (1.0 + knot) + r0 * open * (0.22 + 0.95 * lobe);
+                    let knot = fbm(a.cos() * 1.4 + y * 0.45, a.sin() * 1.4, seed, 3) * 0.24;
+                    // Each root goes on up the trunk as a rib that melts away under the crown
+                    let rib = (lobe - 0.35) * 0.16 * (1.0 - f).powi(2);
+                    let r = r0.lerp(r1, f.powf(0.85)) * (1.0 + knot + rib) + r0 * open * (0.22 + 1.05 * lobe);
                     centre(y) + Vec3::new(a.cos(), 0.0, a.sin()) * r
                 })
                 .collect()
@@ -101,16 +103,16 @@ pub fn limb(out: &mut Shape, path: &[Vec3], r0: f32, r1: f32, sides: usize, free
 
 /// Roots that run over the ground before they dive into it
 pub fn root(out: &mut Shape, a: f32, r: f32, rng: &mut Rng) {
-    let long = r * rng.range(3.6, 5.6);
-    let bend = rng.centered() * 0.9;
-    let path: Vec<Vec3> = [(0.8f32, 0.95f32, 0.0f32), (1.6, 0.36, 0.25), (2.5, 0.0, 0.6), (long / r, -1.1, 1.0)]
+    let long = r * rng.range(4.2, 6.4);
+    let bend = rng.centered() * 1.5;
+    let path: Vec<Vec3> = [(0.7f32, 1.15f32, 0.0f32), (1.4, 0.52, 0.2), (2.2, 0.20, 0.45), (3.1, 0.02, 0.5), (long / r, -1.2, 1.0)]
         .iter()
         .map(|&(d, y, f)| {
             let b = a + bend * f * 0.5;
             Vec3::new(b.cos() * d * r, y * r - if f == 1.0 { 0.35 } else { 0.0 }, b.sin() * d * r)
         })
         .collect();
-    limb(out, &path, r * 0.44, r * 0.12, 6, (0.0, 0.0), 0.9);
+    limb(out, &flowing(&path, 2), r * 0.42, r * 0.10, 7, (0.0, 0.0), 0.9);
 }
 
 pub struct Bough {
@@ -118,51 +120,97 @@ pub struct Bough {
     pub r: (f32, f32),
     pub level: usize,
 }
-/// The wood of a crown, and where its leaves grow: (place, direction)
+/// The wood of a crown
 #[derive(Default)]
 pub struct Crown {
     pub boughs: Vec<Bough>,
-    pub sprays: Vec<(Vec3, Vec3)>,
 }
 
-/// A bough that twists as it grows, forks, and ends in leaves
-pub fn fork(crown: &mut Crown, from: Vec3, dir: Vec3, length: f32, r: f32, level: usize, rng: &mut Rng) {
-    const STEPS: usize = 4;
-    let mut path = vec![from];
-    let mut d = dir.normalize_or(Vec3::Y);
-    let twist = [0.30, 0.42, 0.5][level.min(2)];
-    let mut bends = vec![d];
-    for _ in 0..STEPS {
-        let last = path[path.len() - 1];
-        path.push(last + d * length / STEPS as f32);
-        // Old boughs sink, then turn back up to the light
-        d = (d + Vec3::new(rng.centered(), rng.centered() * 0.8 + 0.08, rng.centered()) * twist).normalize_or(d);
-        bends.push(d);
-    }
-    // To a point: seen without its leaves, a bough never ends like a sawn log
-    let thin = r * [0.07, 0.20, 0.30][level.min(2)];
-    let at = |f: f32| {
-        let k = (f * STEPS as f32).min(STEPS as f32 - 0.001);
-        (path[k as usize].lerp(path[k as usize + 1], k.fract()), bends[k as usize])
-    };
-    let sprays = [3, 2, 1][level.min(2)];
-    for s in 0..sprays {
-        let f = 1.0 - 0.62 * s as f32 / sprays as f32 - rng.f() * 0.12;
-        let (p, b) = at(f);
-        crown.sprays.push((p, (b + Vec3::new(rng.centered(), rng.centered() * 0.6 + 0.1, rng.centered()) * 1.1).normalize_or(b)));
-    }
-    if level > 0 {
-        let count = if level > 1 { 5 } else { 3 };
-        for c in 0..count {
-            let (p, b) = at(0.36 + 0.62 * (c as f32 + rng.f() * 0.5) / count as f32);
-            let across = b.cross(Vec3::Y).normalize_or(Vec3::X);
-            // They leave on each side in turn, and a few above
-            let side = if c % 2 == 0 { 1.0 } else { -1.0 };
-            let away = across * side * rng.range(0.6, 1.1) + Vec3::Y * rng.range(-0.1, 0.65) + b * rng.range(0.5, 0.9);
-            fork(crown, p, away, length * rng.range(0.42, 0.62), r * rng.range(0.42, 0.56), level - 1, rng);
+/// The same path with its corners rounded: `parts` pieces between two of its points
+pub fn flowing(path: &[Vec3], parts: usize) -> Vec<Vec3> {
+    let at = |i: isize| path[i.clamp(0, path.len() as isize - 1) as usize];
+    let mut out = vec![path[0]];
+    for i in 0..path.len() as isize - 1 {
+        let (a, b, c, d) = (at(i - 1), at(i), at(i + 1), at(i + 2));
+        for k in 1..=parts {
+            let t = k as f32 / parts as f32;
+            out.push(0.5 * (2.0 * b + (c - a) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t + (3.0 * b - a - 3.0 * c + d) * t * t * t));
         }
     }
+    out
+}
+
+/// A cushion of leaves at the end of a bough: its middle, how wide it is, the way the bough goes
+pub struct Pad {
+    pub at: Vec3,
+    pub wide: f32,
+    pub dir: Vec3,
+}
+/// How the boughs of a species grow
+pub struct Habit {
+    /// How sharply they turn, to one side then to the other
+    pub wander: f32,
+    /// What lifts them at each step, and what pulls their ends down
+    pub rise: f32,
+    pub droop: f32,
+    /// Width of a cushion, in metres
+    pub pad: f32,
+    /// No bough goes lower than this
+    pub floor: f32,
+}
+
+/// An old bough: it winds, sends smaller ones to each side in turn, and every end carries a cushion of leaves
+pub fn wind(crown: &mut Crown, pads: &mut Vec<Pad>, from: Vec3, dir: Vec3, length: f32, r: f32, level: usize, habit: &Habit, rng: &mut Rng) {
+    let steps = [3, 5, 7][level.min(2)];
+    let mut path = vec![from];
+    let mut ways = vec![];
+    let mut d = dir.normalize_or(Vec3::Y);
+    let mut turn = rng.sign();
+    for s in 0..steps {
+        let last = path[s];
+        let next = last + d * length / steps as f32 * rng.range(0.82, 1.18);
+        path.push(next.with_y(next.y.max(habit.floor.min(last.y + length / steps as f32 * 0.5))));
+        ways.push(d);
+        let f = (s + 1) as f32 / steps as f32;
+        let across = d.cross(Vec3::Y).normalize_or(Vec3::X);
+        let pull = habit.rise * (1.0 - f) - habit.droop * f + rng.centered() * habit.wander * 1.1;
+        d = (d + across * turn * habit.wander * rng.range(0.45, 1.1) + Vec3::Y * pull).normalize_or(d);
+        if rng.chance(0.8) {
+            turn = -turn;
+        }
+    }
+    ways.push(d);
+    let at = |f: f32| {
+        let k = (f * steps as f32).min(steps as f32 - 0.001);
+        (path[k as usize].lerp(path[k as usize + 1], k.fract()), ways[k as usize])
+    };
+    if level > 0 {
+        let count = [0, 2, 4][level.min(2)];
+        for c in 0..count {
+            let f = 0.34 + 0.58 * (c as f32 + rng.f() * 0.6) / count as f32;
+            let (p, b) = at(f);
+            let across = b.cross(Vec3::Y).normalize_or(Vec3::X);
+            let side = if c % 2 == 0 { 1.0 } else { -1.0 };
+            let away = across * side * rng.range(0.65, 1.15) + Vec3::Y * rng.range(0.05, 0.75) + b * rng.range(0.45, 0.9);
+            wind(crown, pads, p, away, length * rng.range(0.34, 0.54), r * (1.0 - 0.6 * f) * rng.range(0.5, 0.66), level - 1, habit, rng);
+        }
+        let end = path[steps];
+        pads.push(Pad { at: end + Vec3::Y * habit.pad * 0.12, wide: habit.pad * rng.range(0.82, 1.22), dir: d });
+    }
+    let thin = r * [0.18, 0.22, 0.16][level.min(2)];
     crown.boughs.push(Bough { path, r: (r, thin), level });
+}
+
+/// What is left of a bough that broke: a short piece with a torn end
+pub fn stub(out: &mut Shape, from: Vec3, dir: Vec3, length: f32, r: f32) {
+    let d = dir.normalize_or(Vec3::X);
+    let path = [from, from + d * length * 0.5 + Vec3::Y * length * 0.08, from + d * length * 0.86, from + d * length];
+    let mut s = Shape::tube(&path, |f| r * if f > 0.9 { 0.12 } else { 1.0 - 0.32 * f }, 7);
+    for v in &mut s.vertices {
+        v.uv = Vec2::new(v.uv.x * (r * 7.0).round().max(1.0), (v.pos - from).length() / 1.6);
+        v.color = Vec4::new(0.0, 0.8, 0.35, 0.0);
+    }
+    out.add(&s, Transform::IDENTITY);
 }
 
 /// A tuft of ferns: fronds that arch out of the same foot. The cell of the atlas is `uv`.

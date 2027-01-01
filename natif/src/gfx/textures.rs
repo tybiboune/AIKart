@@ -1236,6 +1236,8 @@ fn foliage_atlas(kind: Leafage) -> (Image, Image) {
             l.branch(cell, art!("branche-givree"), 0.95);
         }
         l.branch((0, 1), art!("branche-sapin-neige"), 1.0);
+        // Under a load of modelled snow the needles are bare and dark
+        l.branch((2, 2), art!("branche-sapin"), 0.9);
         l.branch((2, 0), art!("fougere-neige"), 0.95);
         l.branch((0, 2), art!("lierre-neige"), 1.0);
     } else {

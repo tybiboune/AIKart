@@ -309,6 +309,9 @@ pub fn chase(
         **tone = curve;
     }
     let dim = smoothstep(0.5, 1.0, world.weather.sky.cloud).max(super::sky::overcast(&world.weather.sky)) * 2.1;
+    // A sun that pierces a light snowfall already dazzles on the white ground
+    let pierced = world.weather.sky.snow * (1.0 - (world.weather.sky.storm * 3.0).min(1.0));
+    let dim = dim * (1.0 - 0.50 * pierced);
     // Under a dark sky the eye turns to the daylight before the way out, or the country beyond would be black
     let t = world.karts[view.kart].body.t;
     let way = track.tunnels.iter().filter(|s| wrap(t - s.start) <= s.len).map(|s| (s.len - wrap(t - s.start)) * track.length).fold(1000.0f32, f32::min);
@@ -324,7 +327,7 @@ pub fn chase(
     // By night the eye closes a little among the lamps, and the sky stays deep
     exposure.ev100 += chase.street * daylight.night * 1.15 * (1.0 - chase.tunnel);
     // Snow sends back so much light that it would burn the picture
-    exposure.ev100 += world.weather.snow_cover * 0.36 * (1.0 - daylight.night) * (1.0 - chase.tunnel);
+    exposure.ev100 += world.weather.snow_cover * (0.36 + 0.62 * (1.0 - super::sky::overcast(&world.weather.sky))) * (1.0 - daylight.night) * (1.0 - chase.tunnel);
     let seen = haze.0 * exposure.exposure();
     fog.color = Color::linear_rgb(seen.x, seen.y, seen.z);
     fog.falloff = FogFalloff::Exponential { density: haze.1 * (1.0 - 0.93 * chase.tunnel) };

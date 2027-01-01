@@ -142,10 +142,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // Sharp close to the eye. Further on the leaves gather in clusters with a clean outline: one by one they would
     // be smaller than a pixel, and the crown a cloud of dots
     let off = distance(view.world_position, in.world_position.xyz);
-    let texel = textureSampleBias(color_map, color_sampler, in.uv, view.mip_bias - 0.4 + 1.0 * smoothstep(18.0, 75.0, off));
+    // Snow modelled on the boughs: no picture, no holes
+    let solid = settings.tint.w < -0.5 && in.uv.x > 1.5;
+    var texel = textureSampleBias(color_map, color_sampler, in.uv, view.mip_bias - 0.4 + 1.0 * smoothstep(18.0, 75.0, off));
 @if(!PREPASS_PIPELINE || DEFERRED_PREPASS) {
     // A spray seen on its edge is a smear of stretched leaves: it melts away, and lets the sky through the crown
-    if settings.tint.w < 0.35 {
+    if settings.tint.w < 0.35 && !solid {
         let across = normalize(cross(dpdx(in.world_position.xyz), dpdy(in.world_position.xyz)));
         let close = smoothstep(16.0, 8.0, off);
         let open = smoothstep(0.10 + 0.16 * close, 0.40 + 0.18 * close, abs(dot(across, normalize(view.world_position - in.world_position.xyz)))) + smoothstep(40.0, 80.0, off);
@@ -162,7 +164,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if abs(dot(across, normalize(view.world_position - in.world_position.xyz))) < 0.24 { discard; }
     }
     var pad = 0.0;
-    if settings.tint.w < -0.5 { pad = cushion(in.uv, in.color.b) * settings.climate.ground.y; }
+    if solid { texel = vec4(0.86, 0.89, 0.93, 1.0); }
+    if settings.tint.w < -0.5 && !solid { pad = cushion(in.uv, in.color.b) * settings.climate.ground.y; }
     // The smaller versions of the picture lose the tips of the leaves: the crown would turn to lace with the distance
     if settings.tint.w < 0.5 && texel.a < mix(0.5, 0.30, smoothstep(12.0, 60.0, off) * step(settings.tint.w, 0.35)) && pad < 0.5 { discard; }
 
@@ -285,10 +288,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     if settings.tint.w < -0.5 {
         // Dark green needles under white pads: the one makes the other
-        color = mix(color * vec3(0.27, 0.41, 0.36), texel.rgb * mix(0.58, 1.10, in.color.g), white);
+        color = mix(color * vec3(0.27, 0.45, 0.39), texel.rgb * mix(0.58, 1.10, in.color.g), white);
         // The cushions are round: bright on their crown, blue where they turn down
         let crest = 1.0 - abs(in.uv.x * 6.0 - 1.0);
         color = mix(color, mix(vec3(0.42, 0.52, 0.66), vec3(0.86, 0.89, 0.93), smoothstep(0.05, 0.75, crest * 0.7 + pad * 0.3)) * mix(0.72, 1.0, in.color.g), pad);
+    }
+    if solid {
+        // Grains and small lumps, bright above, blue where it turns under
+        let q = in.world_position.xyz;
+        let lump = vec2(value2(q.xz * 5.1 + q.y * 3.0), value2(q.zx * 5.7 + 31.0 - q.y * 2.0)) - 0.5;
+        let grain = vec2(value2(q.xz * 41.0), value2(q.zx * 43.0 + 7.0)) - 0.5;
+        n = normalize(normalize(in.world_normal) + vec3(lump.x, 0.0, lump.y) * 0.75 + vec3(grain.x, 0.0, grain.y) * 0.22 * smoothstep(26.0, 8.0, off));
+        color = mix(vec3(0.40, 0.52, 0.72), vec3(0.80, 0.84, 0.90), smoothstep(0.05, 0.88, n.y)) * mix(0.74, 1.0, in.color.g);
+        behind = 0.0;
     }
     // By night the eye sees hardly any colour in the leaves
     color = mix(color, vec3(dot(color, vec3(0.3, 0.6, 0.1))) * vec3(0.62, 0.70, 0.82), climate.wind.w * mix(0.62, 0.22, climate.season.x));

@@ -225,7 +225,7 @@ pub fn clear_sky(mut dome: Query<&mut Visibility, With<CloudDome>>) {
 
 /// How much of the sun the clouds hide
 pub fn overcast(s: &aikart_sim::weather::Sky) -> f32 {
-    smoothstep(0.55, 1.0, s.cloud).max(s.snow * lerp(0.96, 1.0, (s.storm * 3.0).min(1.0)))
+    smoothstep(0.55, 1.0, s.cloud).max(s.snow * lerp(0.68, 1.0, (s.storm * 3.0).min(1.0)))
 }
 
 pub fn follow_weather(
@@ -274,6 +274,8 @@ pub fn follow_weather(
         let gold = Vec3::new(1.10, 0.98, 0.84).lerp(Vec3::new(1.04, 1.0, 0.95), w.snow_cover);
         // Through a closed sky it comes as grey as the clouds
         let gold = gold.lerp(Vec3::new(0.90, 1.0, 1.10), overcast * (1.0 - w.snow_cover));
+        // Through falling snow it comes low and golden, and leaves the shade to the blue of the sky
+        let gold = gold.lerp(Vec3::new(1.13, 0.99, 0.84), s.snow * (1.0 - (s.storm * 3.0).min(1.0)) * 0.85);
         Color::linear_rgb(gold.x, gold.y, gold.z)
     };
     // Under a covered sky the light comes from everywhere; by night the stars leave a faint glow

@@ -86,6 +86,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.flags = mesh[in.instance_index].flags;
     // What leaves a chimney is given twice as bright: it rises in the sun, above all that casts a shadow
     let aloft = in.color.g > 1.05;
+    // So is the powder of the snow, brighter still: it shines like the ground it comes from
+    let powder = in.color.b > 1.95;
     if aloft { pbr_input.flags &= ~MESH_FLAGS_SHADOW_RECEIVER_BIT; }
     pbr_input.frag_coord = in.position;
     pbr_input.world_position = in.world_position;
@@ -105,6 +107,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     out.color = pbr_functions::apply_pbr_lighting(pbr_input);
     // Smoke caught in the headlamps stays smoke: bright, but never a white hole
     let most = max(out.color.r, max(out.color.g, out.color.b));
-    out.color = vec4(out.color.rgb / (1.0 + max(most - 0.45, 0.0) / 0.55) * alpha, alpha);
+    let held = select(1.0 + max(most - 0.45, 0.0) / 0.55, 1.0 + max(most - 0.80, 0.0) / 1.4, powder);
+    out.color = vec4(out.color.rgb / held * alpha, alpha);
     return out;
 }
