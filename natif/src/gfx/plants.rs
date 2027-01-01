@@ -208,11 +208,12 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
             trunk(&mut wood, &(0..=7).map(|k| stem(k as f32 / 7.0 * 0.90)).collect::<Vec<_>>(), r, r * 0.10, 0.9, &roots, sides, seed as i32);
             // One side has less light than the other
             let (poor, loss) = (rng.f() * TAU, rng.range(0.1, 0.34));
-            let whorls = [24, 17, 12][detail];
+            // Loaded with snow, the boughs gather in broad tiers with dark gaps between them
+            let whorls = if bare { [15, 12, 9] } else { [24, 17, 12] }[detail];
             for w in 0..whorls {
                 let f = w as f32 / whorls as f32;
                 let y = height * (0.09 + 0.88 * f.powf(0.92));
-                let reach = height * 0.25 * (1.0 - f).powf(0.8) + 0.48;
+                let reach = height * if bare { 0.285 } else { 0.25 } * (1.0 - f).powf(0.8) + 0.48;
                 let count = ([9, 7, 5][detail] as f32 * (1.0 - f * 0.45)) as usize;
                 let turn = rng.f() * TAU;
                 for k in 0..count {
@@ -228,7 +229,7 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
                     let (shade, phase) = (0.38 + f * 0.32, rng.f());
                     // Older branches hang more: seen from the side, each tier covers the next
                     let droop = rng.range(0.62, 0.95) * (1.0 - f * 0.45);
-                    let half = len * 0.46;
+                    let half = len * if bare { 0.56 } else { 0.46 };
                     // A branch is a folded card: its two halves hang on each side like a roof
                     let mid = from + dir * len * 0.55 + Vec3::Y * len * 0.05;
                     let tip = from + dir * len;
@@ -600,7 +601,8 @@ pub fn plan(race: &Race, site: &super::site::Site, sight: &super::sight::Sight) 
             Species::Cypress => (1.5, 1.6),
             Species::Oleander => (1.1, 0.5),
         };
-        let mut placed = scatter(&mut rng, anywhere(room), (tries as f32 * wide * 1.35) as usize, spacing, &mut taken, |x, z, rng| {
+        let mut placed = scatter(&mut rng, anywhere(room), // Under the snow each fir must show its shape, not a wall of them
+            (tries as f32 * wide * if winter && species == Species::Fir { 0.62 } else { 1.35 }) as usize, if winter && species == Species::Fir { 2.9 } else { spacing }, &mut taken, |x, z, rng| {
             let h = terrain.height(x, z);
             let n = terrain.normal(x, z);
             if h < WATER_LEVEL + 0.8 || n.y < if species == Species::Bush { 0.60 } else { 0.72 } || track.closest(x, z).1 < half + SHOULDER_WIDTH + BANK_REACH * 0.55 + margin - 1.5 * through(track, &passages, x, z) {
@@ -634,7 +636,7 @@ pub fn plan(race: &Race, site: &super::site::Site, sight: &super::sight::Sight) 
             };
             rng.chance(chance * seen(x, z)).then(|| {
                 // Young ones among the old
-                let size = if rng.chance(0.24) { rng.range(0.42, 0.72) } else { rng.range(0.78, 1.32) };
+                let size = if rng.chance(0.24) { rng.range(0.42, 0.72) } else { rng.range(0.78, 1.32) } * if winter && species == Species::Fir { 1.16 } else { 1.0 };
                 let lean = match species { Species::Oak | Species::Birch => 0.15, Species::Pine => 0.12, Species::Fir => 0.075, _ => 0.05 };
                 Transform::from_xyz(x, terrain.ground(track, x, z) - 0.06, z)
                     .with_rotation(tilt(rng, lean) * Quat::from_rotation_y(rng.f() * TAU))

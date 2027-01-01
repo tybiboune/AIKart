@@ -123,6 +123,12 @@ pub fn hour(race: &Race, passages: &[(f32, f32)]) -> Daylight {
             daylight.elevation = 21.0f32.to_radians();
         }
     }
+    // A misty morning has its sun low, just above the trees: gold through the haze, and long shadows
+    let s = &race.world.weather.sky;
+    if daylight.night < 0.5 && s.fog * (1.0 - s.rain) * (1.0 - s.storm) * (1.0 - s.snow) > 0.4 {
+        let hour = crate::game::daylight(23.0, 0.0, false);
+        daylight = Daylight { azimuth: daylight.azimuth, ..hour };
+    }
     daylight
 }
 
@@ -262,7 +268,8 @@ pub fn follow_weather(
         let bounce = Vec3::new(1.0, 0.88, 0.70).lerp(Vec3::new(1.07, 1.13, 1.25), w.snow_cover);
         let warm = colour * bounce * lux::RAW_SUNLIGHT * daylight.elevation.sin().max(0.05).powf(0.8) * (1.0 - overcast) * (1.0 - daylight.night) * 0.029 * look.fill;
         let veil = Vec3::new(0.80, 0.89, 1.0) * covered * lerp(5200.0, 7600.0, s.snow);
-        let sum = warm + veil;
+        // Bright mist lights the ground from every side, in gold
+        let sum = (warm + veil) * Vec3::ONE.lerp(Vec3::new(2.15, 1.90, 1.58), mist * (1.0 - overcast));
         let top = sum.max_element().max(1.0);
         ambient.brightness = top;
         ambient.color = Color::linear_rgb(sum.x / top, sum.y / top, sum.z / top);
@@ -285,8 +292,8 @@ pub fn follow_weather(
     let grey = grey * Vec3::ONE.lerp(Vec3::new(0.42, 0.62, 1.15), daylight.night);
     // The sun is still in it: mist shines far more than a closed sky
     let gilded = mist * (1.0 - overcast) * (1.0 - daylight.night);
-    let grey = grey * lerp(1.0, 9.0, gilded) * Vec3::ONE.lerp(Vec3::new(1.05, 0.99, 0.90), gilded);
-    let spread = Vec3::new(1.0, 0.68, 0.36) * 17_000.0 * gilded * height.powf(0.35);
+    let grey = grey * lerp(1.0, 9.0, gilded) * Vec3::ONE.lerp(Vec3::new(1.10, 0.98, 0.84), gilded);
+    let spread = Vec3::new(1.0, 0.64, 0.30) * 27_000.0 * gilded * height.powf(0.35);
     // A night sky is never closed: the moon and the stars show between the clouds
     let veiled = overcast.max(smoothstep(0.0, 0.85, mist) * 0.97) * lerp(1.0, 0.46, daylight.night);
     // Heavy snow clouds: slate decks with cold gaps, as in a storm

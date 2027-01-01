@@ -59,7 +59,7 @@ fn cumulus(q: vec3<f32>, height: f32, detailed: bool) -> f32 {
     let knobs = textureSampleLevel(shape_map, shape_sampler, r.zxy / 1500.0, 0.0).r;
     var e = min(foot * 2.4, (crest - height) * 4.6) + (heads - 0.42) * 0.95 + (knobs - 0.42) * 0.90;
     // Crumbs of cloud are smaller than the stride of the ray and would only sparkle
-    e -= 2.7 * smoothstep(0.66, 0.28, foot) + 0.9 * smoothstep(0.62, 0.25, foot) * smoothstep(0.10, 0.45, height);
+    e -= 3.4 * smoothstep(0.72, 0.30, foot) + 0.9 * smoothstep(0.62, 0.25, foot) * smoothstep(0.10, 0.45, height);
     if e <= 0.0 { return 0.0; }
     if detailed {
         let f = textureSampleLevel(detail_map, shape_sampler, q / 1050.0 + vec3(0.0, globals.time * 0.003, 0.0), 0.0).r;
@@ -210,9 +210,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
                         let hq = saturate((length(q + vec3(0.0, PLANET, 0.0)) - PLANET - base) / thick);
                         cover += density(q, hq, false) * (120.0 + f32(k) * 180.0);
                     }
-                    open = (0.50 + 0.85 * exp(-cover * 0.42)) * (0.72 + 0.28 * exp(-d * 60.0));
+                    open = (0.82 + 0.72 * exp(-cover * 0.42)) * (0.80 + 0.20 * exp(-d * 60.0));
                 }
-                let sky = settings.ambient.rgb * mix(mix(0.72, 0.42, settings.night.y), 1.0, h) * (1.0 - settings.drift.z * 0.55 * (1.0 - h)) * open;
+                let sky = settings.ambient.rgb * mix(mix(0.92, 0.42, settings.night.y), mix(1.18, 1.0, settings.night.y), h) * (1.0 - settings.drift.z * 0.55 * (1.0 - h)) * open;
                 let glow = vec3(0.75, 0.82, 1.0) * settings.drift.w * (1.0 - h * 0.5);
                 let through = exp(-d * stride);
                 let captured = transmittance * (1.0 - through);

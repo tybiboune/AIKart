@@ -118,6 +118,18 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
     return out;
 }
 
+/// The cushion of snow that lies along the ridge of a fir bough, 0..1: lumps of its own on each one, none at its edges
+fn cushion(uv: vec2<f32>, bough: f32) -> f32 {
+    let c = uv * 3.0 - vec2(0.0, 1.0);
+    if c.x < 0.0 || c.x > 1.0 || c.y < 0.0 || c.y > 1.0 { return 0.0; }
+    let ridge = 1.0 - abs(c.x * 2.0 - 1.0);
+    let along = 1.0 - c.y;
+    let lumps = value2(vec2(c.x * 5.0, c.y * 6.0) + bough * 91.0) * 0.65 + value2(vec2(c.x * 13.0, c.y * 15.0) + bough * 37.0) * 0.35;
+    // Broad at the middle of the bough, drawn in towards its point
+    let broad = smoothstep(0.02, 0.22, along) * smoothstep(1.0, 0.72, along);
+    return smoothstep(0.50, 0.66, ridge * 0.72 + (lumps - 0.5) * 0.85) * step(0.12, broad) * smoothstep(0.0, 0.5, broad);
+}
+
 @if(!PREPASS_PIPELINE || PREPASS_FRAGMENT)
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
@@ -133,7 +145,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if open < draw { discard; }
     }
 }
-    if settings.tint.w < 0.5 && texel.a < 0.5 { discard; }
+    var pad = 0.0;
+    if settings.tint.w < -0.5 { pad = cushion(in.uv, in.color.b) * settings.climate.ground.y; }
+    if settings.tint.w < 0.5 && texel.a < 0.5 && pad < 0.5 { discard; }
 
 @if(PREPASS_PIPELINE && !DEFERRED_PREPASS) {
     var out: FragmentOutput;
@@ -210,7 +224,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         n = normalize(mix(normalize(n + face * 0.6), normalize(n * 0.5 - face * 0.8 + sun * 0.7), behind));
     }
     // Winter leaves already carry their snow: neither the hour of autumn nor the shade of the crown may soil it
-    let white = select(0.0, smoothstep(0.35, 0.75, min(texel.r, texel.b)), settings.tint.w < -0.5);
+    let white = select(0.0, smoothstep(0.35, 0.75, min(texel.r, texel.b)), settings.tint.w < -0.5) * select(1.0, 0.42, in.uv.x < 0.3333 && in.uv.y > 0.3333 && in.uv.y < 0.6667);
     if settings.tint.w < 0.5 {
         color *= mix(mix(vec3(1.0), vec3(1.18, 1.03, 0.72), warm * warm * 0.7), vec3(1.0), white);
         // The heart of the crown is deep and cool, the leaves of its edge take the light
@@ -247,7 +261,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         color = mix(color, min(texel.rgb * mix(0.85, 1.35, in.color.g), vec3(0.85)), smoothstep(0.0, 0.07, texel.b - texel.g));
     }
     if settings.tint.w < -0.5 {
-        color = mix(color * vec3(0.50, 0.66, 0.58), texel.rgb * mix(0.72, 1.06, in.color.g), white);
+        // Dark green needles under white pads: the one makes the other
+        color = mix(color * vec3(0.27, 0.41, 0.36), texel.rgb * mix(0.58, 1.10, in.color.g), white);
+        // The cushions are round: bright on their crown, blue where they turn down
+        let crest = 1.0 - abs(in.uv.x * 6.0 - 1.0);
+        color = mix(color, mix(vec3(0.42, 0.52, 0.66), vec3(0.86, 0.89, 0.93), smoothstep(0.05, 0.75, crest * 0.7 + pad * 0.3)) * mix(0.72, 1.0, in.color.g), pad);
     }
     // By night the eye sees hardly any colour in the leaves
     color = mix(color, vec3(dot(color, vec3(0.3, 0.6, 0.1))) * vec3(0.62, 0.70, 0.82), climate.wind.w * mix(0.62, 0.22, climate.season.x));
@@ -272,6 +290,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Inside a crown in the sun the light goes from leaf to leaf: green and soft, it opens the darkest places
         let inner = climate.sun.w * (1.0 - climate.wind.w) * 1500.0 * mix(0.55, 1.0, in.color.g);
         pbr_input.material.emissive = vec4(color * vec3(1.02, 1.08, 0.62) * inner * view.exposure, 0.0);
+    }
+    if painted {
+        // People and flowers by night: the lit windows leave them more than a silhouette
+        pbr_input.material.emissive = vec4(color * vec3(1.0, 0.86, 0.74) * 1.25 * climate.wind.w * view.exposure, 0.0);
     }
     pbr_input.diffuse_occlusion = vec3(mix(surface.a, 1.0, 0.25) * mix(0.80, 1.0, in.color.g));
     pbr_input.specular_occlusion = surface.a * mix(0.05, 0.32, in.color.g) * (1.0 - behind * 0.9);

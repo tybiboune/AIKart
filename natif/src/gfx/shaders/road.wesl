@@ -338,7 +338,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let gloom = max(thunder, (1.0 - climate.sun.w) * (1.0 - climate.wind.w) * saturate(climate.ground.w * 2.0));
         if gloom > 0.02 {
             // The even grey sky of the engine would only wash out the one drawn here
-            pbr_input.material.reflectance *= 1.0 - 0.85 * gloom * max(film, wet);
+            // but what the screen holds, fronts of houses, trees and rails, must still show in the water
+            pbr_input.material.reflectance *= 1.0 - 0.42 * gloom * max(film, wet);
             let wavy = normalize(vec3(ground.x + (fine.z - 0.5) * 0.05 + rings.x * 0.05, ground.y, ground.z + (fine.y - 0.5) * 0.05 + rings.y * 0.05));
             var up = reflect(-eye, wavy);
             up.y = abs(up.y) + 0.02;
@@ -357,7 +358,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let seen = mix(low_, above, open);
             let facing = 1.0 - saturate(dot(wavy, eye));
             // The film keeps some of the sky right up to the wheels
-            let mirror = 0.135 + 0.865 * facing * facing * facing * sqrt(facing);
+            let mirror = 0.18 + 0.72 * facing * facing * facing * sqrt(facing);
             let flood = mix(0.46 + patches * 0.44, 1.05, film) * (1.0 - on_kerb * 0.7) * (1.0 - paint * wear * 0.5);
             let grey = 2100.0 * pow(max(climate.sun.y, 0.02), 0.7);
             pbr_input.material.emissive += vec4(seen * grey * mirror * flood * shine * gloom * (1.0 - deep) * view.exposure, 0.0);

@@ -296,5 +296,5 @@ pub fn chase(
     fog.color = Color::linear_rgb(seen.x, seen.y, seen.z);
     fog.falloff = FogFalloff::Exponential { density: haze.1 * (1.0 - 0.93 * chase.tunnel) };
     fog.directional_light_color = Color::linear_rgba(haze.2.x, haze.2.y, haze.2.z, if haze.2.x > 0.0 { 1.0 } else { 0.0 });
-    fog.directional_light_exponent = 9.0;
+    fog.directional_light_exponent = 5.0;
 }
