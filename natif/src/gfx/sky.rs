@@ -335,7 +335,7 @@ pub fn follow_weather(
     // A wide sun drowns the shadow of a kart in the penumbra of the houses, and blurs the play of the leaves
     // The moon keeps a wide one: on a wet road its shadows would cut black holes in the reflections
     sun.0.soft_shadow_size = Some(lerp(lerp(9.0, 3.0, under), 30.0, daylight.night));
-    ambient.brightness *= lerp(1.0, 0.60, green);
+    ambient.brightness *= lerp(1.0, 0.84, green);
     fog.scattering_asymmetry = lerp(0.8, 0.42, under);
     // Milk-white in the open, gold under the leaves
     let tint = Vec3::new(6.6, 6.2, 5.2).lerp(Vec3::new(3.0, 3.0, 3.1), w.snow_cover);

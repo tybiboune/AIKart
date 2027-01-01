@@ -102,11 +102,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let split = textureSample(noise_map, noise_sampler, vec2(across / 46.0 + 0.13, along / 210.0)).y;
     let crack_line = abs(split - 0.5 + (fine.x - 0.5) * 0.022 + (broad.y - 0.5) * 0.03);
     let crack = smoothstep(0.0011, 0.0004, crack_line) * smoothstep(0.52, 0.64, broad.z);
-    color *= 1.0 - crack * 0.6;
+    color *= 1.0 - crack * 0.34;
     ao *= 1.0 - crack * 0.4;
     // Older cracks were sealed with tar: black, smooth, wandering ribbons
     let seal = smoothstep(0.0050, 0.0034, crack_line) * smoothstep(0.50, 0.40, broad.z) * (1.0 - in.color.r);
-    color = mix(color, vec3(0.016, 0.016, 0.018), seal * 0.85);
+    color = mix(color, vec3(0.016, 0.016, 0.018), seal * 0.42);
     rough = mix(rough, 0.62, seal * 0.8);
     // Years of sun and wheels: the bitumen greys in broad stains
     color *= mix(0.80, 1.26, smoothstep(0.30, 0.70, broad.x * 0.65 + fine.y * 0.35));
@@ -230,7 +230,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let age = fract(beat);
             let r = length(fract(g) - 0.2 - place * 0.6);
             let crown = smoothstep(0.05, 0.0, abs(r - age * 0.17) - 0.012) * (1.0 - age) * step(place.x, climate.ground.w * 0.9) * smoothstep(32.0, 14.0, distance) * (1.0 - cover);
-            color = mix(color, vec3(0.62, 0.66, 0.7), crown * mix(0.17, 0.09, climate.wind.w));
+            color = mix(color, vec3(0.62, 0.66, 0.7), crown * mix(0.09, 0.07, climate.wind.w));
         }
     }
     let swell = (textureSample(noise_map, noise_sampler, p.xz / 3.1 + globals.time * 0.02).xy - 0.5) * 0.02;

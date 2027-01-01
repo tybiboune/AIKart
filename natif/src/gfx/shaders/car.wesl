@@ -119,6 +119,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let gloom = (1.0 - climate.sun.w) * (1.0 - night);
     // Stronger from above: a light without direction would flatten the shapes
     let lift = (mix(110.0 * gloom, 300.0, vault) * (1.0 - night) + mix(0.42, 1.15, vault) * night) * mix(0.30, 1.35, saturate(n.y * 0.5 + 0.5));
+    // Tyres and frame in the shade of the trees: what the sky and the road send under there. In the sun it does not show
+    let under = vec3(0.90, 0.99, 1.10) * 720.0 * climate.sun.w * (1.0 - night) * (1.0 - vault) * mix(0.55, 1.25, saturate(n.y * 0.5 + 0.5));
     let rim = slant * slant * slant * (vec3(0.55, 0.70, 1.0) * 0.95 * night + vec3(1.0, 0.80, 0.55) * 260.0 * vault * (1.0 - night));
     // Colours of the studio: those of the sky, of the lanterns in a tunnel, of the street lamps by night
     var ceiling = world(vec3(0.0, 1.0, 0.0), p, 1.0) * mix(1.25, 2.0, climate.sun.w);
@@ -193,7 +195,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let flakes = mix(1.0, 0.34, pale) * rich * (world(normalize(mix(r, n, 0.35)), p, 1.0) * 0.16 + ceiling * show.x * 0.24 + strip * show.y * 0.30) * clean;
         // The lacquer is a clean mirror laid over the pigment: the line of the trees and the clouds run along it
         let coat = (world(r, p, 0.10) * (0.105 + 0.74 * pow(slant, 3.2)) * mix(0.12, 1.0, clean) + strip * show.y * show.y * 0.19 * clean + spark * 0.30 * clean) * (1.0 - grime * 1.6);
-        glow = ((flakes + coat) * (1.0 + edge * 0.7) + rich * (lift + wash) + rim) * (1.0 - powder) * (1.0 - gap * 0.9);
+        glow = ((flakes + coat) * (1.0 + edge * 0.7) + rich * (lift + wash + under * 0.45) + rim) * (1.0 - powder) * (1.0 - gap * 0.9);
         pbr_input.material.base_color *= vec4(vec3(1.0 - gap * 0.88), 1.0);
     } else if settings.options.x < 1.5 {
         // Chrome: nothing but its reflections
@@ -230,7 +232,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.material.metallic = 0.0;
         pbr_input.material.perceptual_roughness = 0.72;
         pbr_input.material.reflectance = vec3(0.24);
-        glow = (tint * 1.5 + 0.012) * lift * 1.6 + (tint * 1.5 + 0.022) * wash + spark * 0.018 + world(r, p, 1.0) * (0.009 + 0.060 * pow(slant, 3.0)) + (ceiling * show.x + strip * show.y) * 0.025 + rim * 0.34;
+        glow = (tint * 1.5 + 0.012) * (lift * 1.6 + under) + (tint * 1.5 + 0.022) * wash + spark * 0.018 + world(r, p, 1.0) * (0.009 + 0.060 * pow(slant, 3.0)) + (ceiling * show.x + strip * show.y) * 0.025 + rim * 0.34;
     } else {
         // Struck gold: polished reliefs, duller hollows
         pbr_input.material.base_color = vec4(vec3(1.0, 0.56, 0.10) * tint * 0.42, 1.0);

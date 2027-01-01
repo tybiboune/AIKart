@@ -227,6 +227,14 @@ pub fn build(track: &Track, start: f32, long: f32, seed: u32) -> Tunnel {
                 Vec3::Y,
             );
         }
+        // Where it ends, a step of cut stone closes it down to the grass
+        for (d, out) in [(from, -1.0f32), (from + over, 1.0)] {
+            let f = frame(d);
+            let (near, far) = (half - 0.03, foot() + 0.1);
+            let wide = far - near;
+            let turn = Quat::from_mat3(&Mat3::from_cols(f.left, f.heading.cross(f.left), f.heading));
+            s.block(Vec3::new(wide, 1.3, 0.34), Transform::from_translation(f.pos + f.left * side * (near + wide / 2.0) + Vec3::Y * -0.53 + f.heading * out * 0.12).with_rotation(turn), hex(0xb9aea0, DRESSED));
+        }
     }
 
     // Arches: plinth, upright pier, then the wedges of the arch, of one pale stone hardly varied

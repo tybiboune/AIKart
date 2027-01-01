@@ -202,7 +202,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Needles let little light through
         behind = smoothstep(0.12, -0.30, dot(face, sun)) * day * (1.0 - settings.tint.w * 2.6);
         let towards = saturate(dot(-pbr_input.V, sun));
-        let glow = mix(0.60, 1.42, towards * towards) * mix(0.75, 1.15, surface.a);
+        let glow = mix(0.82, 1.70, towards * towards) * mix(0.75, 1.15, surface.a);
         let crossed = pow(color, vec3(0.92)) * vec3(0.55, 0.72, 0.37) * glow;
         let front = color * mix(vec3(1.0), vec3(0.88, 0.97, 0.66), day);
         color = min(mix(front, crossed * mix(vec3(1.0), vec3(1.22, 1.0, 0.86), climate.season.x), behind), vec3(0.88));
@@ -214,7 +214,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if settings.tint.w < 0.5 {
         color *= mix(mix(vec3(1.0), vec3(1.18, 1.03, 0.72), warm * warm * 0.7), vec3(1.0), white);
         // The heart of the crown is deep and cool, the leaves of its edge take the light
-        color *= mix(vec3(0.60, 0.71, 0.74), vec3(1.12), smoothstep(0.08, 0.80, in.color.g));
+        color *= mix(vec3(0.68, 0.78, 0.78), vec3(1.12), smoothstep(0.08, 0.80, in.color.g));
         // Close to the eye a spray shows more than its picture holds: needles, veins, grains of snow
         let close_ = smoothstep(8.0, 2.5, distance(view.world_position, in.world_position.xyz));
         color *= 1.0 + (value2(in.uv * 760.0) * 0.6 + value2(in.uv * 1710.0) * 0.4 - 0.5) * 0.62 * close_;
@@ -268,6 +268,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // No mirror on the face that the light crosses: seen edge-on it would turn grey
     pbr_input.material.reflectance = vec3(select(0.22, mix(0.12, 0.0, behind), settings.tint.w < 0.5));
     pbr_input.material.flags = pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE | pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
+    if settings.tint.w < 0.35 && settings.tint.w > -0.5 {
+        // Inside a crown in the sun the light goes from leaf to leaf: green and soft, it opens the darkest places
+        let inner = climate.sun.w * (1.0 - climate.wind.w) * 1500.0 * mix(0.55, 1.0, in.color.g);
+        pbr_input.material.emissive = vec4(color * vec3(1.02, 1.08, 0.62) * inner * view.exposure, 0.0);
+    }
     pbr_input.diffuse_occlusion = vec3(mix(surface.a, 1.0, 0.25) * mix(0.80, 1.0, in.color.g));
     pbr_input.specular_occlusion = surface.a * mix(0.05, 0.32, in.color.g) * (1.0 - behind * 0.9);
 @if(PREPASS_PIPELINE)

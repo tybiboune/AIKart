@@ -64,10 +64,11 @@ fn blocks(p: Vec3, seed: u32) -> (f32, f32) {
 fn broken(p: Vec3, seed: u32) -> (f32, f32) {
     // The beds of the rock lean a little, its joints run almost upright
     let q = Vec3::new(p.x * 0.94 + p.y * 0.16, p.y, p.z * 0.96 - p.y * 0.12);
-    let warp = Vec3::new(fbm(p.x / 9.0, p.z / 9.0 + p.y / 7.0, 5, 2), fbm(p.z / 8.0, p.y / 8.0, 6, 2), fbm(p.y / 9.0, p.x / 9.0, 7, 2)) * 0.5;
-    let (big, wide) = blocks(q / Vec3::new(4.6, 5.8, 4.6) + warp, seed);
-    let (small, thin) = blocks(q / Vec3::new(1.7, 2.1, 1.7) + warp * 1.4, seed ^ 0x3c);
-    (big * 1.25 - wide * 0.80 + small * 0.66 - thin * 0.38, (wide * 0.72).max(thin * 0.5))
+    let warp = Vec3::new(fbm(p.x / 9.0, p.z / 9.0 + p.y / 7.0, 5, 2), fbm(p.z / 8.0, p.y / 8.0, 6, 2), fbm(p.y / 9.0, p.x / 9.0, 7, 2)) * 0.24;
+    // Great upright slabs with flat faces, parted by deep clefts; the smaller blocks only chip them
+    let (big, wide) = blocks(q / Vec3::new(5.4, 8.2, 5.4) + warp, seed);
+    let (small, thin) = blocks(q / Vec3::new(2.1, 2.3, 2.1) + warp * 1.6, seed ^ 0x3c);
+    (big * 1.75 - wide * 1.15 + small * 0.46 - thin * 0.30, (wide * 0.85).max(thin * 0.45))
 }
 
 /// Pieces of cliff: their mesh, in world coordinates. In winter the snow swells and rounds the ledges.
@@ -264,8 +265,8 @@ pub fn barriers(track: &Track) -> Vec<Shape> {
         for k in 0..steps {
             let (ta, tb) = (wrap(c.start + c.len * k as f32 / steps as f32), wrap(c.start + c.len * (k + 1) as f32 / steps as f32));
             // It rises from the ground at both ends
-            let up = |k: usize| smoothstep(0.0, 4.0, (k.min(steps - k)) as f32 * 1.3);
-            let p = |t: f32, k: usize, q: (f32, f32)| track.road_point(t, (x0 + q.0) * side) + Vec3::Y * (q.1 - 0.2 - 0.62 * (1.0 - up(k)));
+            let up = |k: usize| smoothstep(0.0, 9.0, (k.min(steps - k)) as f32 * 1.3);
+            let p = |t: f32, k: usize, q: (f32, f32)| track.road_point(t, (x0 + q.0 + 0.9 * (1.0 - up(k)).powi(2)) * side) + Vec3::Y * (q.1 - 0.2 - 1.15 * (1.0 - up(k)));
             for q in profile.windows(2) {
                 let quad = [p(ta, k, q[0]), p(tb, k + 1, q[0]), p(tb, k + 1, q[1]), p(ta, k, q[1])];
                 let uv = [Vec2::ZERO; 4];
@@ -274,7 +275,7 @@ pub fn barriers(track: &Track) -> Vec<Shape> {
             }
             if k % 2 == 0 {
                 let f = track.frame(ta);
-                let foot = track.road_point(ta, (x0 + 0.17) * side) - Vec3::Y * (0.62 * (1.0 - up(k)));
+                let foot = track.road_point(ta, (x0 + 0.17 + 0.9 * (1.0 - up(k)).powi(2)) * side) - Vec3::Y * (1.15 * (1.0 - up(k)));
                 let t = Transform::from_translation(foot).with_rotation(Quat::from_rotation_y(f.heading.x.atan2(f.heading.z)));
                 s.beam(Vec3::new(0.12, 1.5, 0.1), t * at(0.0, -0.22, 0.0), post);
                 s.beam(Vec3::new(0.14, 0.2, 0.09), t * at(-0.08 * side, 0.39, 0.0), post);

@@ -562,7 +562,7 @@ pub fn plan(race: &Race, site: &super::site::Site, sight: &super::sight::Sight) 
     info!("woods crossed by the road: {passages:?}");
     let south = |x: f32, z: f32| super::coast::riviera(track, x, z);
     let warm = if track.land.is_some() { [1500, 1300, 5200] } else if provence { [500, 1500, 1500] } else { [0; 3] };
-    let tries: [usize; 4] = if mountain { [14000, 1700, 1800, 6000] } else { [6500, 9000, 5000, 8000] };
+    let tries: [usize; 4] = if mountain { [14000, 1700, 1800, 9000] } else { [6500, 9000, 5000, 12000] };
     let tries = tries.into_iter().chain(warm);
     let mut places = vec![];
     // First the old trees that hold their boughs over the road
@@ -603,7 +603,7 @@ pub fn plan(race: &Race, site: &super::site::Site, sight: &super::sight::Sight) 
         let mut placed = scatter(&mut rng, anywhere(room), (tries as f32 * wide * 1.35) as usize, spacing, &mut taken, |x, z, rng| {
             let h = terrain.height(x, z);
             let n = terrain.normal(x, z);
-            if h < WATER_LEVEL + 0.8 || n.y < 0.72 || track.closest(x, z).1 < half + SHOULDER_WIDTH + BANK_REACH * 0.55 + margin - 1.5 * through(track, &passages, x, z) {
+            if h < WATER_LEVEL + 0.8 || n.y < if species == Species::Bush { 0.60 } else { 0.72 } || track.closest(x, z).1 < half + SHOULDER_WIDTH + BANK_REACH * 0.55 + margin - 1.5 * through(track, &passages, x, z) {
                 return None;
             }
             // No tree where nobody would see it; its shade counts beside the road
@@ -615,9 +615,10 @@ pub fn plan(race: &Race, site: &super::site::Site, sight: &super::sight::Sight) 
             let kind = fbm(x / 70.0, z / 70.0, seed + 43, 2) + h * 0.012 + if winter { 0.55 } else { 0.0 } - if mountain { 0.0 } else { 0.35 * through(track, &passages, x, z) };
             let chance = match species {
                 Species::Fir => w * smoothstep(-0.2, 0.3, kind),
-                Species::Oak => 0.04 + w * 0.9 * smoothstep(0.3, -0.2, kind),
+                Species::Oak => 0.07 + w * 0.9 * smoothstep(0.3, -0.2, kind),
                 Species::Birch => 0.03 + w * (1.0 - w) * 2.2,
-                Species::Bush => 0.1 + w * (1.0 - w) * 2.6 + w * 0.08,
+                // No slope stays bare: scrub in drifts, thicker where it is too steep for the mower
+                Species::Bush => 0.1 + w * (1.0 - w) * 2.6 + w * 0.08 + smoothstep(0.985, 0.88, n.y) * 0.7 * smoothstep(-0.05, 0.20, fbm(x / 19.0, z / 19.0, seed + 97, 3)),
                 Species::Pine | Species::Cypress | Species::Oleander => 1.0,
             };
             let warm = if provence { 0.55 } else { south(x, z) };
@@ -768,6 +769,22 @@ fn boulders(track: &Track, terrain: &Terrain, mountain: bool, rng: &mut Rng, tak
             out.push(Placed { at: Transform::from_translation(p - Vec3::Y * size * 0.22).with_rotation(tilt(rng, 0.3) * Quat::from_rotation_y(rng.f() * TAU)).with_scale(Vec3::splat(size)) });
         }
         s += if mountain { rng.range(16.0, 38.0) } else { rng.range(40.0, 110.0) };
+    }
+    // Others came out of the slopes that overlook the road, one large with its splinters
+    let mut s = 12.0;
+    while s < track.length - 12.0 {
+        let p = track.road_point(wrap(s / track.length), rng.sign() * rng.range(16.0, 105.0));
+        for k in 0..1 + rng.below(4) {
+            let size = if k == 0 { rng.range(1.0, 2.6) } else { rng.range(0.4, 0.9) };
+            let q = p.xz() + if k == 0 { Vec2::ZERO } else { Vec2::from_angle(rng.f() * TAU) * rng.range(1.6, 4.5) };
+            let (n, h) = (terrain.normal(q.x, q.y), terrain.height(q.x, q.y));
+            if h < WATER_LEVEL + 0.5 || n.y > 0.955 || track.closest(q.x, q.y).1 < track.width() / 2.0 + SHOULDER_WIDTH + 5.0 || taken.iter().any(|(c, r)| c.distance(q) < r + size * 0.6) {
+                continue;
+            }
+            taken.push((q, size * 0.8));
+            out.push(Placed { at: Transform::from_xyz(q.x, h - size * 0.38, q.y).with_rotation(tilt(rng, 0.45) * Quat::from_rotation_y(rng.f() * TAU)).with_scale(Vec3::new(size, size * rng.range(0.7, 1.1), size)) });
+        }
+        s += rng.range(5.0, 13.0);
     }
     out
 }

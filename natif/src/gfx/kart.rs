@@ -1002,14 +1002,14 @@ fn shade(model: &Model) -> Shape {
             let p = Vec2::new(i as f32 / cols as f32 * 2.0 - 1.0, j as f32 / rows as f32 * 2.0 - 1.0) * size;
             // Under the floor, soft towards the outside: it must reach past the bumper, where the camera sees it
             let out = (p.abs() - reach * Vec2::new(0.92, 0.97)).max(Vec2::ZERO).length();
-            let floor = 0.80 * smoothstep(0.84, 0.0, out);
+            let floor = 0.64 * smoothstep(0.84, 0.0, out);
             // Where the tyres touch, almost black
             let touch = model.wheels.iter().fold(0.0f32, |a, w| {
                 let d = (p - w.at.xz()).abs() - Vec2::new(w.width * 0.42, 0.10);
                 a.max(smoothstep(0.34, -0.02, d.max(Vec2::ZERO).length()))
             });
             let edge = smoothstep(1.0, 0.8, (p / size).abs().max_element());
-            s.vertex(v(p.x, 0.0, p.y), Vec3::Y, Vec2::ZERO, Vec4::new(0.0, 0.0, 0.0, floor.max(touch * 0.94) * edge));
+            s.vertex(v(p.x, 0.0, p.y), Vec3::Y, Vec2::ZERO, Vec4::new(0.0, 0.0, 0.0, floor.max(touch * 0.84) * edge));
         }
     }
     let row = cols as u32 + 1;
@@ -1061,7 +1061,9 @@ pub fn cast(race: Option<Res<Race>>, roots: Query<(&KartRoot, &Transform, &Visib
         let up = if b.airborne { track.frame(b.t).tangent.cross(track.frame(b.t).left).normalize_or(Vec3::Y) } else { b.normal };
         let up = if up.y < 0.0 { -up } else { up };
         *at = Transform::from_translation(pos.with_y(ground) + up * 0.055).looking_to(-(ahead - up * ahead.dot(up)), up).with_scale(Vec3::splat(1.0 + height * 0.12));
-        visible.set_if_neq(if b.falling || height > 2.2 || *shown == Visibility::Hidden { Visibility::Hidden } else { Visibility::Inherited });
+        // Flat as it is, the uneven snow of the bank would cut it in triangles
+        let banked = race.world.weather.snow_cover > 0.3 && track.locate(pos.x, pos.z).1.abs() > track.width() / 2.0 - 0.6;
+        visible.set_if_neq(if b.falling || banked || height > 2.2 || *shown == Visibility::Hidden { Visibility::Hidden } else { Visibility::Inherited });
     }
 }
 
