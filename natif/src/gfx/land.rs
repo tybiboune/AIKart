@@ -167,7 +167,8 @@ pub struct Painted(Handle<StandardMaterial>);
 pub fn veil_summits(painted: Option<Res<Painted>>, haze: Res<super::Haze>, camera: Query<&bevy::camera::Exposure, With<Camera3d>>, mut materials: ResMut<Assets<StandardMaterial>>) {
     let Some(mut m) = painted.and_then(|p| materials.get_mut(&p.0)) else { return };
     // The picture holds the blue of a fine day already
-    let share = 1.0 - (-(haze.1 - 0.00027).max(0.0) * 7_000.0).exp();
+    // (even then some air is added: seen pure, its blue would pass for glass)
+    let share = 1.0 - 0.74 * (-(haze.1 - 0.00027).max(0.0) * 7_000.0).exp();
     // Deferred rendering leaves the exposure out of what a material emits
     let air = haze.0 * share * camera.iter().next().map_or(0.0, |e| e.exposure());
     (m.base_color, m.emissive) = (Color::linear_rgb(1.0 - share, 1.0 - share, 1.0 - share), LinearRgba::rgb(air.x, air.y, air.z));

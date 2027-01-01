@@ -1265,9 +1265,9 @@ pub fn pose(
     for (lamp, material) in &lamps {
         let on = karts[lamp.0].body.braking;
         // In a tunnel the same lamp would burn white
-        let eased = if race.world.track.in_tunnel(karts[lamp.0].body.t) { 0.085 } else if daylight.night > 0.5 { 0.42 } else { 0.22 };
+        let eased = if race.world.track.in_tunnel(karts[lamp.0].body.t) { 0.7 } else { 1.0 };
         if let Some(m) = materials.get_mut(&material.0) {
-            let glow = eased * if on { 1_900.0 } else { 150.0 + daylight.night * 850.0 } * if daylight.night > 0.5 { 0.0042 } else { 1.0 };
+            let glow = eased * if on { 4.2 } else { 1.25 } * if daylight.night > 0.5 { 0.6 } else { 1.0 };
             // Pure red: any more of the others and the glass turns pink where it is brightest
             let wanted = LinearRgba::rgb(glow, glow * 0.006, glow * 0.002);
             if m.emissive != wanted {

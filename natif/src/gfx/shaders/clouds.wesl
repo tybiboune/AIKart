@@ -120,19 +120,24 @@ fn heaps(dir: vec3<f32>, sun: vec3<f32>, pixel: f32) -> vec4<f32> {
         let beyond = dot(sun.xz, ahead);
         var share = vec4(max(-across, 0.0), max(across, 0.0), max(-beyond, 0.0), max(beyond, 0.0));
         let above = max(sun.y - 0.35, 0.08) * 0.8;
-        let lit = (one.r * share.x + one.g * share.y + two.r * share.z + two.g * share.w + one.b * above) / (dot(share, vec4(1.0)) + above);
+        // Water drops pass the light on to each other: the small hollows fill, only the great ones stay grey
+        let wide_one = textureSampleLevel(heap_map, heap_sampler, uv, level + 3.0);
+        let wide_two = textureSampleLevel(heap_map, heap_sampler, uv + vec2(0.0, 0.5), level + 3.0);
+        let a1 = mix(one.rgb, wide_one.rgb, 0.55);
+        let a2 = mix(two.rg, wide_two.rg, 0.55);
+        let lit = (a1.r * share.x + a1.g * share.y + a2.r * share.z + a2.g * share.w + a1.b * above) / (dot(share, vec4(1.0)) + above);
         // Thin at its rim, a cloud in front of the sun is edged with light
         let c = max(dot(dir, sun), 0.0);
         let rim = one.a * (1.0 - one.a) * 4.0 * pow(c, 10.0);
         let shade = settings.ambient.rgb * (0.46 + 0.95 * one.b) ;
         // Its floor lies in the shade of all that stands above
-        let foot = mix(0.50, 1.0, smoothstep(0.86, 0.52, at.y));
+        let foot = mix(0.62, 1.0, smoothstep(0.88, 0.48, at.y));
         let light = settings.sun.rgb * (lit * mix(0.40, 0.30, c) * foot + rim * 0.55) + shade * mix(0.86, 1.0, foot);
         let far = array<f32, 3>(0.66, 0.86, 1.0)[k] * smoothstep(0.0, 0.05, dir.y);
         // The air eats away the rim: a clean outline would look like scissors
         let heart = textureSampleLevel(heap_map, heap_sampler, uv, level + 3.2).a;
         let ends = smoothstep(0.0, 0.07, at.x) * smoothstep(1.0, 0.93, at.x);
-        let cover = one.a * ends * mix(0.22, 1.0, smoothstep(0.34, 0.94, heart + ragged.y * 0.5)) * far * mix(1.0, 0.72, settings.night.x);
+        let cover = one.a * ends * mix(0.12, 1.0, smoothstep(0.36, 1.02, heart + ragged.y * 0.7)) * far * mix(1.0, 0.72, settings.night.x);
         sum = vec4(light * cover + sum.rgb * (1.0 - cover), cover + sum.a * (1.0 - cover));
     }
     return sum;

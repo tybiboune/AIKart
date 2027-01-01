@@ -796,7 +796,8 @@ impl World {
                 }
                 // Each vehicle is two circles, one behind the other, as wide as its wheels: nothing runs through anything
                 let ends = |body: &Body| [1.0, -1.0].map(|s| body.pos + body.heading() * s * (HALF_LENGTH - body.spec().half_width).max(0.2));
-                let (ra, rb) = (a.spec().half_width, b.spec().half_width);
+                // (the fat rear wheels stand out a little from the width that is used against the walls)
+                let (ra, rb) = (a.spec().half_width.max(1.17), b.spec().half_width.max(1.17));
                 let mut nearest = (f32::MAX, a.pos, b.pos);
                 for pa in ends(a) {
                     for pb in ends(b) {

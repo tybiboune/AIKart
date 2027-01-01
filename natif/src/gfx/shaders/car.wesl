@@ -259,7 +259,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.specular_occlusion *= worn;
         pbr_input.diffuse_occlusion *= mix(0.35, 1.0, worn);
         glow = (tint * 1.1 + 0.006) * (lift * 1.6 + under * mix(1.0, 0.55, black)) + (tint * 1.5 + 0.022) * wash + spark * 0.11 + world(r, p, 0.55) * (0.014 + 0.115 * pow(slant, 2.6)) + (ceiling * show.x * vec3(1.05, 1.0, 0.95) * mix(0.025, 0.050, black) + strip * show.y * 0.030) * rib * rib + rim * mix(0.34, 0.15, night);
-        glow *= mix(0.32, 1.08, worn) * mix(1.0, 0.66, black * max(vault, 0.85 * climate.ground.y));
+        glow *= mix(0.32, 1.08, worn) * mix(1.0, 0.66, black * max(vault, 0.85 * climate.ground.y)) * mix(1.0, 0.64, black);
     } else {
         // Struck gold: polished reliefs, duller hollows
         pbr_input.material.base_color = vec4(vec3(1.0, 0.56, 0.10) * tint * 0.42, 1.0);

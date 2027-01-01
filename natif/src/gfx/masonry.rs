@@ -100,7 +100,7 @@ impl Shape {
         let mut s = Shape::rounded_box(size, (size.min_element() * 0.12).min(0.03));
         // A quoin or a lintel is one dressed stone, not a small wall with its joints
         let middle = size.element_sum() - size.max_element() - size.min_element();
-        let c = if c.w == STONE && middle < 0.75 { (c.truncate() * Vec3::new(0.76, 0.73, 0.69)).extend(DRESSED) } else { c };
+        let c = if c.w == STONE && middle < 0.75 && size.max_element() < 2.2 { (c.truncate() * Vec3::new(0.76, 0.73, 0.69)).extend(DRESSED) } else { c };
         // Each one is cut from another place of the picture, above the damp foot of the walls
         let p = t.translation;
         let place = Vec2::new((p.x * 3.17 + p.y * 7.31 + p.z * 1.93).rem_euclid(5.0), 2.0 + (p.x * 2.11 + p.y * 1.37 + p.z * 5.53).rem_euclid(5.0));

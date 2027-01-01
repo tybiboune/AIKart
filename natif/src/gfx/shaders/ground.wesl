@@ -286,9 +286,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let grain = sample_layer(settings.layers[k], q, gx * s * 3.9, gy * s * 3.9, pick);
             let even = textureSampleLevel(albedo_maps, albedo_sampler, q, settings.layers[k], 7.0).rgb;
             let share = smoothstep(55.0, 18.0, distance);
-            let more = clamp(dot(grain.color.rgb, vec3(0.3, 0.6, 0.1)) / max(dot(even, vec3(0.3, 0.6, 0.1)), 0.02), 0.34, 1.75);
-            layers[k].color = vec4(layers[k].color.rgb * mix(1.0, more, 0.44 * share), layers[k].color.a);
-            layers[k].surface = vec4(layers[k].surface.xy + (grain.surface.xy - 0.5) * 0.95 * share, layers[k].surface.zw);
+            let more = clamp(dot(grain.color.rgb, vec3(0.3, 0.6, 0.1)) / max(dot(even, vec3(0.3, 0.6, 0.1)), 0.02), 0.45, 1.55);
+            layers[k].color = vec4(layers[k].color.rgb * mix(1.0, more, 0.26 * share), layers[k].color.a);
+            layers[k].surface = vec4(layers[k].surface.xy + (grain.surface.xy - 0.5) * 0.70 * share, layers[k].surface.zw);
         }
         // Far away, a larger version of the same material replaces the fine one
         let far = smoothstep(25.0, 120.0, distance) * 0.6;

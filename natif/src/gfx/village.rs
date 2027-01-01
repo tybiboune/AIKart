@@ -598,7 +598,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, meshes: &mut Ass
                             Level,
                             Transform::from_translation(plot.at.transform_point(p) - Vec3::Y * 0.05),
                             super::glints::Glint { light: Vec3::new(1.0, 0.35, 0.05) * 420.0, radius: 0.13, kart: None },
-                            PointLight { color: Color::srgb(1.0, 0.62, 0.27), intensity: 2_100.0, range: 13.0, radius: 0.1, shadow_maps_enabled: false, ..default() },
+                            PointLight { color: Color::srgb(1.0, 0.62, 0.27), intensity: 3_600.0, range: 14.0, radius: 0.1, shadow_maps_enabled: false, ..default() },
                         ));
                     }
                 }

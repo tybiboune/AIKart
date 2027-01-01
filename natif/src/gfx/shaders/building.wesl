@@ -73,14 +73,26 @@ struct Rubble {
     own: vec3<f32>,
 }
 
-/// How many times the picture of the lining is laid in a metre
-const QUARRY = 0.26;
+/// How many times the picture of the lining is laid in a metre: large stones on the walls, small ones in the vault
+const QUARRY = 0.27;
+const SMALL = 0.47;
+/// Height of the string course that parts them, along the lining (see tunnel.rs)
+const COURSE = 4.25;
+fn quarry_scale(y: f32) -> f32 {
+    return select(QUARRY, SMALL, min(y, GIRTH - y) > COURSE);
+}
+/// Each bay shows another piece of the picture: the piers hide the change
+fn quarry_shift(x: f32) -> vec2<f32> {
+    let bay = floor(x / BAY);
+    return fract(vec2(bay * 0.377, bay * 0.619));
+}
 
 /// The lining: roughly squared stones, whose relief is in the picture. `at`: metres on the wall. `dx`, `dy`: size of a pixel there
 fn rubble(at: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> Rubble {
     var out: Rubble;
+    let scale = quarry_scale(at.y);
     // Their shape only: seen too sharp, the grain would bristle with needles
-    out.high = textureSampleGrad(albedo_maps, albedo_sampler, at * QUARRY, 29u, max(abs(dx), vec2(0.006)) * sign(dx + 1e-9) * QUARRY * 1.5, max(abs(dy), vec2(0.006)) * sign(dy + 1e-9) * QUARRY * 1.5).a;
+    out.high = textureSampleGrad(albedo_maps, albedo_sampler, at * scale + quarry_shift(at.x), 29u, max(abs(dx), vec2(0.006)) * sign(dx + 1e-9) * scale * 1.5, max(abs(dy), vec2(0.006)) * sign(dy + 1e-9) * scale * 1.5).a;
     out.edge = out.high * 0.16;
     out.own = textureSampleLevel(noise_map, noise_sampler, at / 6.7, 0.0).xyz;
     return out;
@@ -204,9 +216,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var swell = vec2(0.0);
     var seen_ = 1.0;
     if kind == VAULT {
-        scale = QUARRY;
+        scale = quarry_scale(in.uv.y);
         let near = smoothstep(48.0, 20.0, far);
-        let deepness = 0.17 * near;
+        let deepness = select(0.15, 0.085, scale > 0.4) * near;
         let gx = s1 * mip;
         let gy = s2 * mip;
         let pixel = max(length(gx), length(gy));
@@ -228,7 +240,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
         stone = rubble(spot, gx, gy);
         let step_ = max(pixel * 1.2, 0.014);
-        swell = (vec2(rubble(spot + vec2(step_, 0.0), gx, gy).high, rubble(spot + vec2(0.0, step_), gx, gy).high) - stone.high) / step_ * 0.17 * smoothstep(0.16, 0.03, pixel);
+        swell = (vec2(rubble(spot + vec2(step_, 0.0), gx, gy).high, rubble(spot + vec2(0.0, step_), gx, gy).high) - stone.high) / step_ * select(0.15, 0.10, scale > 0.4) * smoothstep(0.16, 0.03, pixel);
         // The nearest lantern, seen from this stone: it hangs on the pier, out of the wall
         let bay = (spot.x + 0.85) / BAY;
         let hung = vec2(round(bay) * BAY - 0.85, select(GIRTH - 3.3, 3.3, spot.y < GIRTH * 0.5));
@@ -245,7 +257,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let alone = smoothstep(0.5, 0.30, abs(bay - round(bay)));
             seen_ = 1.0 - smoothstep(0.01, 0.16, hidden) * alone * near;
         }
-        uv = spot * scale;
+        uv = spot * scale + quarry_shift(spot.x);
         layer = 29u;
     }
     let texel = textureSampleGrad(albedo_maps, albedo_sampler, uv, layer, s1 * scale * mip, s2 * scale * mip);
@@ -294,13 +306,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let grain = clamp(dot(texel.rgb, vec3(0.30, 0.59, 0.11)) / max(dot(even, vec3(0.30, 0.59, 0.11)), 0.02), 0.30, 1.90);
         let quarry = textureSample(noise_map, noise_sampler, in.uv / 5.3);
         let tone = dot(texel.rgb, vec3(0.30, 0.59, 0.11));
-        let body = mix(vec3(tone), texel.rgb, mix(0.62, 1.12, smoothstep(0.35, 0.65, stone.own.x)));
+        let body = mix(vec3(tone), texel.rgb, mix(0.34, 0.80, smoothstep(0.35, 0.65, stone.own.x)));
         color = tint * 1.45 * body * mix(0.78, 1.20, stone.own.z) * (0.78 + quarry.y * 0.44);
         // Old mortar, deep between them: nearly black where no light goes
         let joint = smoothstep(0.045, 0.004, stone.edge);
         color = mix(color, tint * vec3(0.085, 0.072, 0.058), joint * 0.88);
         ao = mix(0.26, 1.0, smoothstep(0.02, 0.62, stone.high)) * mix(1.0, surface.a, 0.6);
         color *= mix(0.16, 1.0, seen_) * mix(0.62, 1.0, smoothstep(0.0, 0.5, stone.high));
+        // Here and there an old coat of lime still holds, and fills the joints: no two bays look the same
+        let coat = textureSample(noise_map, noise_sampler, in.uv / vec2(8.3, 6.1) + 0.41);
+        let limed = smoothstep(0.555, 0.600, coat.x * 0.66 + coat.y * 0.20 + fine.z * 0.14) * smoothstep(0.9, 1.6, min(in.uv.y, GIRTH - in.uv.y));
+        color = mix(color, tint * vec3(0.46, 0.42, 0.36) * (0.72 + 0.5 * fine.y) * mix(0.55, 1.0, smoothstep(0.05, 0.45, stone.high)), limed * 0.86);
+        swell *= 1.0 - 0.72 * limed;
+        ao = mix(ao, 0.92, limed * 0.8);
         // Moss in the joints, from the foot of the wall up, and where the water runs
         let moss = smoothstep(0.46, 0.66, quarry.z * 0.6 + fine.y * 0.4 + 0.22 * smoothstep(2.0, 0.2, in.uv.y) + 0.16 * joint) * smoothstep(4.6, 0.6, min(in.uv.y, GIRTH - in.uv.y));
         color = mix(color, vec3(0.060, 0.085, 0.022) * (0.5 + grain * 0.8) * mix(0.4, 1.0, seen_), moss * mix(0.38, 0.92, 1.0 - smoothstep(0.1, 0.5, stone.high)));
@@ -310,7 +328,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         rough = mix(clamp(surface.b, 0.55, 0.95), 0.30 + 0.22 * (1.0 - grain * 0.5), seep);
         reflectance = mix(0.34, 0.62, seep) * mix(0.15, 1.0, seen_);
         // Between two lanterns the cold light of the mouths lingers
-        glow = color * ao * vec3(0.52, 0.74, 1.12) * mix(620.0, 1.0, night);
+        glow = color * ao * vec3(0.52, 0.74, 1.12) * mix(430.0, 1.0, night);
         // Its own shape first, then the marks of the tools
         tn = normalize(vec3(-swell * 1.15 + tangent_normal(surface).xy * 0.75, 1.0));
         porosity = 0.8;
@@ -358,7 +376,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if kind == FLAME {
         // Frosted panes: bright around the flame, amber towards the iron
         let heart = exp(-dot(in.uv, in.uv) * 90.0);
-        glow = tint * mix(vec3(1.0, 0.44, 0.11), vec3(1.0, 0.74, 0.36), heart) * (0.34 + 1.90 * heart) * mix(4300.0, 34.0, night);
+        glow = tint * mix(vec3(1.0, 0.44, 0.11), vec3(1.0, 0.74, 0.36), heart) * (0.42 + 2.6 * heart) * mix(17000.0, 52.0, night);
         // (nearly black by itself: its own lamp burns just behind, and would bleach it)
         color = vec3(0.03);
         rough = 0.3;
@@ -467,8 +485,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let foot = exp(-max(in.uv.y, 0.0) / 0.55) * f32(kind == PLASTER || kind == STONE || kind == DRESSED || kind == VAULT) * (1.0 - abs(n.y));
     let shelter = open_sky(contact_map, contact_sampler, p.xz + n.xz * 0.45, settings.climate.season.z);
     let shade = mix(1.0, shelter, max(level_ * f32(kind == PAVING || kind == GRAVEL || kind == ASPHALT || kind == STONE), foot)) * (1.0 - 0.30 * foot);
-    color *= mix(0.42, 1.0, smoothstep(0.25, 1.0, shade));
-    ao *= shade;
+    // Never quite black: the sunlit stones close by always send something back
+    color *= mix(mix(0.66, 0.42, night), 1.0, smoothstep(0.25, 1.0, shade));
+    ao *= mix(mix(0.38, 0.0, night), 1.0, shade);
     pbr_input.material.base_color = vec4(color, 1.0);
     pbr_input.material.perceptual_roughness = clamp(rough, 0.04, 1.0);
     pbr_input.material.metallic = metal;
@@ -481,7 +500,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let around = surroundings(bounce_map, contact_sampler, p, n, settings.climate.season.z);
         let facing = max(0.35, 1.0 + 0.8 * (dot(pbr_input.N, n) - 1.0) * 3.0);
         glow += color * (1.0 - metal) * ao * around.light * facing * 0.3183 * settings.climate.sun.w;
-        pbr_input.diffuse_occlusion *= mix(0.42, 1.0, around.sky);
+        pbr_input.diffuse_occlusion *= mix(select(0.42, 0.60, n.y > 0.7), 1.0, around.sky);
     }
     pbr_input.material.emissive = vec4(glow * view.exposure, 0.0);
     // Wet pavement

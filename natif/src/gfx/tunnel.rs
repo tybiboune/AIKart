@@ -199,7 +199,7 @@ pub fn build(track: &Track, start: f32, long: f32, seed: u32) -> Tunnel {
             let corner = smoothstep(0.45, 1.5, (d - arch).abs()) * (0.45 + 0.55 * smoothstep(0.0, 0.9, high));
             // Soot everywhere but around the lanterns, where the stone is kept clean: night between two pools of light
             let lantern = Vec2::new((d - arch + 0.75) / 2.7, (high - SPRING - 0.1) / 2.6).length_squared();
-            let pool = 0.24 + 1.02 * (-lantern).exp();
+            let pool = 0.13 + 1.13 * (-lantern).exp();
             // The smoke of every lantern has blackened the vault above it
             let plume = (-((d - arch + 0.85) / (0.35 + 0.16 * (high - SPRING).max(0.0))).powi(2)).exp() * smoothstep(SPRING + 1.3, SPRING + 2.4, high) * smoothstep(SPRING + 6.5, SPRING + 3.5, high);
             let near_day = (-d.min(long - d) / 5.0).exp();

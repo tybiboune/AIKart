@@ -877,6 +877,11 @@ pub fn pavement(track: &Track) -> Vec<Shape> {
                     let long = beside(0.475).distance(beside(-0.475)) + 0.06;
                     let first = s.vertices.len();
                     s.block(Vec3::new(0.40, tall, long), Transform::from_translation(foot - Vec3::Y * tall / 2.0).with_rotation(turn), wall);
+                    for v in &mut s.vertices[first..] {
+                        let from = v.pos - foot;
+                        let end = v.normal.dot(f.heading).abs() > 0.7;
+                        v.uv = Vec2::new(40.0 + dir * d + from.dot(if end { f.left } else { f.heading }), 4.0 + if v.normal.y.abs() > 0.7 { from.dot(f.left) } else { from.y });
+                    }
                     s.block(Vec3::new(0.52, 0.10, long), Transform::from_translation(foot + Vec3::Y * 0.05).with_rotation(turn), hex(0xd8d0c0, DRESSED));
                     let ahead = track.road_point(wrap(at + 0.5 / track.length), half * side).y - track.road_point(wrap(at - 0.5 / track.length), half * side).y;
                     for v in &mut s.vertices[first..] {
