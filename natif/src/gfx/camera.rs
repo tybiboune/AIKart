@@ -3,6 +3,7 @@
 use super::sky::Daylight;
 use crate::game::{Race, View};
 use aikart_sim::noise::{lerp, smoothstep};
+use aikart_sim::track::wrap;
 use bevy::anti_alias::taa::TemporalAntiAliasing;
 use bevy::camera::{Exposure, Hdr};
 use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass, MotionVectorPrepass, NormalPrepass};
@@ -295,9 +296,15 @@ pub fn chase(
         **tone = curve;
     }
     let dim = smoothstep(0.5, 1.0, world.weather.sky.cloud).max(super::sky::overcast(&world.weather.sky)) * 2.1;
-    exposure.ev100 = lerp(daylight.ev100 - dim * (1.0 - daylight.night), 13.2 - daylight.night * 9.5, chase.tunnel);
+    // Under a dark sky the eye turns to the daylight before the way out, or the country beyond would be black
+    let t = world.karts[view.kart].body.t;
+    let way = track.tunnels.iter().filter(|s| wrap(t - s.start) <= s.len).map(|s| (s.len - wrap(t - s.start)) * track.length).fold(1000.0f32, f32::min);
+    let used = chase.tunnel * (1.0 - 0.52 * smoothstep(48.0, 8.0, way) * dim / 2.1 * (1.0 - daylight.night));
+    exposure.ev100 = lerp(daylight.ev100 - dim * (1.0 - daylight.night), 13.2 - daylight.night * 9.5, used);
     // The eye opens up in the shade of the trees
     exposure.ev100 -= woods.as_ref().map_or(0.0, |w| w.depth) * 0.22 * (1.0 - daylight.night) * (1.0 - chase.tunnel);
+    // A storm is dark, never blind
+    exposure.ev100 -= world.weather.sky.storm * (1.0 - world.weather.sky.snow) * 0.38 * (1.0 - daylight.night) * (1.0 - chase.tunnel);
     // The mist under the trees is luminous
     exposure.ev100 -= world.weather.sky.fog * (1.0 - super::sky::overcast(&world.weather.sky)) * 0.32 * (1.0 - daylight.night) * (1.0 - chase.tunnel);
     exposure.ev100 += look.darker * (1.0 - daylight.night) * (1.0 - chase.tunnel);

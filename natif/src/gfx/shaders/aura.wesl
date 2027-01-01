@@ -2,6 +2,9 @@
 
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 import bevy_pbr::render::forward_io::VertexOutput;
+import bevy_pbr::render::view_transformations::depth_ndc_to_view_z;
+@if(DEPTH_PREPASS)
+import bevy_pbr::prepass::utils::prepass_depth;
 
 struct AuraSettings {
     /// rgb: light (cd/m2), a: how much it hides what is behind
@@ -58,6 +61,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     // The bubble of a rival right against the camera must not cover the picture
     let near = smoothstep(2.2, 4.5, length(view.world_position - in.world_position.xyz));
-    let k = settings.options.y * near;
+    var k = settings.options.y * near;
+@if(DEPTH_PREPASS) {
+    // The glass thins out in front of the tyres and the paint it almost touches: they stay solid and dark
+    if settings.options.x < 0.5 {
+        let behind = -depth_ndc_to_view_z(prepass_depth(in.position, 0u));
+        let here = -depth_ndc_to_view_z(in.position.z);
+        k *= mix(0.10, 1.0, smoothstep(0.05, 1.5, behind - here));
+    }
+}
     return vec4(settings.color.rgb * light * view.exposure * k, cover * k);
 }

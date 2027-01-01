@@ -147,10 +147,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // A spray seen on its edge is a smear of stretched leaves: it melts away, and lets the sky through the crown
     if settings.tint.w < 0.35 {
         let across = normalize(cross(dpdx(in.world_position.xyz), dpdy(in.world_position.xyz)));
-        let open = smoothstep(0.10, 0.40, abs(dot(across, normalize(view.world_position - in.world_position.xyz)))) + smoothstep(40.0, 80.0, off);
+        let close = smoothstep(16.0, 8.0, off);
+        let open = smoothstep(0.10 + 0.16 * close, 0.40 + 0.18 * close, abs(dot(across, normalize(view.world_position - in.world_position.xyz)))) + smoothstep(40.0, 80.0, off);
         // whole leaves at a time, with a clean edge, never pixel by pixel
         let draw = 0.12 + 0.76 * value2(in.uv * 46.0 + in.color.g * 3.0);
         if open < draw { discard; }
+        // A bough that comes into the face of the driver draws aside (the sun, that looks without perspective, still sees it)
+        if view.clip_from_view[3][3] < 0.5 && smoothstep(2.4, 6.0, off) < draw { discard; }
     }
 }
     // A painted figure seen from its edge is a splinter: nothing is better
@@ -251,7 +254,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let close_ = smoothstep(8.0, 2.5, distance(view.world_position, in.world_position.xyz));
         color *= 1.0 + (value2(in.uv * 760.0) * 0.6 + value2(in.uv * 1710.0) * 0.4 - 0.5) * 0.62 * close_;
         // Under a closed sky the light comes from everywhere and goes through the crown: it is never a black mass
-        color *= 1.0 + 0.75 * (1.0 - 0.8 * climate.wind.z) * (1.0 - climate.sun.w) * (1.0 - climate.wind.w) * (1.0 - climate.ground.y) * (1.0 - 0.55 * climate.season.x);
+        color *= 1.0 + mix(0.75, 0.95, climate.wind.z) * (1.0 - climate.sun.w) * (1.0 - climate.wind.w) * (1.0 - climate.ground.y) * (1.0 - 0.55 * climate.season.x);
         // Young leaves are fresh green, not lime: what leans to yellow is brought back
         let lime = smoothstep(0.62, 0.86, color.r / max(color.g, 0.01)) * step(color.r, color.g * 1.02) * (1.0 - climate.season.x) * (1.0 - climate.wind.w);
         color *= mix(vec3(1.0), vec3(0.74, 0.90, 0.98), lime * (0.75 + 0.25 * (1.0 - climate.sun.w)));

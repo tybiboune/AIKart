@@ -62,7 +62,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 @if(DEPTH_PREPASS) {
     let behind = -depth_ndc_to_view_z(prepass_depth(in.position, 0u));
     let here = -depth_ndc_to_view_z(in.position.z);
-    soft = saturate((behind - here) / mix(0.6, 0.12, glow)) * saturate((here - mix(1.2, 0.3, glow)) / mix(3.5, 1.2, glow));
+    // A puff that brushes a tyre must not veil it: it only shows where there is room behind it
+    soft = smoothstep(mix(0.25, 0.0, glow), mix(1.9, 0.14, glow), behind - here) * saturate((here - mix(1.2, 0.3, glow)) / mix(3.5, 1.2, glow));
 }
     alpha *= in.color.a * soft;
     if glow > 0.5 {

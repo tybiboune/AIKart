@@ -168,7 +168,7 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
             super::grove::trunk(&mut wood, &trunk, r * 1.25, r * 0.16, 0.8, &roots, sides, seed as i32);
             let boughs = if birch { 15 } else { 13 };
             // Without its leaves the crown lets the sky through
-            let (per, cards, scale) = if bare { [(5, 2, 0.95), (3, 2, 1.2), (2, 1, 1.6)] } else { [(8, 2, 1.0), (5, 2, 1.30), (4, 1, 1.6)] }[detail];
+            let (per, cards, scale) = if bare { [(5, 2, 0.95), (3, 2, 1.2), (2, 1, 1.6)] } else { [(5, 2, 1.0), (4, 2, 1.18), (3, 1, 1.45)] }[detail];
             let (per, scale) = if thin { (2, scale * 1.35) } else { (per, scale) };
             let cell = if birch { Vec2::new(1.0, 0.0) } else { Vec2::ZERO };
             for b in 0..boughs {
@@ -193,7 +193,8 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
                     let scatter = Vec3::new(rng.centered(), rng.centered() * 0.7, rng.centered());
                     let at = on + scatter * crown_radius * 0.27;
                     let dir = out * 0.8 + Vec3::new(rng.centered(), 0.35 + if birch { -0.5 } else { 0.0 }, rng.centered());
-                    let size = height * if birch { 0.198 } else { 0.165 } * rng.range(0.8, 1.2) * scale;
+                    // Fewer sprays and larger leaves: small ones blur into a green smoke as soon as the kart moves
+                    let size = height * if birch { 0.305 } else { 0.165 } * rng.range(0.8, 1.2) * scale;
                     tuft(&mut leaves, at - dir.normalize() * size * 0.35, dir, size, foliage_cell(cell), (crown, crown_radius), Some(cushion), &mut rng, cards);
                 }
             }
@@ -1163,7 +1164,7 @@ pub fn spawn(
             .collect();
         let wood = wood(bark_tint, species, foliage);
         let low = matches!(species, Species::Bush | Species::Oleander);
-        let far = if low { [20.0, 60.0, 240.0] } else { [26.0, 95.0, 4000.0] };
+        let far = if low { [20.0, 60.0, 240.0] } else { [23.0, 78.0, 4000.0] };
         let mut crowns = vec![];
         // Those seen most have more shapes
         let sorts = if matches!(species, Species::Fir | Species::Oak | Species::Birch) { 7 } else { 4 };
@@ -1415,16 +1416,17 @@ fn land_maps(track: &Track, terrain: &Terrain, site: &super::site::Site, canopy:
                     let bank = terrain.ground(track, x, z) - h;
                     // Weeds push through the gravel of the verge, in patches, thicker away from the kerb
                     if bank > -0.12 && !track.in_tunnel(t) {
-                        let weeds = (0.42 + 0.58 * smoothstep(-0.14, 0.12, fbm(x / 2.6, z / 2.6, terrain.seed + 77, 2))) * smoothstep(0.30, SHOULDER_WIDTH * 0.60, edge);
+                        let weeds = (0.62 + 0.38 * smoothstep(-0.14, 0.12, fbm(x / 2.6, z / 2.6, terrain.seed + 77, 2))) * smoothstep(0.12, 0.85, edge);
                         density = density.max(weeds);
                     }
                     lift = (bank / 16.0).clamp(0.0, 1.0);
                     if bank > 0.0 {
-                        density = density.max(smoothstep(SHOULDER_WIDTH * 0.62, SHOULDER_WIDTH + 0.5, edge));
-                        tall = (tall * smoothstep(SHOULDER_WIDTH, SHOULDER_WIDTH + 4.0, edge)).clamp(0.20, 0.80);
+                        density = density.max(smoothstep(0.35, 1.25, edge));
+                        let patch = smoothstep(-0.10, 0.22, fbm(x / 4.2, z / 4.2, terrain.seed + 78, 2));
+                        tall = (tall * smoothstep(0.5, SHOULDER_WIDTH + 2.5, edge)).clamp(0.24 + 0.22 * patch * smoothstep(0.5, 1.4, edge), 0.80);
                     }
                 }
-                if edge < 0.4 || (track.walled(t) && edge < 1.5) || (track.on_street(t) && edge < aikart_sim::track::PAVEMENT + 1.1) {
+                if edge < 0.22 || (track.walled(t) && edge < 1.5) || (track.on_street(t) && edge < aikart_sim::track::PAVEMENT + 1.1) {
                     density = 0.0;
                 }
                 if worn[j * n + i] > 0 {
@@ -1437,7 +1439,7 @@ fn land_maps(track: &Track, terrain: &Terrain, site: &super::site::Site, canopy:
                 // Little grass grows in the shade
                 let shade = canopy.at(x, z);
                 // but under a tree that stands alone the light comes in from the sides
-                let deep = 0.35 + 0.55 * smoothstep(0.3, 0.75, wood(x, z));
+                let deep = 0.22 + 0.40 * smoothstep(0.3, 0.75, wood(x, z));
                 density *= 1.0 - deep * smoothstep(0.3, 0.85, shade);
                 tall *= (1.0 - 0.8 * mown[j * n + i]) * (1.0 - 0.5 * shade);
                 if density > 0.0 && lift <= 0.0 {

@@ -130,11 +130,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if kind == WOOD { layer = 11u; scale = 0.55; }
     if kind == GRAVEL { layer = 5u; scale = 0.4; }
     if kind == ASPHALT { layer = 4u; scale = 0.3; }
-    if kind == VAULT { layer = 9u; scale = 0.60; }
+    if kind == VAULT { layer = 9u; scale = 0.47; }
+    // Above the string course the vault is made of cut stones, in long even rows; the walls are rubble
+    let hewn = kind == VAULT && n.y < -0.183;
+    if hewn { layer = 18u; scale = 0.36; }
     var uv = in.uv * scale;
     // Thickness of the relief, in metres
     var thick = 0.0;
-    if kind == VAULT { thick = 0.085; }
+    if kind == VAULT { thick = select(0.085, 0.035, hewn); }
     if kind == STONE { thick = 0.11; }
     if kind == PAVING { thick = 0.055; }
     if kind == TILES { thick = 0.075; }
@@ -204,9 +207,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if kind == VAULT {
         // Dark joints, stones of several quarries, and water that seeps down the wall
         let round_ = textureSampleGrad(albedo_maps, albedo_sampler, uv, layer, s1 * scale * mip * 4.0, s2 * scale * mip * 4.0).a;
-        color *= mix(0.26, 1.08, smoothstep(0.18, 0.55, round_)) * vec3(0.62, 0.56, 0.54);
+        // Lime mortar in the joints: darker than the stones, never black
+        let joint = 1.0 - smoothstep(0.18, 0.55, round_);
+        color = mix(color * 1.08, mix(color * 0.45, vec3(0.20, 0.175, 0.145), 0.55) * 0.72, joint * select(1.0, 0.6, hewn)) * mix(vec3(0.62, 0.56, 0.54), vec3(0.60, 0.57, 0.57), f32(hewn));
         let quarry = textureSample(noise_map, noise_sampler, in.uv / 5.3);
-        color *= mix(vec3(1.06, 0.95, 0.82), vec3(0.72, 0.71, 0.76), smoothstep(0.35, 0.65, quarry.x)) * (0.66 + quarry.y * 0.60);
+        color *= mix(vec3(1.10, 0.96, 0.80), vec3(0.66, 0.68, 0.76), smoothstep(0.38, 0.60, quarry.x)) * (0.58 + quarry.y * 0.76);
+        // Moss at the foot and where the water runs
+        let moss = smoothstep(0.50, 0.68, quarry.z * 0.6 + fine.y * 0.4 + 0.24 * smoothstep(2.0, 0.2, in.uv.y)) * smoothstep(4.2, 0.6, in.uv.y);
+        color = mix(color, color * vec3(0.62, 0.92, 0.36), moss * 0.75);
         // (from the springing down: at the crown it would draw rings)
         let seep = smoothstep(0.56, 0.74, textureSample(noise_map, noise_sampler, vec2(in.uv.x / 7.0, in.uv.y / 38.0)).y + (fine.x - 0.5) * 0.30) * smoothstep(0.55, 0.15, -n.y);
         color *= 1.0 - 0.45 * seep;
@@ -215,14 +223,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         tn = normalize(vec3(tn.xy * 0.95 * (1.0 - 0.75 * seep), tn.z));
     }
     if kind == STONE && in.uv.y > 1.2 {
-        // A wall of bare stone keeps rags of its old render, and tones that change from one end to the other
+        // The tones of a wall of bare stone change from one end to the other
         let rag = textureSample(noise_map, noise_sampler, in.uv / 11.0 + 0.23);
         color *= mix(vec3(0.74, 0.73, 0.74), vec3(1.16, 1.06, 0.92), smoothstep(0.34, 0.66, rag.x)) * mix(0.84, 1.10, rag.z);
-        let kept = smoothstep(0.02, 0.10, rag.y * 0.72 + fine.x * 0.28 - 0.585 - texel.a * 0.05) * smoothstep(1.2, 2.2, in.uv.y);
-        let lime = textureSampleGrad(albedo_maps, albedo_sampler, in.uv * 0.4, 8u, s1 * 0.4 * mip, s2 * 0.4 * mip).rgb;
-        color = mix(color, lime * vec3(0.80, 0.72, 0.58), kept * 0.92);
-        tn = normalize(vec3(tn.xy * (1.0 - 0.8 * kept), tn.z));
-        ao = mix(ao, 1.0, kept);
     }
     if kind == TILES {
         color *= 0.8 + fine.y * 0.4;
@@ -283,7 +286,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let inside = room(in.uv, normalize(ray), tint.r, 0.0);
             color = inside * 0.10;
             let warm = mix(vec3(1.0, 0.34, 0.06), vec3(1.0, 0.50, 0.15), fract(tint.r * 5.7));
-            glow = inside * warm * (10.0 * night + 620.0 * gloom) * tint.g;
+            glow = inside * warm * (10.0 * night + 2100.0 * gloom) * max(tint.g, 0.9 * gloom * step(0.45, fract(tint.r * 13.7)));
             // The sky, its clouds and the sunlit houses across the street, on the panes
             let mirror = reflect(-to_eye, normalize(n + (t * bow.x + b * bow.y) * 1.6));
             let at = textureSampleLevel(noise_map, noise_sampler, mirror.xz / (max(mirror.y, 0.0) + 0.35) * 0.24 + p.xz / 300.0, 1.0);

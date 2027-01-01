@@ -122,7 +122,7 @@ fn embankments(track: &Track, terrain: &Terrain, canopy: &Canopy) -> Vec<Mesh> {
     let half = track.width() / 2.0;
     let steps = (track.length / 1.5).ceil() as usize;
     // (distance past the shoulder as a fraction of the bank, -1..0 on the shoulder)
-    let columns: Vec<f32> = [-1.0, -0.5, 0.0].into_iter().chain((1..=9).map(|k| k as f32 / 9.0)).collect();
+    let columns: Vec<f32> = [-1.0, -0.84, -0.66, -0.42, 0.0].into_iter().chain((1..=9).map(|k| k as f32 / 9.0)).collect();
     let mut out = vec![];
     for side in [1.0f32, -1.0] {
         let mut s = Shape::default();
@@ -147,8 +147,10 @@ fn embankments(track: &Track, terrain: &Terrain, canopy: &Canopy) -> Vec<Mesh> {
                 if c > 0.0 {
                     p.y += rough * 0.22 * smoothstep(0.0, 0.3, c);
                 }
-                let stones = 1.0 - smoothstep(-0.15, 0.12, c + rough * 0.12);
-                let bare = smoothstep(0.25, 0.6, fbm(p.x / 11.0, p.z / 11.0, terrain.seed + 91, 3)) * 0.7 * (1.0 - stones);
+                // Half a metre of gravel, then the turf comes back with a ragged edge
+                let ragged = fbm(p.x / 1.7, p.z / 1.7, terrain.seed + 92, 2);
+                let stones = 1.0 - smoothstep(-0.94, -0.58, c + rough * 0.30 + ragged * 0.34);
+                let bare = smoothstep(0.25, 0.6, fbm(p.x / 11.0, p.z / 11.0, terrain.seed + 91, 3)) * 0.42 * (1.0 - stones);
                 let meadow = smoothstep(-0.15, 0.3, fbm(p.x / 55.0, p.z / 55.0, terrain.seed + 31, 3));
                 let grass = 1.0 - stones - bare;
                 s.vertex(p, Vec3::Y, Vec2::ZERO, Vec4::new(grass * (1.0 - meadow), grass * meadow, stones, bare) * (1.0 + canopy.at(p.x, p.z) * (1.0 - stones * 0.7)));

@@ -252,7 +252,7 @@ fn cushion(s: &mut Shape, rng: &mut Rng, t: Transform, radii: Vec3, leaves: &[u3
     // A dark heart, so that one never sees through it
     let mut heart = Shape::sphere(1.0, if near { 8 } else { 5 }).tinted(tone(0x34541f, 0.8, LEAF));
     heart.vertices.iter_mut().for_each(|v| v.uv = Vec2::ZERO);
-    s.add(&heart, t * Transform::from_scale(radii * 0.72));
+    s.add(&heart, t * Transform::from_scale(radii * if near { 0.68 } else { 0.56 }));
     let count = (area / (leaf * leaf * 1.75) * share) as usize;
     let place = |rng: &mut Rng, low: f32| {
         let mut d = anywhere(rng);

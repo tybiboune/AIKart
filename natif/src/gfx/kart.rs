@@ -58,6 +58,8 @@ fn grey(v: f32) -> Vec4 {
     Vec4::new(v, v, v, 1.0)
 }
 const BLACK: Vec4 = Vec4::new(0.032, 0.031, 0.032, 1.0);
+/// Cloth of the racing suits: a deep grey, that keeps its folds in the shade
+const SUIT: Vec4 = Vec4::new(0.125, 0.128, 0.142, 1.0);
 const CARBON: Vec4 = Vec4::new(0.03, 0.031, 0.034, 1.0);
 const WHITE: Vec4 = Vec4::new(0.82, 0.82, 0.80, 1.0);
 
@@ -93,7 +95,10 @@ impl Model {
         Self { parts: HashMap::new(), wheels: vec![], head, steering, lamps: vec![], tails: vec![], exhausts: vec![], decals: vec![] }
     }
     fn put(&mut self, finish: Finish, bone: Bone, shape: Shape, color: Vec4) {
-        let mut shape = shape.tinted(color);
+        self.lay(finish, bone, shape.tinted(color));
+    }
+    /// A part whose colours are already on its vertices
+    fn lay(&mut self, finish: Finish, bone: Bone, mut shape: Shape) {
         if finish == Finish::Paint && bone == Bone::Body {
             // Dust and rubber cling to the lower bodywork, in splashes; what looks at the ground stays in its shade
             for p in &mut shape.vertices {
@@ -194,65 +199,73 @@ impl Model {
         let mut hem: Vec<Vec3> = shell.iter().map(|row| row[0]).collect();
         hem.extend(shell[10].iter().skip(1).copied());
         hem.extend(shell.iter().rev().skip(1).map(|row| row[12]));
-        put(self, Finish::Matt, Shape::tube(&hem, |_| 0.011, 8), accent);
+        put(self, Finish::Matt, Shape::tube(&hem, |_| 0.013, 8), grey(0.09));
         let shell = Shape::grid(&shell, false).smooth(1.2);
         let mut back = shell.clone().flipped();
         back.vertices.iter_mut().for_each(|p| p.normal = -p.normal);
         put(self, Finish::Matt, shell, grey(0.045));
         put(self, Finish::Matt, back, CARBON);
         put(self, Finish::Matt, block((0.56, 0.14, 0.52), 0.06).at(0.0, -0.08, 0.05), grey(0.04));
+        // Quilted padding on its back, where the eye of the follower falls
+        for (f, wide, high) in [(0.22f32, 0.50, 0.19), (0.47, 0.49, 0.20), (0.72, 0.46, 0.20), (0.945, 0.40, 0.15)] {
+            for s in [-1.0f32, 1.0] {
+                let pad = block((wide * 0.5 - 0.006, high - 0.008, 0.07), 0.032);
+                let at = Transform::from_xyz(s * wide * 0.25, f * 0.78 - 0.08, -0.20 - f * 0.24 - (f * PI).sin() * 0.03).with_rotation(Quat::from_rotation_x(-0.30));
+                put(self, Finish::Matt, pad.moved(at), grey(0.115));
+            }
+        }
         // Torso: from the hips to the shoulders, chest slightly forward
         let torso = Shape::loft(
             &[(-0.02, 0.17, -0.12, 0.13, 2.4), (0.12, 0.19, -0.13, 0.14, 2.5), (0.3, 0.215, -0.13, 0.16, 2.6), (0.44, 0.235, -0.12, 0.14, 2.5), (0.52, 0.17, -0.09, 0.1, 2.2), (0.57, 0.08, -0.07, 0.07, 2.0)],
             24,
         )
         .moved(Transform::from_xyz(0.0, 0.0, -0.14).with_rotation(Quat::from_rotation_x(-FRAC_PI_2 - 0.26)));
-        put(self, Finish::Matt, torso, suit);
+        let mut torso = torso;
+        for p in &mut torso.vertices {
+            // Panels of another cloth on the flanks
+            let flank = smoothstep(0.62, 0.80, p.normal.normalize_or(Vec3::Z).x.abs());
+            p.color = suit.lerp(accent, flank * 0.9);
+        }
+        self.lay(Finish::Matt, Bone::Body, torso.moved(place));
+        put(self, Finish::Matt, pipe(&[v(0.0, 0.50, -0.165), v(0.0, 0.36, -0.065), v(0.0, 0.20, -0.012), v(0.0, 0.10, 0.0)], 0.0055), grey(0.45));
+        put(self, Finish::Matt, block((0.115, 0.050, 0.008), 0.004).moved(Transform::from_xyz(0.075, 0.405, -0.083).with_rotation(Quat::from_rotation_x(-0.34))), WHITE);
+        put(self, Finish::Matt, block((0.088, 0.016, 0.010), 0.003).moved(Transform::from_xyz(0.075, 0.405, -0.081).with_rotation(Quat::from_rotation_x(-0.34))), accent);
         // Harness
         for s in [-1.0, 1.0] {
             let belt = [v(s * 0.13, 0.55, -0.24), v(s * 0.12, 0.42, -0.105), v(s * 0.08, 0.22, -0.04), v(0.0, 0.06, 0.0)];
-            put(self, Finish::Matt, pipe(&belt, 0.021).moved(Transform::from_scale(v(1.0, 1.0, 1.0))), accent);
+            put(self, Finish::Matt, pipe(&belt, 0.021), grey(0.16));
+            put(self, Finish::Metal, block((0.050, 0.034, 0.014), 0.005).moved(Transform::from_xyz(s * 0.112, 0.345, -0.063).with_rotation(Quat::from_rotation_x(-0.34))), grey(0.8));
         }
         // Legs, going under the dash
         for s in [-1.0, 1.0] {
             let leg = [v(s * 0.1, 0.02, -0.02), v(s * 0.15, 0.17, 0.34), v(s * 0.13, 0.04, 0.72)];
             // Folds of the cloth at the hip and behind the knee
             let fold = |f: f32| 1.0 + 0.05 * (f * 40.0).sin() * (-((f - 0.45) * 7.0).powi(2)).exp() + 0.04 * (f * 46.0).sin() * (-(f * 6.0).powi(2)).exp();
-            put(self, Finish::Matt, Shape::tube(&curve(&leg, 14), |f| (0.095 - f * 0.03) * fold(f), 18), suit);
-            // Stripe down the side, knee pad, boot
-            // The stripe follows the swelling of the leg, or it would dive into the cloth along a ragged line
-            let side = curve(&leg, 14);
-            let last = (side.len() - 1) as f32;
-            let side: Vec<Vec3> = side.into_iter().enumerate().map(|(k, p)| p + v(s * 0.97, 0.22, 0.0) * (0.095 - k as f32 / last * 0.03) * 0.52).collect();
-            put(self, Finish::Matt, Shape::tube(&side, |f| (0.095 - f * 0.03) * 0.60, 14), accent);
+            self.lay(Finish::Matt, Bone::Body, striped(Shape::tube(&curve(&leg, 20), |f| (0.095 - f * 0.03) * fold(f), 40), v(s * 0.97, 0.22, 0.0), suit, accent).moved(place));
+            // Knee pad, boot
             put(self, Finish::Matt, Shape::sphere(0.062, 16).moved(Transform::from_xyz(s * 0.15, 0.195, 0.35).with_scale(v(1.0, 0.75, 1.25))), CARBON);
             put(self, Finish::Matt, block((0.1, 0.13, 0.24), 0.045).moved(Transform::from_xyz(s * 0.13, 0.03, 0.78).with_rotation(Quat::from_rotation_x(-0.5))), BLACK);
         }
         // Collar, and the padded shoulders
         put(self, Finish::Matt, Shape::lathe_y(&[(0.0, 0.1), (0.05, 0.088), (0.09, 0.08), (0.1, 0.07)], 20).smooth(0.8).moved(Transform::from_xyz(0.0, 0.53, -0.245)), accent);
         for s in [-1.0, 1.0] {
-            put(self, Finish::Matt, Shape::sphere(0.100, 20).moved(Transform::from_xyz(s * 0.246, 0.462, -0.235).with_scale(v(1.10, 0.92, 1.06))), suit);
-            // A quilted seam and the badge on the sleeve
-            put(self, Finish::Matt, Shape::torus(0.082, 0.006, 26, 6).moved(Transform::from_xyz(s * 0.296, 0.436, -0.222).with_rotation(Quat::from_rotation_z(s * 1.12))), grey(0.03));
-            put(self, Finish::Matt, block((0.07, 0.012, 0.05), 0.005).moved(Transform::from_xyz(s * 0.272, 0.552, -0.235).with_rotation(Quat::from_rotation_z(-s * 0.42))), WHITE);
+            // The strap of the shoulder, and the piping along the yoke
+            put(self, Finish::Matt, pipe(&[v(s * 0.085, 0.545, -0.275), v(s * 0.15, 0.575, -0.262), v(s * 0.225, 0.560, -0.250)], 0.015), accent);
         }
         // Arms to the steering wheel
         let hub = (self.steering.0 - at) / size;
         for s in [-1.0, 1.0] {
             let hand = hub + v(s * 0.165, 0.02, -0.01);
-            let arm = [v(s * 0.27, 0.47, -0.24), v(s * 0.405, 0.29, -0.06), hand + v(s * 0.02, -0.02, -0.08)];
+            // The sleeve is sewn on well inside the chest: the shoulder is one round slope from the neck to the arm
+            let arm = [v(s * 0.06, 0.475, -0.235), v(s * 0.265, 0.450, -0.225), v(s * 0.400, 0.285, -0.06), hand + v(s * 0.02, -0.02, -0.08)];
             // A shoulder, an elbow and a forearm, rather than one tube; the cloth creases on both sides of the elbow
-            let limb = |f: f32| lerp(0.088, 0.050, f.powf(0.8)) + 0.007 * (-((f - 0.64) * 6.0).powi(2)).exp() - 0.006 * (-((f - 0.42) * 9.0).powi(2)).exp();
-            let fold = |f: f32| 1.0 + 0.06 * (f * 52.0).sin() * (-((f - 0.48) * 5.5).powi(2)).exp() + 0.035 * (f * 70.0).sin() * (-((f - 0.92) * 9.0).powi(2)).exp();
-            put(self, Finish::Matt, Shape::tube(&curve(&arm, 20), |f| limb(f) * fold(f), 20), suit);
-            let side = curve(&arm, 20);
-            let last = (side.len() - 1) as f32;
-            let side: Vec<Vec3> = side.into_iter().enumerate().map(|(k, p)| p + v(s * 0.85, 0.53, 0.0) * limb(k as f32 / last) * 0.54).collect();
-            put(self, Finish::Matt, Shape::tube(&side[2..side.len() - 3], |f| limb(0.05 + f * 0.88) * 0.58, 14), accent);
+            let limb = |f: f32| lerp(0.106, 0.050, f.powf(0.9)) + 0.006 * (-((f - 0.74) * 6.0).powi(2)).exp() - 0.005 * (-((f - 0.56) * 9.0).powi(2)).exp();
+            let fold = |f: f32| 1.0 + 0.06 * (f * 52.0).sin() * (-((f - 0.60) * 5.5).powi(2)).exp() + 0.035 * (f * 70.0).sin() * (-((f - 0.92) * 9.0).powi(2)).exp();
+            self.lay(Finish::Matt, Bone::Body, striped(Shape::tube(&curve(&arm, 18), |f| limb(f) * fold(f), 44), v(s * 0.80, 0.60, 0.0), suit, accent).moved(place));
             // Glove: cuff, back of the hand, fingers and thumb closed on the rim
             let along = Quat::from_rotation_x(-self.steering.1) * Vec3::Z;
             let over = along.cross(Vec3::X).normalize();
-            let wrist = (hand - arm[1]).normalize();
+            let wrist = (hand - arm[2]).normalize();
             put(self, Finish::Matt, Shape::tube(&[hand - wrist * 0.125, hand - wrist * 0.06], |f| 0.054 - f * 0.008, 14), WHITE);
             put(self, Finish::Matt, Shape::sphere(0.044, 16).moved(Transform::from_translation(hand - wrist * 0.035 + over * 0.012).with_scale(v(0.85, 0.85, 1.25))), accent);
             for k in 0..4 {
@@ -345,7 +358,7 @@ impl Model {
                     let turn = Quat::from_rotation_y(-FRAC_PI_2);
                     let bowl = Shape::lathe_x(&[(0.0, r * 0.30), (0.004, r * 0.55), (0.012, r * 0.86), (0.016, r), (0.008, r * 1.10), (-0.004, r * 1.12)], 20).smooth(0.5);
                     self.body(Finish::Metal, bowl.moved(Transform::from_translation(c).with_rotation(turn)), grey(0.92));
-                    self.body(finish, Shape::sphere(1.0, 12).moved(Transform::from_translation(c).with_scale(Vec3::new(r * 0.44, r * 0.44, 0.014))), Vec4::ONE);
+                    self.body(finish, Shape::sphere(1.0, 12).moved(Transform::from_translation(c).with_scale(Vec3::new(r * 0.70, r * 0.70, 0.016))), Vec4::ONE);
                 }
                 self.body(finish, block((size.0 * 0.90, size.1 * 0.07, 0.01), 0.003).moved(Transform::from_translation(front - Vec3::Y * size.1 * 0.42)), Vec4::ONE);
             } else {
@@ -375,6 +388,15 @@ impl Shape {
     }
 }
 
+/// A sleeve or a leg with a band of another cloth down the side that looks towards `to`, with a clean edge
+fn striped(mut shape: Shape, to: Vec3, cloth: Vec4, band: Vec4) -> Shape {
+    let to = to.normalize();
+    for p in &mut shape.vertices {
+        p.color = cloth.lerp(band, smoothstep(0.80, 0.90, p.normal.normalize_or(Vec3::Y).dot(to)));
+    }
+    shape
+}
+
 /// Tyre, rim, hub and dark parts of a wheel that faces +x
 fn wheel_shapes(radius: f32, width: f32, knobbly: bool) -> (Shape, Shape, Shape, Shape) {
     let h = width / 2.0;
@@ -385,9 +407,11 @@ fn wheel_shapes(radius: f32, width: f32, knobbly: bool) -> (Shape, Shape, Shape,
         profile.extend([(-h * 0.3, r), (h * 0.3, r)]);
     } else {
         // Nearly slick: channels around the tread
-        for c in [-0.46f32, 0.0, 0.46] {
-            let (a, b) = (h * (c - 0.050), h * (c + 0.050));
-            profile.extend([(a - 0.003, r), (a, r - 0.010), (b, r - 0.010), (b + 0.003, r)]);
+        let count = (width / 0.040).round() as i32;
+        for k in 0..count {
+            let c = ((k as f32 + 0.5) / count as f32 - 0.5) * 1.42;
+            let (a, b) = (h * c - 0.0030, h * c + 0.0030);
+            profile.extend([(a - 0.002, r), (a, r - 0.006), (b, r - 0.006), (b + 0.002, r)]);
         }
     }
     profile.extend([(h * 0.76, r * 0.99), (h * 0.9, r * 0.955), (h, rim + (r - rim) * 0.62), (h * 0.97, rim + (r - rim) * 0.35), (h * 0.8, rim)]);
@@ -403,20 +427,13 @@ fn wheel_shapes(radius: f32, width: f32, knobbly: bool) -> (Shape, Shape, Shape,
     }
     if !knobbly {
         // The walls of the channels are thinner than a pixel: lit on their own they would sparkle as dashes
-        for p in tyre.vertices.iter_mut().filter(|p| p.pos.x.abs() < h * 0.60) {
+        for p in tyre.vertices.iter_mut().filter(|p| p.pos.x.abs() < h * 0.74) {
             let out = p.pos.with_x(0.0);
-            p.normal = out.normalize_or(Vec3::Y);
-            if out.length() < r - 0.005 {
-                p.color *= Vec4::new(0.22, 0.22, 0.22, 1.0);
-            }
-        }
-        // Slanting cuts between the channels and the shoulders
-        for i in 0..26 {
-            for side in [-1.0f32, 1.0] {
-                let a = (i as f32 + if side > 0.0 { 0.5 } else { 0.0 }) / 26.0 * TAU;
-                let cut = block((h * 0.34, 0.006, 0.011), 0.001).tinted(Vec4::new(0.20, 0.20, 0.20, 1.0)).moved(Transform::from_xyz(side * h * 0.25, r * 0.9975, 0.0).with_rotation(Quat::from_rotation_y(side * 0.5)));
-                tyre.add(&cut, Transform::from_rotation(Quat::from_rotation_x(a)));
-            }
+            p.normal = (out.normalize_or(Vec3::Y) + Vec3::X * p.pos.x / h * 0.42).normalize();
+            // Each rib is worn in its own way
+            let rib = ((p.pos.x / h / 1.42 + 0.5) * (width / 0.040).round() + 0.5).floor() as i32;
+            let worn = [1.0, 0.80, 0.94, 0.74, 1.06, 0.86][rib.rem_euclid(6) as usize];
+            p.color *= (Vec3::splat(if out.length() < r - 0.003 { 0.30 } else { worn })).extend(1.0);
         }
         // A raised line of moulded marks on the sidewall
         for i in 0..44 {
@@ -507,7 +524,7 @@ fn kart(color: Vec4) -> Model {
     m.pair(
         Paint,
         Shape::loft(
-            &[(-0.62, 0.05, 0.24, 0.42, 3.0), (-0.45, 0.13, 0.2, 0.5, 3.6), (-0.1, 0.19, 0.18, 0.55, 4.2), (0.28, 0.2, 0.18, 0.55, 4.6), (0.46, 0.18, 0.2, 0.52, 4.6)],
+            &[(-0.66, 0.05, 0.24, 0.56, 3.0), (-0.48, 0.13, 0.2, 0.70, 3.4), (-0.1, 0.19, 0.18, 0.76, 3.8), (0.28, 0.2, 0.18, 0.66, 4.2), (0.46, 0.18, 0.2, 0.54, 4.6)],
             32,
         )
         .at(0.72, 0.0, 0.0),
@@ -547,7 +564,7 @@ fn kart(color: Vec4) -> Model {
             top.lerp(foot, 0.10 + f * 0.72) + (a * turn.cos() + b * turn.sin()) * 0.050
         })
         .collect();
-    m.pair(Paint, Shape::tube(&coil, |_| 0.0115, 6), rgb(0xffc21a));
+    m.pair(Metal, Shape::tube(&coil, |_| 0.0115, 8), grey(0.42));
     // Air filter: a drum of gauze between two polished caps, and the bowl of the carburettor under it
     for (x, wide, radius, tone) in [(0.47, 0.13, 0.088, 0.30), (0.40, 0.022, 0.097, 0.92), (0.54, 0.022, 0.097, 0.92)] {
         m.body(Metal, Shape::lathe_x(&[(-wide / 2.0, 0.0), (-wide / 2.0, radius), (wide / 2.0, radius), (wide / 2.0, 0.0)], 28).smooth(0.5).at(x - 0.02, 0.80, -0.93), grey(tone));
@@ -569,17 +586,35 @@ fn kart(color: Vec4) -> Model {
     // Roll hoop
     m.body(Metal, pipe(&[v(-0.3, 0.3, -0.72), v(-0.28, 0.95, -0.76), v(-0.18, 1.3, -0.78), v(0.0, 1.38, -0.78), v(0.18, 1.3, -0.78), v(0.28, 0.95, -0.76), v(0.3, 0.3, -0.72)], 0.034), grey(0.82));
     // Rear wing on swan-neck struts
-    for (y, z, d, a) in [(1.13, -1.36, 0.36, -0.12f32), (1.22, -1.56, 0.17, -0.5)] {
+    for (y, z, d, a) in [(1.13, -1.36, 0.36, -0.12f32), (1.22, -1.56, 0.215, -0.85)] {
         m.body(Paint, block((1.42, 0.034, d), 0.016).moved(Transform::from_xyz(0.0, y, z).with_rotation(Quat::from_rotation_x(a))), color);
     }
-    // Name plate between the rear lamps, where those who follow look
-    m.body(Matt, block((0.70, 0.165, 0.018), 0.008).at(0.0, 0.43, -1.545), CARBON);
-    m.body(Metal, block((0.72, 0.012, 0.024), 0.005).at(0.0, 0.517, -1.545), grey(0.8));
-    m.decals.push((Transform::from_xyz(0.0, 0.43, -1.557).with_rotation(Quat::from_rotation_x(-FRAC_PI_2)), Vec2::new(0.62, 0.14)));
-    // A white line along the top of the blade, above the name of the race on the blade that the followers read
-    m.body(Paint, block((1.40, 0.016, 0.035), 0.006).moved(Transform::from_xyz(0.0, 1.2786, -1.4985).with_rotation(Quat::from_rotation_x(-0.5))), WHITE);
+    // The blade is slightly domed: its shade runs from the sky at the top to the road at the bottom
+    let dome: Vec<Vec<Vec3>> = (0..=12)
+        .map(|j| {
+            let u = j as f32 / 6.0 - 1.0;
+            let (along, out) = (u * 0.104, 0.017 + 0.015 * (1.0 - u * u));
+            [-0.704f32, 0.704].map(|x| v(x, 1.22 + 0.751 * along + 0.660 * out, -1.56 + 0.660 * along - 0.751 * out)).to_vec()
+        })
+        .collect();
+    let dome = Shape::grid(&dome, false).smooth(1.2);
+    let back = {
+        let mut s = dome.clone().flipped();
+        s.vertices.iter_mut().for_each(|p| p.normal = -p.normal);
+        s
+    };
+    m.body(Paint, dome, color);
+    m.body(Paint, back, color);
+    // Its edges are rolled: two lines of light run along the blade
+    for (y, z, r) in [(1.140, -1.630, 0.022), (1.300, -1.490, 0.017)] {
+        m.body(Paint, Shape::tube(&[v(-0.705, y, z), v(0.705, y, z)], |_| r, 16), color);
+    }
+    // A polished beam carries the rear lamps, in housings of the colour of the body
+    m.body(Metal, pipe(&[v(-0.66, 0.415, -1.43), v(0.0, 0.415, -1.43), v(0.66, 0.415, -1.43)], 0.036), grey(0.85));
+    m.pair(Paint, block((0.275, 0.130, 0.05), 0.022).at(0.5, 0.42, -1.485), color);
+    m.pair(Metal, block((0.05, 0.10, 0.03), 0.008).at(0.5, 0.35, -1.49), grey(0.7));
     m.pair(Matt, block((0.034, 0.022, 0.57), 0.010).at(0.7205, 1.302, -1.42), CARBON);
-    m.decals.push((Transform::from_xyz(0.0, 1.2332, -1.5786).with_rotation(Quat::from_rotation_x(-0.5)), Vec2::new(0.55, 0.124)));
+    m.decals.push((Transform::from_xyz(0.0, 1.2428, -1.5860).with_rotation(Quat::from_rotation_x(-0.85)), Vec2::new(0.55, 0.124)));
     m.pair(Paint, block((0.03, 0.36, 0.56), 0.014).at(0.72, 1.12, -1.42), color);
     // The end plates carry the name too, over a skirt of carbon held by screws
     m.pair(Matt, block((0.012, 0.075, 0.57), 0.005).at(0.739, 0.975, -1.42), CARBON);
@@ -592,7 +627,7 @@ fn kart(color: Vec4) -> Model {
     m.pair(Metal, pipe(&[v(0.34, 0.42, -1.2), v(0.34, 0.85, -1.3), v(0.34, 1.2, -1.26), v(0.34, 1.16, -1.36)], 0.034), grey(0.8));
     m.lamp(Headlamp, (0.17, 0.075, 0.04), v(0.24, 0.4, 1.36));
     m.lamp(Brake, (0.2, 0.06, 0.03), v(0.5, 0.42, -1.5));
-    m.driver(v(0.0, 0.52, -0.34), 1.12, grey(0.50), color);
+    m.driver(v(0.0, 0.52, -0.34), 1.12, SUIT, color);
     m.stripes(0.2, 0.05, WHITE);
     m.wheel(0.84, 0.98, 0.33, 0.29, 0.0, false);
     m.wheel(0.90, -0.95, 0.375, 0.47, 0.0, false);
@@ -1066,14 +1101,14 @@ fn shade(model: &Model) -> Shape {
             let p = Vec2::new(i as f32 / cols as f32 * 2.0 - 1.0, j as f32 / rows as f32 * 2.0 - 1.0) * size;
             // Under the floor, soft towards the outside: it must reach past the bumper, where the camera sees it
             let out = (p.abs() - reach * Vec2::new(0.92, 0.97)).max(Vec2::ZERO).length();
-            let floor = 0.64 * smoothstep(0.84, 0.0, out);
+            let floor = 0.72 * smoothstep(0.84, 0.0, out);
             // Where the tyres touch, almost black
             let touch = model.wheels.iter().fold(0.0f32, |a, w| {
                 let d = (p - w.at.xz()).abs() - Vec2::new(w.width * 0.42, 0.10);
-                a.max(smoothstep(0.34, -0.02, d.max(Vec2::ZERO).length()))
+                a.max(smoothstep(0.42, 0.0, d.max(Vec2::ZERO).length()))
             });
             let edge = smoothstep(1.0, 0.8, (p / size).abs().max_element());
-            s.vertex(v(p.x, 0.0, p.y), Vec3::Y, Vec2::ZERO, Vec4::new(0.0, 0.0, 0.0, floor.max(touch * 0.84) * edge));
+            s.vertex(v(p.x, 0.0, p.y), Vec3::Y, Vec2::ZERO, Vec4::new(0.0, 0.0, 0.0, floor.max(touch * 0.95) * edge));
         }
     }
     let row = cols as u32 + 1;
@@ -1106,6 +1141,11 @@ pub fn dull(race: Option<Res<Race>>, finishes: Res<Finishes>, shine: Res<super::
         }
     }
     let k = 1.0 - 0.52 * (step % 100 - 1) as f32 / 8.0;
+    // Lit headlamps must show against the daylight that is left
+    if let Some(m) = finishes.0.get(&Finish::Headlamp).and_then(|h| materials.get_mut(h)) {
+        let lit = if night { 1.0 } else { 1.0 + 3.0 * (step % 100 - 1) as f32 / 8.0 + 3.0 * inside as u32 as f32 };
+        m.into_inner().emissive = LinearRgba::rgb(4200.0 * lit, 4000.0 * lit, 3600.0 * lit);
+    }
     if let Some(m) = finishes.0.get(&Finish::Metal).and_then(|h| materials.get_mut(h)) {
         m.into_inner().base_color = Color::linear_rgb(k * 0.88, k * 0.94, k * 1.04);
     }
@@ -1202,7 +1242,7 @@ pub fn pose(
         // In a tunnel the same lamp would burn white
         let eased = if race.world.track.in_tunnel(karts[lamp.0].body.t) { 0.17 } else { 0.42 };
         if let Some(m) = materials.get_mut(&material.0) {
-            let glow = eased * if on { 1_900.0 } else { 150.0 + daylight.night * 850.0 } * if daylight.night > 0.5 { 0.0030 } else { 1.0 };
+            let glow = eased * if on { 1_900.0 } else { 150.0 + daylight.night * 850.0 } * if daylight.night > 0.5 { 0.0042 } else { 1.0 };
             // Pure red: any more of the others and the glass turns pink where it is brightest
             let wanted = LinearRgba::rgb(glow, glow * 0.006, glow * 0.002);
             if m.emissive != wanted {
@@ -1219,7 +1259,11 @@ pub fn pose(
         let pose = race.pose(beam.0);
         let ahead = pose.rot * Vec3::Z;
         let gap = (0..karts.len()).filter(|i| *i != beam.0).map(|i| race.pose(i).pos - pose.pos).filter(|d| d.dot(ahead) > 0.5 && d.normalize().dot(ahead) > 0.72).map(|d| d.length()).fold(16.0f32, f32::min);
-        light.intensity = full * (gap / 16.0).powi(2).max(0.08);
+        // Turned towards the trees, full beams would burn the first trunk white
+        let b = &karts[beam.0].body;
+        let along = ahead.dot(race.world.track.frame(b.t).heading);
+        let clear = lerp(0.14, 1.0, smoothstep(0.72, 0.97, along)) * if b.off_road { 0.45 } else { 1.0 };
+        light.intensity = full * (gap / 16.0).powi(2).max(0.08) * clear;
         visible.set_if_neq(if night || (inside && beam.0 == 0) { Visibility::Inherited } else { Visibility::Hidden });
     }
 }

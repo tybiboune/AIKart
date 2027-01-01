@@ -342,6 +342,8 @@ impl Effects {
                     // Spread along the way covered since the last picture, or the smoke comes out in beads
                     let wheel = contact;
                     let contact = contact - b.vel * dt * (round as f32 + self.rng.f()) / rounds;
+                    // Mist and powder leave by the outer side of the tyre: before it, they would rub it out
+                    let beside = contact + left * s * 0.46 + back * 0.55;
                     if grounded && b.slide > 0.35 && !b.off_road && wet < 0.4 && self.rng.chance(0.4 + b.slide * 0.6) {
                         self.smoke(contact + up * 0.16 + back * 0.55, b.vel * 0.3 + up * 0.5 + left * s * 0.5, Vec4::new(0.74, 0.74, 0.76, 0.03 + b.slide * 0.09), 0.30, 0.85);
                     }
@@ -352,7 +354,7 @@ impl Effects {
                     // Powder thrown up by the wheels, and the grains that fall back
                     if grounded && snow > 0.3 && !sheltered && self.rng.chance(pace * (0.55 + b.slide * 0.6)) {
                         let thrown = b.vel * 0.45 + up * (1.2 + pace * 2.3) + left * s * (0.7 + b.slide * 1.4);
-                        self.smoke(contact + up * 0.10, thrown, Vec4::new(0.90, 0.94, 1.0, 0.34 + 0.40 * pace + b.slide * 0.10), 0.34 + 0.34 * pace, 1.25);
+                        self.smoke(beside + up * 0.08, thrown + left * s * 1.3, Vec4::new(0.90, 0.94, 1.0, 0.30 + 0.34 * pace + b.slide * 0.10), 0.26 + 0.26 * pace, 1.25);
                         for _ in 0..15 {
                             let d = self.dir();
                             let (seed, k, carried) = (self.rng.f(), self.rng.range(0.6, 1.4), self.rng.range(0.40, 0.85));
@@ -362,7 +364,7 @@ impl Effects {
                     if grounded && (wet > 0.25 || b.puddle > 0.2) && drops > 0 && self.rng.chance(pace * (0.35 + wet * 0.4 + b.puddle)) {
                         let throw = up * (1.4 + b.puddle * 2.2) * pace + left * s * b.puddle * 2.4;
                         // Born well behind the tyre: on it, the mist would whiten the rubber down to a hard line on the road
-                        self.smoke(contact + up * 0.30 + back * 1.15, b.vel * 0.42 + throw, Vec4::new(0.72, 0.77, 0.82, 0.04 + wet * 0.05 + b.puddle * 0.10), 0.26 + wet * 0.10, 0.75 + wet * 0.45);
+                        self.smoke(beside + up * 0.22 + back * 0.6, b.vel * 0.42 + throw + left * s * 1.1, Vec4::new(0.72, 0.77, 0.82, 0.03 + wet * 0.04 + b.puddle * 0.08), 0.26 + wet * 0.10, 0.75 + wet * 0.45);
                     }
                     // The fan of water torn from the road by the tyre: sheets first, then the drops they break into
                     if grounded && wet > 0.3 && !sheltered && pace > 0.25 {

@@ -89,7 +89,7 @@ pub fn animate(
         // It flickers when it is about to end
         if left > 0.0 && !k.out && (left > 1.2 || (left * 7.0).fract() < 0.65) {
             let pose = race.pose(i);
-            wanted.push((Power::Shield(i), Transform::from_translation(pose.pos + pose.rot * Vec3::new(0.0, 0.62, 0.05)).with_rotation(pose.rot).with_scale(Vec3::new(1.78, 1.58, 2.30))));
+            wanted.push((Power::Shield(i), Transform::from_translation(pose.pos + pose.rot * Vec3::new(0.0, 0.66, 0.0)).with_rotation(pose.rot).with_scale(Vec3::new(1.96, 1.70, 2.40))));
         }
     }
     for (i, m) in world.items.magnets.iter().enumerate() {

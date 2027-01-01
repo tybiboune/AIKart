@@ -365,7 +365,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             // The film keeps some of the sky right up to the wheels
             let mirror = 0.18 + 0.72 * facing * facing * facing * sqrt(facing);
             let flood = mix(0.46 + patches * 0.44, 1.05, film) * (1.0 - on_kerb * 0.7) * (1.0 - paint * wear * 0.5);
-            let grey = 2100.0 * pow(max(climate.sun.y, 0.02), 0.7);
+            let grey = mix(2100.0, 1150.0, thunder) * pow(max(climate.sun.y, 0.02), 0.7);
             pbr_input.material.emissive += vec4(seen * grey * mirror * flood * shine * gloom * (1.0 - deep) * view.exposure, 0.0);
         }
     }

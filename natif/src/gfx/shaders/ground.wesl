@@ -220,7 +220,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var shift = vec2(0.0);
     if broken {
         large = chisel(stone_at / vec3(1.55, 1.95, 1.55));
-        shift = (large.own.xy - 0.5) * 9.0;
+        // On a gentle slope the blocks lie under the turf and the scree: their faces would be tiles on a roof
+        shift = (large.own.xy - 0.5) * 9.0 * step(n.y, 0.80);
     }
 
     // Relief: the eye goes down between the stones of the layer that shows most
@@ -326,7 +327,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // Frost split the stone in blocks with flat faces: each one turns its own way in the light, and dark joints part them
     var hewn = vec3(0.0);
     if broken {
-        let much = smoothstep(0.30, 0.70, raw.w) * smoothstep(170.0, 80.0, distance);
+        let much = smoothstep(0.30, 0.70, raw.w) * smoothstep(170.0, 80.0, distance) * smoothstep(0.84, 0.62, n.y);
         let near = smoothstep(46.0, 16.0, distance);
         hewn = (large.own - 0.5) * 1.15 * much;
         var dark = 0.48 * smoothstep(0.060, 0.010, large.edge) * smoothstep(0.34, 0.56, fine.w * 0.5 + large.own.y * 0.5);
