@@ -178,7 +178,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
                 for (var k = 0; k < 4; k++) {
                     let q = p + sun * reach;
                     let hq = saturate((length(q + vec3(0.0, PLANET, 0.0)) - PLANET - base) / thick);
-                    depth += density(q, hq, k < 2) * reach * 0.9;
+                    depth += density(q, hq, k < 1) * reach * 0.9;
                     reach *= 2.1;
                 }
                 // Several orders of scattering, each softer and going deeper
@@ -195,13 +195,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
                 // The hollows between the heads see less of the sky
                 // What stands above, and between the eye and the sky, models the heads that turn their back to the sun
                 var open = 1.0;
-                if settings.night.y < 0.35 {
+                if settings.night.y < 0.35 && transmittance > 0.12 {
                     let toward = normalize(vec3(0.0, 1.0, 0.0) - dir * 0.7 + sun * 0.4);
                     var cover = 0.0;
                     for (var k = 0; k < 2; k++) {
                         let q = p + toward * (110.0 + f32(k) * 250.0);
                         let hq = saturate((length(q + vec3(0.0, PLANET, 0.0)) - PLANET - base) / thick);
-                        cover += density(q, hq, k == 0) * (120.0 + f32(k) * 180.0);
+                        cover += density(q, hq, false) * (120.0 + f32(k) * 180.0);
                     }
                     open = (0.50 + 0.85 * exp(-cover * 0.42)) * (0.72 + 0.28 * exp(-d * 60.0));
                 }
@@ -213,7 +213,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
                 weighted += t * captured;
                 weight += captured;
                 transmittance *= through;
-                if transmittance < 0.015 { break; }
+                if transmittance < 0.03 { break; }
             }
             t += stride;
         }

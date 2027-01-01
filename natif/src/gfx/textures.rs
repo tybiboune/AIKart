@@ -860,6 +860,21 @@ pub fn plate_cell(k: usize) -> Rect {
 }
 /// A plate of cut-out pictures; their colour already runs on under the transparent rim
 fn plate(bytes: &[u8]) -> (Image, Image) {
+    let (level, n) = plate_level(bytes, 0.8);
+    encode_cutout(level, n)
+}
+/// The colours of a plate alone; its relief is too fine to be worth the memory
+pub fn plate_color(bytes: &[u8]) -> Image {
+    let (level, n) = plate_level(bytes, 0.0);
+    encode_cutout(level, n).0
+}
+/// The surface of a picture without relief
+pub fn plain_surface() -> Image {
+    let extent = Extent3d { width: 1, height: 1, depth_or_array_layers: 1 };
+    image(extent, TextureDimension::D2, TextureFormat::Rgba8Unorm, 1, vec![128, 128, 179, 242])
+}
+/// The pixels of a plate, and its side
+fn plate_level(bytes: &[u8], relief: f32) -> (Vec<Shaded>, usize) {
     let picture = picture(bytes, "png");
     let n = picture.width() as usize;
     let data = picture.data.expect("decoded picture");
@@ -875,13 +890,13 @@ fn plate(bytes: &[u8]) -> (Image, Image) {
             let slope = Vec2::new(grey(x.saturating_sub(1), y) - grey(x + 1, y), grey(x, y.saturating_sub(1)) - grey(x, y + 1));
             Shaded {
                 color: Vec4::new(to_linear(c.x), to_linear(c.y), to_linear(c.z), c.w),
-                normal: (slope * 0.8).extend(1.0).normalize(),
+                normal: (slope * relief).extend(1.0).normalize(),
                 rough: 0.7,
                 ao: 0.95,
             }
         })
         .collect();
-    encode_cutout(level, n)
+    (level, n)
 }
 
 struct Leaves {

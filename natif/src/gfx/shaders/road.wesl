@@ -302,12 +302,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let eye = normalize(view.world_position - p);
         // The grain is finer than a pixel in the distance: there it only widens the streaks
         let near = smoothstep(55.0, 6.0, distance);
-        let ground = normalize(mix(n, pbr_input.N, mix(0.10, 0.85, near) * (1.0 - film * 0.7)));
+        let ground = normalize(mix(n, pbr_input.N, mix(0.08, 0.30, near) * (1.0 - film * 0.5)));
         // Water stands in the hollows, in patches: the streaks are cut by the drier crests
         let patches = max(smoothstep(0.38, 0.54, broad.z * 0.35 + fine.y * 0.45 + grain.x * 0.25 - relief * 0.16), icy);
-        let r = mix(mix(0.29, 0.15, patches), 0.075, film);
+        let r = mix(mix(0.31, 0.20, patches), 0.095, film);
         // Each stone that sticks out of the water catches a spark or stays dark
-        let sparkle = mix(1.0, 0.35 + 1.5 * smoothstep(0.3, 0.8, relief), near * (1.0 - film));
+        let sparkle = mix(1.0, 0.62 + 0.85 * smoothstep(0.3, 0.8, relief), near * (1.0 - film));
         let sheen = shine * (1.0 + icy * 0.8) * sparkle * mix(mix(0.13, 1.35, patches), 1.35, film) * (1.0 - on_kerb * 0.35);
         var sum = vec3(0.0);
         for (var i = 0; i < 64; i++) {

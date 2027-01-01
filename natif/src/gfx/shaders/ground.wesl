@@ -286,11 +286,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let blades = textureSample(noise_map, noise_sampler, p.xz / vec2(1.7, 1.9) + 0.4);
         let high = here.x * 0.55 + here.w * 0.45;
         let tuft = smoothstep(0.34, 0.64, mix(high, blades.y, 0.45 * small));
-        albedo *= mix(vec3(1.0), mix(vec3(0.50, 0.58, 0.55), vec3(1.20, 1.16, 1.05), tuft), rolling);
+        albedo *= mix(vec3(1.0), mix(vec3(0.70, 0.76, 0.72), vec3(1.14, 1.12, 1.04), tuft), rolling);
         let scrub = smoothstep(0.60, 0.68, textureSample(noise_map, noise_sampler, p.xz / 34.0 + 0.7).z * 0.6 + here.y * 0.4);
-        albedo = mix(albedo, vec3(0.050, 0.078, 0.026) * (0.55 + 0.9 * blades.x), scrub * 0.72 * rolling * smoothstep(26.0, 60.0, distance));
+        albedo = mix(albedo, vec3(0.050, 0.078, 0.026) * (0.55 + 0.9 * blades.x), scrub * 0.50 * rolling * smoothstep(26.0, 60.0, distance));
         ao *= mix(1.0, 0.60 + 0.40 * tuft, rolling);
-        hummock = vec2(high - there.x * 0.55 - there.w * 0.45, high - yonder.x * 0.55 - yonder.w * 0.45) * 3.4 * rolling;
+        hummock = vec2(high - there.x * 0.55 - there.w * 0.45, high - yonder.x * 0.55 - yonder.w * 0.45) * 1.3 * rolling;
     }
     if (settings.layers.w == 3u || settings.layers.w == 17u) && raw.w > 0.02 {
         // Rock is not one grey: warm beds, cold beds, dark streaks where the water runs, lichen

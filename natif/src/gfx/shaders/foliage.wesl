@@ -120,7 +120,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // A spray seen on its edge is a smear of stretched leaves: it melts away, and lets the sky through the crown
     if settings.tint.w < 0.35 {
         let across = normalize(cross(dpdx(in.world_position.xyz), dpdy(in.world_position.xyz)));
-        let open = smoothstep(0.07, 0.36, abs(dot(across, normalize(view.world_position - in.world_position.xyz))));
+        let open = smoothstep(0.14, 0.46, abs(dot(across, normalize(view.world_position - in.world_position.xyz))));
         let draw = fract(52.9829189 * fract(dot(in.position.xy, vec2(0.06711056, 0.00583715))) + f32(globals.frame_count % 32u) * 0.61803399);
         if open < draw { discard; }
     }
@@ -195,7 +195,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         behind = smoothstep(0.12, -0.30, dot(face, sun)) * day * (1.0 - settings.tint.w * 2.6);
         let towards = saturate(dot(-pbr_input.V, sun));
         let glow = mix(0.60, 1.42, towards * towards) * mix(0.75, 1.15, surface.a);
-        let crossed = pow(color, vec3(0.92)) * vec3(0.84, 0.90, 0.42) * glow;
+        let crossed = pow(color, vec3(0.92)) * vec3(0.66, 0.84, 0.38) * glow;
         let front = color * mix(vec3(1.0), vec3(0.88, 0.97, 0.66), day);
         color = min(mix(front, crossed * mix(vec3(1.0), vec3(1.22, 1.0, 0.86), climate.season.x), behind), vec3(0.88));
         // The light that crosses is received by the far face
@@ -205,7 +205,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let white = select(0.0, smoothstep(0.35, 0.75, min(texel.r, texel.b)), settings.tint.w < -0.5);
     if settings.tint.w < 0.5 {
         color *= mix(mix(vec3(1.0), vec3(1.18, 1.03, 0.72), warm * warm * 0.7), vec3(1.0), white);
-        color *= mix(0.94, 1.12, in.color.g);
+        // The heart of the crown is deep and cool, the leaves of its edge take the light
+        color *= mix(vec3(0.66, 0.74, 0.76), vec3(1.14), smoothstep(0.10, 0.85, in.color.g));
+        // Close to the eye a spray shows more than its picture holds: needles, veins, grains of snow
+        let close_ = smoothstep(8.0, 2.5, distance(view.world_position, in.world_position.xyz));
+        color *= 1.0 + (value2(in.uv * 760.0) * 0.6 + value2(in.uv * 1710.0) * 0.4 - 0.5) * 0.62 * close_;
         // Under a closed sky the light comes from everywhere and goes through the crown: it is never a black mass
         color *= 1.0 + 0.75 * (1.0 - climate.sun.w) * (1.0 - climate.wind.w) * (1.0 - climate.ground.y) * (1.0 - 0.55 * climate.season.x);
         // Young leaves are fresh green, not lime: what leans to yellow is brought back
@@ -252,7 +256,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // No mirror on the face that the light crosses: seen edge-on it would turn grey
     pbr_input.material.reflectance = vec3(select(0.22, mix(0.12, 0.0, behind), settings.tint.w < 0.5));
     pbr_input.material.flags = pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE | pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
-    pbr_input.diffuse_occlusion = vec3(mix(surface.a, 1.0, 0.25) * mix(0.92, 1.0, in.color.g));
+    pbr_input.diffuse_occlusion = vec3(mix(surface.a, 1.0, 0.25) * mix(0.80, 1.0, in.color.g));
     pbr_input.specular_occlusion = surface.a * mix(0.05, 0.32, in.color.g) * (1.0 - behind * 0.9);
 @if(PREPASS_PIPELINE)
     return deferred_output(in, pbr_input);

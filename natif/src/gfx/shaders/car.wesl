@@ -93,6 +93,12 @@ fn studio(n: vec3<f32>, eye: vec3<f32>, slide: f32) -> vec2<f32> {
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+    // A vehicle that brushes past the eye melts away rather than hide the race
+    let away = distance(view.world_position, in.world_position.xyz);
+    if away < 2.6 {
+        let draw = fract(52.9829189 * fract(dot(in.position.xy, vec2(0.06711056, 0.00583715))));
+        if smoothstep(1.7, 2.6, away) < draw { discard; }
+    }
     var pbr_input = pbr_input_from_standard_material(in, is_front);
     let p = in.world_position.xyz;
     let climate = settings.climate;
@@ -156,7 +162,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             edge = max(lit.x, lit.y) * (1.0 - gap);
         }
         // Several coats deep: the colour gets purer, not paler
-        let rich = pow(tint, vec3(1.32));
+        let rich = pow(tint, vec3(1.15));
         // Pigment, flakes of metal under it that shine in the direction of the light, and the lacquer over both
         // In winter the splashes are snow, and some of it holds on what looks up
         var powder = saturate(((1.0 - clean) * 1.4 + 0.45 * smoothstep(0.82, 0.99, n.y)) * smoothstep(0.35, 0.8, climate.ground.y));
@@ -205,6 +211,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let metal = mix(vec3(1.0, 0.62, 0.16), vec3(1.0, 0.92, 0.66), fresnel);
         glow = (world(r, p, 0.22) * 0.80 + settings.options.z) * metal * tint;
     }
+    // The light of the day stops at the mouth of the tunnel
+    pbr_input.diffuse_occlusion *= 1.0 - 0.88 * vault;
+    pbr_input.specular_occlusion *= 1.0 - vault;
     pbr_input.N = n;
     pbr_input.material.emissive = vec4(glow * view.exposure, 0.0);
 

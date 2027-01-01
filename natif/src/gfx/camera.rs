@@ -100,6 +100,8 @@ pub fn spawn(mut commands: Commands, script: Res<crate::capture::Script>, canvas
             ScreenSpaceReflections {
                 min_perceptual_roughness: 0.0..0.0,
                 max_perceptual_roughness: 0.38..0.5,
+                // Towards the edges of the screen the reflection gives way to the sky, it never stops on a line
+                edge_fadeout: 0.0..0.16,
                 linear_steps: 32,
                 bisection_steps: 6,
                 ..default()
@@ -114,7 +116,7 @@ pub fn spawn(mut commands: Commands, script: Res<crate::capture::Script>, canvas
             DebandDither::Enabled,
             (super::lens::Lens::default(), super::lens::Print::default()),
             ColorGrading {
-                global: ColorGradingGlobal { exposure: 0.0, post_saturation: 1.18, ..default() },
+                global: ColorGradingGlobal { exposure: 0.0, post_saturation: 1.06, ..default() },
                 shadows: ColorGradingSection { contrast: 1.05, saturation: 0.87, ..default() },
                 midtones: ColorGradingSection { contrast: 1.1, saturation: 1.06, ..default() },
                 highlights: ColorGradingSection { contrast: 1.04, ..default() },

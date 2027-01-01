@@ -18,6 +18,11 @@ pub struct Moored {
     phase: f32,
     heading: f32,
 }
+impl Moored {
+    pub fn new(phase: f32, heading: f32) -> Self {
+        Self { phase, heading }
+    }
+}
 
 /// Which side of the road the sea is on (+1 left), if this is the coast road
 pub fn seaside(track: &Track, t: f32) -> Option<f32> {

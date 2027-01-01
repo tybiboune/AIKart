@@ -11,6 +11,7 @@ pub mod kart;
 pub mod land;
 pub mod lens;
 pub mod life;
+pub mod folk;
 pub mod market;
 pub mod masonry;
 pub mod materials;
@@ -304,7 +305,8 @@ fn build_level(
     let on = |part: &str| !script.off.iter().any(|o| o == part);
     let race = race.bypass_change_detection();
     let sight = sight::Sight::new(&race.world.track, &race.world.terrain);
-    let site = site::Site::plan(race, &sight);
+    let mut site = site::Site::plan(race, &sight);
+    let folk = folk::plan(race, &sight, &mut site);
     let masonry = buildings.add(village::building_material(&library));
     let grove = plants::plan(race, &site, &sight);
     let woods = grove.passages.clone();
@@ -327,6 +329,9 @@ fn build_level(
     if on("village") {
         village::spawn(&mut commands, &race, &site, &mut meshes, &masonry);
         market::spawn(&mut commands, &race, &site, &library, &mut meshes, &mut foliage);
+    }
+    if on("folk") {
+        folk::spawn(&mut commands, &race, folk, &site, &library, &mut meshes, &mut images, &mut foliage);
     }
     if on("coast") {
         coast::spawn(&mut commands, &race, &site.clear, &mut meshes, &masonry);

@@ -23,8 +23,13 @@ struct Lens {
 /// them, and leaves the bright end to the tone curve
 fn develop(c: vec3<f32>) -> vec3<f32> {
     let l = max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.0);
+    // Livelier colours, that bend before they break: a channel that would fall to nothing stops on a soft floor,
+    // otherwise a red or a green loses all its shape and ends on a hard line
+    let lively = l + (c - l) * 1.14;
+    let low = max(lively.r, max(lively.g, lively.b)) * 0.045 + 0.00001;
+    let rich = select(lively, low + max(lively, vec3(0.0)) * max(lively, vec3(0.0)) / (4.0 * low), lively < vec3(2.0 * low));
     let gain = pow((l + lens.grade.y) / (0.18 + lens.grade.y), lens.grade.x - 1.0);
-    return c * min(gain, mix(1.0, 1.32, smoothstep(0.18, 0.9, l)));
+    return rich * min(gain, mix(1.0, 1.32, smoothstep(0.18, 0.9, l)));
 }
 
 fn scene(uv: vec2<f32>) -> vec3<f32> {
@@ -167,7 +172,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             let reach = select(0.0028, 0.0014, k % 2 == 0) * soft;
             sum += scene(uv + vec2(cos(a) / aspect, sin(a)) * reach);
         }
-        color = mix(color, sum / 9.0, 0.85);
+        color = mix(color, sum / 9.0, 0.34);
     }
     // The light that comes from above, without the lamps and the sparks that may be there
     var above = vec3(0.0);

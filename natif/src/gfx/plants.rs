@@ -1043,7 +1043,8 @@ pub fn spawn(
         for (k, (p, size)) in super::rock::ledges(track, terrain, track.spec.look() ^ 0x2f).into_iter().enumerate() {
             let out = terrain.normal(p.x, p.z);
             let out = Vec3::new(out.x, 0.0, out.z).normalize_or(Vec3::X);
-            let sort = match k % 5 { 0 | 1 => Perch::Fern, 2 => Perch::Moss, _ => Perch::Sun };
+            // Most of the ledges are dry: their plants are on the plate of the cliffs
+            let sort = match k % 9 { 0 => Perch::Fern, 2 | 5 => Perch::Moss, 7 => Perch::Sun, _ => continue };
             spots.push((p + out * 0.12, out, size * 1.7, if track.land.is_some() && sort == Perch::Fern { Perch::Sun } else { sort }));
         }
         for group in spots.chunks(24) {

@@ -1030,7 +1030,7 @@ pub fn dull(race: Option<Res<Race>>, finishes: Res<Finishes>, shine: Res<super::
             let options = &mut m.into_inner().extension.settings.options;
             options.y = inside as u32 as f32;
             // The coins must be seen from afar, whatever they mirror
-            options.z = if night { 1.7 } else if inside { 720.0 } else { 1500.0 };
+            options.z = if night { 0.45 } else if inside { 720.0 } else { 1500.0 };
         }
     }
     let k = 1.0 - 0.52 * (step % 100 - 1) as f32 / 8.0;

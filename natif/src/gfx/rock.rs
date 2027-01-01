@@ -6,10 +6,13 @@ use super::shape::Shape;
 use aikart_sim::noise::{fbm, lerp, smoothstep};
 use aikart_sim::terrain::{parallel_rows, Terrain, GROUND_CELL};
 use aikart_sim::track::{wrap, Track, SHOULDER_WIDTH};
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
 /// Parts of a cell of the land, on each side
 const FINE: usize = 5;
+/// Longest edge of a rock face, in metres, before it is cut in two
+const LONG: f32 = 0.95;
 /// Cells on the side of a piece
 const PIECE: usize = 12;
 /// The skin stops this far from the road
@@ -100,8 +103,8 @@ pub fn cliffs(track: &Track, terrain: &Terrain, winter: bool) -> Vec<Shape> {
             // More rings of points around, so that the normals of neighbouring pieces agree
             let ring = if winter { 3 } else { 1 };
             let wide = fine + 1 + 2 * ring;
-            let point = |a: i32, b: i32| -> (Vec3, f32, f32) {
-                let (u, v) = (a as f32 / FINE as f32, b as f32 / FINE as f32);
+            let point = |a: f32, b: f32| -> (Vec3, f32, f32) {
+                let (u, v) = (a / FINE as f32, b / FINE as f32);
                 let (x, z) = ((x0 as f32 + u) * GROUND_CELL - side, (z0 as f32 + v) * GROUND_CELL - side);
                 let (i, j) = ((u.floor().max(0.0) as usize).min(PIECE - 1), (v.floor().max(0.0) as usize).min(PIECE - 1));
                 let (fu, fv) = ((u - i as f32).clamp(0.0, 1.0), (v - j as f32).clamp(0.0, 1.0));
@@ -119,7 +122,7 @@ pub fn cliffs(track: &Track, terrain: &Terrain, winter: bool) -> Vec<Shape> {
                 (p + n * out, w, dark * smoothstep(0.1, 0.5, w))
             };
             let r = ring as i32;
-            let mut grid: Vec<(Vec3, f32, f32)> = (-r..=fine as i32 + r).flat_map(|b| (-r..=fine as i32 + r).map(move |a| (a, b))).map(|(a, b)| point(a, b)).collect();
+            let mut grid: Vec<(Vec3, f32, f32)> = (-r..=fine as i32 + r).flat_map(|b| (-r..=fine as i32 + r).map(move |a| (a, b))).map(|(a, b)| point(a as f32, b as f32)).collect();
             if winter {
                 let lift: Vec<f32> = (0..wide * wide)
                     .map(|k| {
@@ -140,18 +143,35 @@ pub fn cliffs(track: &Track, terrain: &Terrain, winter: bool) -> Vec<Shape> {
                 }
             }
             let g = |a: usize, b: usize| grid[(b + ring - 1) * wide + a + ring - 1];
-            for b in 1..=fine + 1 {
-                for a in 1..=fine + 1 {
-                    let (p, _, dark) = g(a, b);
-                    let n = (g(a, b + 1).0 - g(a, b - 1).0).cross(g(a + 1, b).0 - g(a - 1, b).0).normalize_or(Vec3::Y);
+            let dress = |s: &mut Shape, p: Vec3, n: Vec3, dark: f32| -> u32 {
                     // Earth and grass on the ledges
                     let patch = fbm(p.x / 4.0, p.z / 4.0, terrain.seed + 61, 2) * 0.16;
                     let green = smoothstep(0.80, 0.96, n.y + patch) * 0.82;
                     let meadow = smoothstep(-0.1, 0.3, fbm(p.x / 21.0, p.z / 21.0, terrain.seed + 31, 2));
                     let soil = smoothstep(0.62, 0.84, n.y + patch) * (1.0 - green) * 0.6;
-                    s.vertex(p, n, Vec2::ZERO, Vec4::new(green * (1.0 - meadow), green * meadow, soil, (1.0 - green - soil).max(0.0)) * (1.0 - dark * (1.0 - green * 0.6)));
+                    s.vertex(p, n, Vec2::ZERO, Vec4::new(green * (1.0 - meadow), green * meadow, soil, (1.0 - green - soil).max(0.0)) * (1.0 - dark * (1.0 - green * 0.6)))
+            };
+            for b in 1..=fine + 1 {
+                for a in 1..=fine + 1 {
+                    let (p, _, dark) = g(a, b);
+                    let n = (g(a, b + 1).0 - g(a, b - 1).0).cross(g(a + 1, b).0 - g(a - 1, b).0).normalize_or(Vec3::Y);
+                    dress(&mut s, p, n, dark);
                 }
             }
+            // On a steep wall the points of the grid stand far apart: the long edges get one more in their middle,
+            // a true point of the rock, or the blocks would show the triangles they are cut from
+            let mut middles: HashMap<(usize, usize), Option<u32>> = HashMap::default();
+            let mut middle = |s: &mut Shape, i: (usize, usize), j: (usize, usize)| -> Option<u32> {
+                *middles.entry((i.0 + j.0, i.1 + j.1)).or_insert_with(|| {
+                    if winter || g(i.0 + 1, i.1 + 1).0.distance_squared(g(j.0 + 1, j.1 + 1).0) < LONG * LONG {
+                        return None;
+                    }
+                    let (a, b) = ((i.0 + j.0) as f32 * 0.5, (i.1 + j.1) as f32 * 0.5);
+                    let (p, _, dark) = point(a, b);
+                    let n = (point(a, b + 0.5).0 - point(a, b - 0.5).0).cross(point(a + 0.5, b).0 - point(a - 0.5, b).0).normalize_or(Vec3::Y);
+                    Some(dress(s, p, n, dark))
+                })
+            };
             let line = fine as u32 + 1;
             for b in 0..fine {
                 for a in 0..fine {
@@ -162,12 +182,35 @@ pub fn cliffs(track: &Track, terrain: &Terrain, winter: bool) -> Vec<Shape> {
                     let i = b as u32 * line + a as u32;
                     // The shorter diagonal keeps the edges of the blocks sharp
                     let (p, q, r, t) = (g(a + 1, b + 1).0, g(a + 2, b + 1).0, g(a + 1, b + 2).0, g(a + 2, b + 2).0);
-                    if p.distance_squared(t) < q.distance_squared(r) {
-                        s.triangle(i, i + line, i + line + 1);
-                        s.triangle(i, i + line + 1, i + 1);
-                    } else {
-                        s.triangle(i, i + line, i + 1);
-                        s.triangle(i + 1, i + line, i + line + 1);
+                    let c = [(a, b), (a + 1, b), (a, b + 1), (a + 1, b + 1)];
+                    let id = [i, i + 1, i + line, i + line + 1];
+                    let halves = if p.distance_squared(t) < q.distance_squared(r) { [[0, 2, 3], [0, 3, 1]] } else { [[0, 2, 1], [1, 2, 3]] };
+                    for k in halves {
+                        let m = [0, 1, 2].map(|e| middle(&mut s, c[k[e]], c[k[(e + 1) % 3]]));
+                        let v = k.map(|e| id[e]);
+                        match m {
+                            [None, None, None] => s.triangle(v[0], v[1], v[2]),
+                            [Some(x), Some(y), Some(z)] => {
+                                s.triangle(v[0], x, z);
+                                s.triangle(x, v[1], y);
+                                s.triangle(z, y, v[2]);
+                                s.triangle(x, y, z);
+                            }
+                            _ => {
+                                // Turned so that the first edge is cut, and the last one is whole
+                                let e = (0..3).find(|&e| m[e].is_some() && m[(e + 2) % 3].is_none()).unwrap_or(0);
+                                let (v0, v1, v2) = (v[e], v[(e + 1) % 3], v[(e + 2) % 3]);
+                                let Some(x) = m[e] else { continue };
+                                if let Some(y) = m[(e + 1) % 3] {
+                                    s.triangle(x, v1, y);
+                                    s.triangle(v0, x, y);
+                                    s.triangle(v0, y, v2);
+                                } else {
+                                    s.triangle(v0, x, v2);
+                                    s.triangle(x, v1, v2);
+                                }
+                            }
+                        }
                     }
                 }
             }

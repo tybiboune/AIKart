@@ -331,7 +331,7 @@ pub fn tufts(spots: &[(Vec3, f32)]) -> Vec<(Vec3, Shape)> {
             for (p, r) in group {
                 let bloom = match rng.below(5) { 0 | 1 => Some(PINK), 2 => Some(WHITE), _ => None };
                 let t = Transform::from_translation(*p - origin + Vec3::Y * r * 0.25) * yaw(rng.f() * TAU);
-                cushion(&mut s, &mut rng, t, Vec3::new(r * 1.3, r * 0.75, *r), &[0x6f9a34, 0x567f2c, 0x86ab44, 0x466b26], 0.05, bloom, true);
+                cushion(&mut s, &mut rng, t, Vec3::new(r * 1.3, r * 0.75, *r), &[0x6d7d42, 0x55683a, 0x7f8a50, 0x465630], 0.05, bloom, true);
             }
             (origin, s)
         })
