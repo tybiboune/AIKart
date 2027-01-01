@@ -106,7 +106,7 @@ fn facing(s: &mut Shape, p: [Vec3; 4], uv: [Vec2; 4], c: Vec4, toward: Vec3) {
 /// A six-sided lantern hung from a scrolled bracket. The wall is at z = 0, the tunnel towards +z.
 /// Returns where it burns.
 fn lamp(s: &mut Shape, t: Transform) -> Vec3 {
-    let iron = hex(0x1d1a18, LACQUER) * Vec4::new(0.8, 0.8, 0.8, 1.0);
+    let iron = hex(0x1d1a18, MATT) * Vec4::new(0.34, 0.34, 0.34, 1.0);
     let mut rod = |points: Vec<Vec3>, thick: f32| {
         let path: Vec<Vec3> = points.into_iter().map(|p| t.transform_point(p)).collect();
         s.add(&Shape::tube(&path, |_| thick * t.scale.x, 7).tinted(iron), Transform::IDENTITY);
@@ -181,8 +181,8 @@ pub fn build(track: &Track, start: f32, long: f32, seed: u32) -> Tunnel {
             let arch = long * (d / long * bays as f32).round() / bays as f32;
             let corner = smoothstep(0.45, 1.5, (d - arch).abs()) * (0.45 + 0.55 * smoothstep(0.0, 0.9, high));
             // Soot everywhere but around the lanterns, where the stone is kept clean: night between two pools of light
-            let lantern = Vec2::new((d - arch + 0.75) / 3.4, (high - SPRING - 0.1) / 3.0).length_squared();
-            let pool = 0.36 + 0.86 * (-lantern).exp();
+            let lantern = Vec2::new((d - arch + 0.75) / 2.7, (high - SPRING - 0.1) / 2.6).length_squared();
+            let pool = 0.24 + 1.02 * (-lantern).exp();
             // The smoke of every lantern has blackened the vault above it
             let plume = (-((d - arch + 0.85) / (0.35 + 0.16 * (high - SPRING).max(0.0))).powi(2)).exp() * smoothstep(SPRING + 1.3, SPRING + 2.4, high) * smoothstep(SPRING + 6.5, SPRING + 3.5, high);
             let near_day = (-d.min(long - d) / 5.0).exp();

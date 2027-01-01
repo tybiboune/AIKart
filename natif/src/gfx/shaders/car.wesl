@@ -122,7 +122,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let lift = (mix(110.0 * gloom, 430.0, vault) * (1.0 - night) + mix(0.56, 0.30, vault) * night) * mix(mix(0.30, 0.10, night), mix(1.35, 1.75, night), saturate(n.y * 0.5 + 0.5));
     // Tyres and frame in the shade of the trees: what the sky and the road send under there. In the sun it does not show
     let under = vec3(0.90, 0.99, 1.10) * 720.0 * climate.sun.w * (1.0 - night) * (1.0 - vault) * mix(0.55, 1.25, saturate(n.y * 0.5 + 0.5));
-    let rim = slant * slant * slant * (vec3(0.55, 0.70, 1.0) * 1.5 * night + vec3(1.0, 0.82, 0.58) * 680.0 * vault * (1.0 - night * 0.9975));
+    let rim = slant * slant * slant * (vec3(0.55, 0.70, 1.0) * 3.0 * night + vec3(1.0, 0.82, 0.58) * 1500.0 * vault * (1.0 - night * 0.9975));
     // Colours of the studio: those of the sky, of the lanterns in a tunnel, of the street lamps by night
     var ceiling = world(vec3(0.0, 1.0, 0.0), p, 1.0) * mix(1.25, 2.0, climate.sun.w);
     // Steel is neutral: of the blue of the sky it keeps a hint, and more contrast than colour
@@ -138,8 +138,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let left_ = saturate(dot(n, normalize(aside * 0.78 + vec3(0.0, 0.58, 0.0) + eye * 0.30)));
     let right_ = saturate(dot(n, normalize(aside * -0.78 + vec3(0.0, 0.58, 0.0) + eye * 0.30)));
     let amber = vec3(1.0, 0.72, 0.46) * vault * 1.4 * (1.0 - night * 0.9970);
-    let wash = amber * 1900.0 * (left_ * left_ * (0.62 + passing * 1.8) + right_ * right_ * (0.62 - passing * 1.8));
-    let spark = amber * 5200.0 * (pow(left_, 26.0) * (0.7 + passing * 2.0) + pow(right_, 26.0) * (0.7 - passing * 2.0));
+    let wash = amber * 3100.0 * (left_ * left_ * (0.62 + passing * 1.8) + right_ * right_ * (0.62 - passing * 1.8));
+    let spark = amber * 9000.0 * (pow(left_, 26.0) * (0.7 + passing * 2.0) + pow(right_, 26.0) * (0.7 - passing * 2.0));
     // Sheets of metal are never quite flat, and their grain draws the light out
     var place_ = vec2(0.0, -9.0);
 @if(VERTEX_UVS_A)
@@ -235,11 +235,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Rubber and dull parts: grey rather than black, with a broad sheen and the light of the place in their hollows
         // In full sun a tyre stays nearly black, and never turns brown
         let black = smoothstep(0.13, 0.05, max(tint.r, max(tint.g, tint.b)));
-        pbr_input.material.base_color = vec4(tint * mix(vec3(1.0), vec3(0.36, 0.38, 0.41), black * (1.0 - 0.3 * night)), 1.0);
+        pbr_input.material.base_color = vec4(tint * mix(vec3(1.0), vec3(0.52, 0.54, 0.57), black * (1.0 - 0.3 * night)), 1.0);
         pbr_input.material.metallic = 0.0;
         pbr_input.material.perceptual_roughness = 0.72;
         pbr_input.material.reflectance = vec3(0.24);
-        glow = (tint * 1.1 + 0.006) * (lift * 1.6 + under * mix(1.0, 0.55, black)) + (tint * 1.5 + 0.022) * wash + spark * 0.018 + world(r, p, 0.55) * (0.014 + 0.115 * pow(slant, 2.6)) + (ceiling * show.x + strip * show.y) * 0.025 + rim * 0.34;
+        glow = (tint * 1.1 + 0.006) * (lift * 1.6 + under * mix(1.0, 0.55, black)) + (tint * 1.5 + 0.022) * wash + spark * 0.085 + world(r, p, 0.55) * (0.014 + 0.115 * pow(slant, 2.6)) + (ceiling * show.x + strip * show.y) * 0.025 + rim * 0.34;
     } else {
         // Struck gold: polished reliefs, duller hollows
         pbr_input.material.base_color = vec4(vec3(1.0, 0.56, 0.10) * tint * 0.42, 1.0);

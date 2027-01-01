@@ -124,11 +124,14 @@ fn heaps(dir: vec3<f32>, sun: vec3<f32>, pixel: f32) -> vec4<f32> {
         let c = max(dot(dir, sun), 0.0);
         let rim = one.a * (1.0 - one.a) * 4.0 * pow(c, 10.0);
         let shade = settings.ambient.rgb * (0.46 + 0.95 * one.b) ;
-        let light = settings.sun.rgb * (lit * mix(0.40, 0.30, c) + rim * 0.55) + shade;
+        // Its floor lies in the shade of all that stands above
+        let foot = mix(0.50, 1.0, smoothstep(0.86, 0.52, at.y));
+        let light = settings.sun.rgb * (lit * mix(0.40, 0.30, c) * foot + rim * 0.55) + shade * mix(0.86, 1.0, foot);
         let far = array<f32, 3>(0.66, 0.86, 1.0)[k] * smoothstep(0.0, 0.05, dir.y);
         // The air eats away the rim: a clean outline would look like scissors
         let heart = textureSampleLevel(heap_map, heap_sampler, uv, level + 3.2).a;
-        let cover = one.a * mix(0.42, 1.0, smoothstep(0.40, 0.92, heart)) * far * mix(1.0, 0.72, settings.night.x);
+        let ends = smoothstep(0.0, 0.07, at.x) * smoothstep(1.0, 0.93, at.x);
+        let cover = one.a * ends * mix(0.22, 1.0, smoothstep(0.34, 0.94, heart + ragged.y * 0.5)) * far * mix(1.0, 0.72, settings.night.x);
         sum = vec4(light * cover + sum.rgb * (1.0 - cover), cover + sum.a * (1.0 - cover));
     }
     return sum;

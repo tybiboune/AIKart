@@ -62,7 +62,7 @@ fn crisp(uv: vec2<f32>) -> vec3<f32> {
 fn rush(uv: vec2<f32>, still: vec3<f32>) -> vec3<f32> {
     let aside = abs(uv.x - 0.5);
     let low = smoothstep(0.58, 0.98, uv.y) * smoothstep(0.19, 0.38, aside);
-    let edge = 0.28 * smoothstep(0.38, 0.5, aside) * smoothstep(0.25, 0.60, uv.y);
+    let edge = 0.18 * smoothstep(0.40, 0.5, aside) * smoothstep(0.42, 0.75, uv.y);
     let much = lens.grade.w * max(low, edge);
     if much < 0.02 { return still; }
     let run = (uv - vec2(0.5, 0.40)) * 0.060 * much;

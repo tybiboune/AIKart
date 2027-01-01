@@ -209,6 +209,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let raw = in.color / max(in.color.r + in.color.g + in.color.b + in.color.a, 0.001);
     var weights = raw * (0.55 + vec4(fine.x, 1.0 - fine.x, fine.y, fine.z) * 0.9);
 
+    // The blocks a wall of rock is broken into. Each shows another piece of the stone: its beds stop at the joints
+    let stony = settings.layers.w == 3u || settings.layers.w == 17u || settings.layers.w == 12u || settings.layers.w == 19u;
+    let broken = stony && raw.w > 0.3 && distance < 170.0;
+    let stone_at = vec3(p.x * 0.94 + p.y * 0.16, p.y, p.z * 0.96 - p.y * 0.12) + (fine.xyz - 0.5) * 0.4;
+    var large: Chip;
+    var shift = vec2(0.0);
+    if broken {
+        large = chisel(stone_at / vec3(1.55, 1.95, 1.55));
+        shift = (large.own.xy - 0.5) * 9.0;
+    }
+
     // Relief: the eye goes down between the stones of the layer that shows most
     var lit = 1.0;
     var sunk = 0.0;
@@ -236,7 +247,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if side == 1u { run = slide.zy; slant_ = light.zy; }
         if side == 2u { run = slide.xy; slant_ = light.xy; }
         let k = pick * 8.0;
-        let at = uv * s + hash22(vec2(floor(k) + step(0.5, fract(k)), 3.7));
+        let at = (uv + select(vec2(0.0), shift, most == 3u)) * s + hash22(vec2(floor(k) + step(0.5, fract(k)), 3.7));
         sunk = sink(albedo_maps, albedo_sampler, at, kind, gx * s, gy * s, run * s, select(7, 12, distance < 14.0));
         uv -= run * sunk;
         let up = dot(sun.xyz, n);
@@ -250,7 +261,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     for (var k = 0u; k < 4u; k++) {
         if weights[k] < 0.02 { weights[k] = 0.0; continue; }
         let s = settings.scale[k];
-        layers[k] = sample_layer(settings.layers[k], uv * s, gx * s, gy * s, pick);
+        let here = uv + select(vec2(0.0), shift, k == 3u);
+        layers[k] = sample_layer(settings.layers[k], here * s, gx * s, gy * s, pick);
         // Bare rock: beds of stone on the cliffs, old weathered blocks on what lies flat
         if (settings.layers[k] == 3u || settings.layers[k] == 17u) && side == 0u {
             let flat_ = smoothstep(0.66, 0.8, n.y + (fine.x - 0.5) * 0.16);
@@ -262,7 +274,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
         // Close to a wall the same rock again, four times finer: its picture alone is a blur at that distance
         if k == 3u && side != 0u && distance < 55.0 {
-            let q = uv * s * 3.9 + 0.31;
+            let q = here * s * 3.9 + 0.31;
             let grain = sample_layer(settings.layers[k], q, gx * s * 3.9, gy * s * 3.9, pick);
             let even = textureSampleLevel(albedo_maps, albedo_sampler, q, settings.layers[k], 7.0).rgb;
             let share = smoothstep(55.0, 18.0, distance);
@@ -310,17 +322,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     // Frost split the stone in blocks with flat faces: each one turns its own way in the light, and dark joints part them
     var hewn = vec3(0.0);
-    let stony = settings.layers.w == 3u || settings.layers.w == 17u || settings.layers.w == 12u || settings.layers.w == 19u;
-    if stony && raw.w > 0.3 && distance < 170.0 {
+    if broken {
         let much = smoothstep(0.30, 0.70, raw.w) * smoothstep(170.0, 80.0, distance);
         let near = smoothstep(46.0, 16.0, distance);
-        let q = vec3(p.x * 0.94 + p.y * 0.16, p.y, p.z * 0.96 - p.y * 0.12) + (fine.xyz - 0.5) * 0.4;
-        let large = chisel(q / vec3(1.55, 1.95, 1.55));
         hewn = (large.own - 0.5) * 1.15 * much;
         var dark = 0.48 * smoothstep(0.060, 0.010, large.edge) * smoothstep(0.34, 0.56, fine.w * 0.5 + large.own.y * 0.5);
-        var tone = mix(0.82, 1.15, large.own.x);
+        var tone = mix(0.86, 1.12, large.own.z);
         if near > 0.0 {
-            let small = chisel(q / vec3(0.50, 0.62, 0.50) + 7.3);
+            let small = chisel(stone_at / vec3(0.50, 0.62, 0.50) + 7.3);
             hewn += (small.own - 0.5) * 0.72 * much * near;
             dark = max(dark, 0.30 * near * smoothstep(0.085, 0.015, small.edge));
             tone *= mix(1.0, mix(0.90, 1.09, small.own.y), near);

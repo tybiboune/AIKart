@@ -37,7 +37,7 @@ pub struct Look {
 }
 impl Default for Look {
     fn default() -> Self {
-        Self { curve: 2.0, darker: 0.42, saturation: 1.27, contrast: 1.4, black: 0.108, white: 0.88, colour: 0.92, warmth: 0.0, air: 0.6, filter: 0.25, fill: 3.8 }
+        Self { curve: 2.0, darker: 0.42, saturation: 1.27, contrast: 1.4, black: 0.108, white: 0.88, colour: 0.92, warmth: 0.0, air: 0.6, filter: 0.12, fill: 3.8 }
     }
 }
 impl Look {
@@ -111,7 +111,7 @@ pub fn spawn(mut commands: Commands, script: Res<crate::capture::Script>, canvas
         ),
         (
             TemporalAntiAliasing::default(),
-            MotionBlur { shutter_angle: 0.018, samples: 7 },
+            MotionBlur { shutter_angle: 0.010, samples: 7 },
             Bloom { intensity: 0.12, ..Bloom::NATURAL },
             Tonemapping::AgX,
             DebandDither::Enabled,

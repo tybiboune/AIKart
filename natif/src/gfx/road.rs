@@ -67,7 +67,7 @@ pub fn spawn(
         for at in built.lanterns {
             commands.spawn((
                 Level,
-                PointLight { color: Color::srgb(1.0, 0.79, 0.57), intensity: 4_600_000.0 * dim, range: 15.0, radius: 0.14, ..default() },
+                PointLight { color: Color::srgb(1.0, 0.72, 0.44), intensity: 6_200_000.0 * dim, range: 13.0, radius: 0.14, ..default() },
                 super::glints::Glint { light: Vec3::new(1.0, 0.46, 0.12) * lerp(880_000.0, 620.0, race.daylight.night), radius: 0.2, kart: None },
                 Transform::from_translation(at),
             ));
@@ -75,9 +75,9 @@ pub fn spawn(
         // No sky in here: the light that bounces between the walls takes its place
         let mut inside = EnvironmentMapLight::hemispherical_gradient(
             images,
-            LinearRgba::rgb(36.0 * dim, 25.0 * dim, 18.0 * dim),
-            LinearRgba::rgb(40.0 * dim, 31.0 * dim, 25.0 * dim),
-            LinearRgba::rgb(34.0 * dim, 28.0 * dim, 24.0 * dim),
+            LinearRgba::rgb(24.0 * dim, 19.0 * dim, 16.0 * dim),
+            LinearRgba::rgb(26.0 * dim, 23.0 * dim, 21.0 * dim),
+            LinearRgba::rgb(22.0 * dim, 20.0 * dim, 20.0 * dim),
         );
         inside.specular_map = images.add(lantern_light(dim));
         let rooms = (metres / 18.0).ceil();

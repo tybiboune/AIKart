@@ -1410,13 +1410,13 @@ fn land_maps(track: &Track, terrain: &Terrain, site: &super::site::Site, canopy:
                     let bank = terrain.ground(track, x, z) - h;
                     // Weeds push through the gravel of the verge, in patches, thicker away from the kerb
                     if bank > -0.12 && !track.in_tunnel(t) {
-                        let weeds = (0.30 + 0.70 * smoothstep(-0.10, 0.16, fbm(x / 2.6, z / 2.6, terrain.seed + 77, 2))) * smoothstep(0.30, SHOULDER_WIDTH * 0.60, edge);
+                        let weeds = (0.42 + 0.58 * smoothstep(-0.14, 0.12, fbm(x / 2.6, z / 2.6, terrain.seed + 77, 2))) * smoothstep(0.30, SHOULDER_WIDTH * 0.60, edge);
                         density = density.max(weeds);
                     }
                     lift = (bank / 16.0).clamp(0.0, 1.0);
                     if bank > 0.0 {
-                        density = density.max(smoothstep(SHOULDER_WIDTH - 0.1, SHOULDER_WIDTH + 1.2, edge));
-                        tall = (tall * smoothstep(SHOULDER_WIDTH, SHOULDER_WIDTH + 4.0, edge)).clamp(0.12, 0.55);
+                        density = density.max(smoothstep(SHOULDER_WIDTH * 0.62, SHOULDER_WIDTH + 0.5, edge));
+                        tall = (tall * smoothstep(SHOULDER_WIDTH, SHOULDER_WIDTH + 4.0, edge)).clamp(0.20, 0.80);
                     }
                 }
                 if edge < 0.4 || (track.walled(t) && edge < 1.5) || (track.on_street(t) && edge < aikart_sim::track::PAVEMENT + 1.1) {

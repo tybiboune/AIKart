@@ -228,7 +228,7 @@ pub fn update(
     *vault += (1.0 - open - *vault) * if view.snap { 1.0 } else { 1.0 - (-3.0 * time.delta_secs()).exp() };
     let night = race.daylight.night;
     let contrast = lerp(look.contrast, 1.0 + (look.contrast - 1.0) * 1.05, night) + *vault * (1.0 - night) * 0.34;
-    let grade = Vec4::new(contrast, lerp(lerp(0.032, 0.014, *vault), 0.009, night), lerp(0.66, 0.87, night), 0.0);
+    let grade = Vec4::new(contrast, lerp(lerp(0.032, 0.014, *vault), 0.015, night), lerp(0.66, 0.87, night), 0.0);
     let sky = &world.weather.sky;
     let (rain, snow) = (sky.rain * open, sky.snow * open);
     let pace = (world.karts[view.kart].body.vel.length() / 26.0).min(1.4);

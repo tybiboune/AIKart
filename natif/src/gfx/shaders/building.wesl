@@ -130,14 +130,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if kind == WOOD { layer = 11u; scale = 0.55; }
     if kind == GRAVEL { layer = 5u; scale = 0.4; }
     if kind == ASPHALT { layer = 4u; scale = 0.3; }
-    if kind == VAULT { layer = 9u; scale = 0.40; }
-    // Above the string course the rubble gives way to a vault of cut stones, laid in rows
-    let crown = kind == VAULT && in.uv.y > 4.25 && in.uv.y < 20.06;
-    if crown { layer = 18u; scale = 0.8; }
+    if kind == VAULT { layer = 9u; scale = 0.60; }
     var uv = in.uv * scale;
     // Thickness of the relief, in metres
     var thick = 0.0;
-    if kind == VAULT { thick = select(0.15, 0.03, crown); }
+    if kind == VAULT { thick = 0.085; }
     if kind == STONE { thick = 0.11; }
     if kind == PAVING { thick = 0.055; }
     if kind == TILES { thick = 0.075; }
@@ -153,7 +150,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let eye = normalize(view.world_position - p);
         let slant = vec3(dot(eye, t), dot(eye, b), max(dot(eye, n), 0.18));
         let run = slant.xy / slant.z * thick * scale;
-        deep = sink(albedo_maps, albedo_sampler, uv, layer, s1 * scale * mip, s2 * scale * mip, run, select(8, 14, far < 14.0));
+        // Only the shape of the stones: their grain would turn into pits, and the wall into a sponge
+        let broad_ = select(1.0, 4.0, kind == VAULT || kind == STONE);
+        deep = sink(albedo_maps, albedo_sampler, uv, layer, s1 * scale * mip * broad_, s2 * scale * mip * broad_, run, select(8, 14, far < 14.0));
         uv -= run * deep;
         let sun = settings.climate.sun;
         let up = dot(sun.xyz, n);
@@ -202,38 +201,27 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             color *= mix(vec3(1.0), vec3(0.74, 0.70, 0.62), smoothstep(0.55, 0.80, cloud.z * 0.6 + patch_.x * 0.4) * 0.6);
         }
     }
-    if crown {
-        let place = vec2(in.uv.x / 0.98, (in.uv.y - 4.25) / 0.4517);
-        let course = floor(place.y);
-        let block_ = vec2(place.x + fract(course * 0.5) + 0.12 * sin(course * 7.3), place.y);
-        let id = floor(block_);
-        // Worn corners: the joint wanders a little
-        let inside = (0.5 - abs(fract(block_) - 0.5)) * vec2(0.98, 0.4517) - (fine.xy - 0.5) * 0.012;
-        let hard = 1.0 / max(far * 0.0016, 0.004);
-        let gap = saturate(1.0 - (min(inside.x, inside.y) - 0.008) * hard) * smoothstep(75.0, 30.0, far);
-        let bevel = smoothstep(vec2(0.050), vec2(0.010), inside) * sign(fract(block_) - 0.5);
-        let own = hash21(id + 3.7);
-        let other = hash21(id.yx + 11.3);
-        color *= mix(0.66, 1.16, own) * mix(vec3(1.05, 0.96, 0.84), vec3(0.84, 0.86, 0.92), other) * 0.92;
-        color *= 1.0 - 0.72 * gap;
-        ao *= 1.0 - 0.5 * gap;
-        tn = normalize(vec3(tn.xy * 1.5 + bevel * 0.55 + (vec2(own, other) - 0.5) * 0.16, tn.z));
-        // Lime washed out of the joints, and damp patches that shine
-        let lime = smoothstep(0.60, 0.78, textureSample(noise_map, noise_sampler, vec2(in.uv.x / 3.1, in.uv.y / 9.0) + 0.37).z);
-        color = mix(color, color * 0.6 + tint * vec3(0.20, 0.19, 0.17), lime * 0.55);
-        let damp = smoothstep(0.58, 0.74, textureSample(noise_map, noise_sampler, in.uv / 8.3 + 0.61).y);
-        color *= 1.0 - 0.38 * damp;
-        rough = mix(rough, 0.30, damp * 0.75);
-    } else if kind == VAULT {
+    if kind == VAULT {
         // Dark joints, stones of several quarries, and water that seeps down the wall
-        color *= mix(0.34, 1.10, smoothstep(0.15, 0.62, texel.a)) * vec3(0.94, 0.86, 0.84);
+        let round_ = textureSampleGrad(albedo_maps, albedo_sampler, uv, layer, s1 * scale * mip * 4.0, s2 * scale * mip * 4.0).a;
+        color *= mix(0.26, 1.08, smoothstep(0.18, 0.55, round_)) * vec3(0.62, 0.56, 0.54);
         let quarry = textureSample(noise_map, noise_sampler, in.uv / 5.3);
         color *= mix(vec3(1.06, 0.95, 0.82), vec3(0.72, 0.71, 0.76), smoothstep(0.35, 0.65, quarry.x)) * (0.66 + quarry.y * 0.60);
         // (from the springing down: at the crown it would draw rings)
         let seep = smoothstep(0.56, 0.74, textureSample(noise_map, noise_sampler, vec2(in.uv.x / 7.0, in.uv.y / 38.0)).y + (fine.x - 0.5) * 0.30) * smoothstep(0.55, 0.15, -n.y);
         color *= 1.0 - 0.45 * seep;
         rough = mix(rough, 0.24, seep * 0.85);
-        tn = normalize(vec3(tn.xy * 1.7, tn.z));
+        tn = normalize(vec3(tn.xy * 0.95, tn.z));
+    }
+    if kind == STONE && in.uv.y > 1.2 {
+        // A wall of bare stone keeps rags of its old render, and tones that change from one end to the other
+        let rag = textureSample(noise_map, noise_sampler, in.uv / 11.0 + 0.23);
+        color *= mix(vec3(0.74, 0.73, 0.74), vec3(1.16, 1.06, 0.92), smoothstep(0.34, 0.66, rag.x)) * mix(0.84, 1.10, rag.z);
+        let kept = smoothstep(0.02, 0.10, rag.y * 0.72 + fine.x * 0.28 - 0.585 - texel.a * 0.05) * smoothstep(1.2, 2.2, in.uv.y);
+        let lime = textureSampleGrad(albedo_maps, albedo_sampler, in.uv * 0.4, 8u, s1 * 0.4 * mip, s2 * 0.4 * mip).rgb;
+        color = mix(color, lime * vec3(0.80, 0.72, 0.58), kept * 0.92);
+        tn = normalize(vec3(tn.xy * (1.0 - 0.8 * kept), tn.z));
+        ao = mix(ao, 1.0, kept);
     }
     if kind == TILES {
         color *= 0.8 + fine.y * 0.4;
@@ -257,13 +245,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     if kind == LAMP {
         glow = tint * vec3(1.0, 0.60, 0.24) * (95.0 * night + 6500.0 * gloom);
-        color = vec3(0.7);
-        rough = 0.3;
+        // Unlit, a pane is dark glass that holds a little of the sky
+        color = mix(vec3(0.085, 0.100, 0.105), vec3(0.7), saturate(night + gloom));
+        rough = mix(0.10, 0.3, saturate(night + gloom));
+        reflectance = 0.7;
     }
     if kind == FLAME {
         // Frosted panes: bright around the flame, amber towards the iron
         let heart = exp(-dot(in.uv, in.uv) * 90.0);
-        glow = tint * mix(vec3(1.0, 0.50, 0.15), vec3(1.0, 0.80, 0.46), heart) * (0.22 + 1.25 * heart) * mix(15000.0, 46.0, night);
+        glow = tint * mix(vec3(1.0, 0.44, 0.11), vec3(1.0, 0.74, 0.36), heart) * (0.16 + 1.25 * heart) * mix(7600.0, 34.0, night);
         color = vec3(0.7);
         rough = 0.3;
     }

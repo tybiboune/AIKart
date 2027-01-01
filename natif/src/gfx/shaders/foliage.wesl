@@ -242,11 +242,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if settings.tint.w < 0.5 {
         color *= mix(mix(vec3(1.0), vec3(1.18, 1.03, 0.72), warm * warm * 0.7), vec3(1.0), white);
         // The heart of the crown is deep and cool, the leaves of its edge take the light
-        color *= mix(vec3(0.40, 0.52, 0.52), vec3(1.10), smoothstep(0.10, 0.92, in.color.g));
+        color *= mix(vec3(0.56, 0.65, 0.56), vec3(1.10), smoothstep(0.10, 0.92, in.color.g));
         // The boughs form masses: some take the light, others keep the shade between them, each with its own green
         let q = in.world_position.xyz;
         let mass = value2(vec2(q.x + q.y * 0.6, q.z - q.y * 0.8) / 1.15) * 0.65 + value2(vec2(q.x - q.z * 0.7, q.y * 1.3) / 0.52) * 0.35;
-        color *= mix(vec3(0.60, 0.68, 0.72), vec3(1.16, 1.10, 0.96), smoothstep(0.26, 0.70, mass) * (1.0 - white) + white);
+        color *= mix(vec3(0.70, 0.77, 0.76), vec3(1.18, 1.12, 0.94), smoothstep(0.26, 0.70, mass) * (1.0 - white) + white);
         // Close to the eye a spray shows more than its picture holds: needles, veins, grains of snow
         let close_ = smoothstep(8.0, 2.5, distance(view.world_position, in.world_position.xyz));
         color *= 1.0 + (value2(in.uv * 760.0) * 0.6 + value2(in.uv * 1710.0) * 0.4 - 0.5) * 0.62 * close_;
@@ -308,7 +308,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.flags = pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE | pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
     if settings.tint.w < 0.35 && settings.tint.w > -0.5 {
         // Inside a crown in the sun the light goes from leaf to leaf: green and soft, it opens the darkest places
-        let inner = climate.sun.w * (1.0 - climate.wind.w) * 1500.0 * mix(0.55, 1.0, in.color.g);
+        // and under the moon the crowns stay blue masses, never black ones
+        let inner = (climate.sun.w * (1.0 - climate.wind.w) * 2500.0 + climate.wind.w * 1.1) * mix(0.55, 1.0, in.color.g);
         pbr_input.material.emissive = vec4(color * vec3(1.02, 1.08, 0.62) * inner * view.exposure, 0.0);
     }
     if painted {

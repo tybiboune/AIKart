@@ -264,7 +264,7 @@ pub fn follow_weather(
     };
     // Under a covered sky the light comes from everywhere; by night the stars leave a faint glow
     let covered = overcast * daylight.elevation.sin().max(0.05).powf(0.7) * lerp(1.0, lerp(0.66, 0.45, s.snow), s.storm);
-    ambient.brightness = lerp(covered * lerp(5200.0, 7600.0, s.snow), 8.4, daylight.night);
+    ambient.brightness = lerp(covered * lerp(5200.0, 7600.0, s.snow), 12.0, daylight.night);
     ambient.color = if daylight.night > 0.5 { Color::srgb(0.66, 0.78, 1.0) } else { Color::srgb(0.88, 0.94, 1.0) };
     *sun.1 = Transform::default().looking_to(-daylight.to_sun(), Vec3::Y);
 

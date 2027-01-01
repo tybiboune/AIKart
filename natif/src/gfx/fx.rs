@@ -351,8 +351,8 @@ impl Effects {
                     }
                     // Powder thrown up by the wheels, and the grains that fall back
                     if grounded && snow > 0.3 && !sheltered && self.rng.chance(pace * (0.55 + b.slide * 0.6)) {
-                        let thrown = b.vel * 0.45 + up * (0.9 + pace * 1.5) + left * s * (0.7 + b.slide * 1.4);
-                        self.smoke(contact + up * 0.10, thrown, Vec4::new(0.86, 0.90, 0.96, 0.24 + 0.34 * pace + b.slide * 0.10), 0.28 + 0.24 * pace, 1.05);
+                        let thrown = b.vel * 0.45 + up * (1.2 + pace * 2.3) + left * s * (0.7 + b.slide * 1.4);
+                        self.smoke(contact + up * 0.10, thrown, Vec4::new(0.90, 0.94, 1.0, 0.34 + 0.40 * pace + b.slide * 0.10), 0.34 + 0.34 * pace, 1.25);
                         for _ in 0..15 {
                             let d = self.dir();
                             let (seed, k, carried) = (self.rng.f(), self.rng.range(0.6, 1.4), self.rng.range(0.40, 0.85));
