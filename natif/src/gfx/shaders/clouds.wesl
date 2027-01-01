@@ -39,9 +39,16 @@ fn shell(dir: vec3<f32>, altitude: f32) -> f32 {
 /// Cumulus of fine weather: each one rises from its own footprint on a common flat floor, the taller the wider,
 /// and swells into round heads. A map gathers them in banks where one great cloud rules over the small ones.
 fn cumulus(q: vec3<f32>, height: f32, detailed: bool) -> f32 {
-    let map = textureSampleLevel(noise_map, shape_sampler, q.xz / 23000.0, 0.0);
-    let bank = smoothstep(0.42, 0.64, map.x * 0.7 + map.y * 0.3);
-    let cell = textureSampleLevel(shape_map, shape_sampler, vec3(q.x / 13500.0, 0.37, q.z / 10000.0), 0.0).r;
+    // Only its broad lines: its grain would raise a needle of cloud over every bright point
+    let map = textureSampleLevel(noise_map, shape_sampler, q.xz / 23000.0, 4.5);
+    let bank = smoothstep(0.43, 0.61, map.x * 0.7 + map.y * 0.3);
+    // Heads upon heads: 900 m, 500 m, then the cauliflower
+    // The noise is stretched upwards: heads stay as wide as they are tall, and never rise in needles
+    let r = q * vec3(1.0, 1.7, 1.0);
+    let heads = textureSampleLevel(shape_map, shape_sampler, r / 3900.0, 0.0).r;
+    // The flanks swell and draw back as they rise: no wall stands straight above its footprint
+    let foot_at = q.xz + (heads - 0.42) * vec2(1500.0, -1200.0) * smoothstep(0.05, 0.45, height);
+    let cell = textureSampleLevel(shape_map, shape_sampler, vec3(foot_at.x / 13500.0, 0.37, foot_at.y / 10000.0), 0.0).r;
     let least = mix(0.62, 0.27, bank) - (settings.layer.x - 0.4) * 0.45;
     let foot = saturate((cell - least) / 0.34);
     if foot <= 0.0 { return 0.0; }
@@ -49,10 +56,6 @@ fn cumulus(q: vec3<f32>, height: f32, detailed: bool) -> f32 {
     // Its edge comes down to the floor: cut off at half height, it would stand there like a wall
     let crest = pow(saturate((foot - 0.30) / 0.70), 0.62) * mix(0.24, 0.92, bank * bank) + 0.03;
     if height > crest + 0.22 { return 0.0; }
-    // Heads upon heads: 900 m, 500 m, then the cauliflower
-    // The noise is stretched upwards: heads stay as wide as they are tall, and never rise in needles
-    let r = q * vec3(1.0, 1.7, 1.0);
-    let heads = textureSampleLevel(shape_map, shape_sampler, r / 3900.0, 0.0).r;
     let knobs = textureSampleLevel(shape_map, shape_sampler, r.zxy / 1500.0, 0.0).r;
     var e = min(foot * 2.4, (crest - height) * 4.6) + (heads - 0.42) * 0.95 + (knobs - 0.42) * 0.90;
     // Crumbs of cloud are smaller than the stride of the ray and would only sparkle
@@ -77,7 +80,7 @@ fn density(p: vec3<f32>, height: f32, detailed: bool) -> f32 {
     let drift = settings.drift.xy;
     let q = vec3(p.x + drift.x, p.y, p.z + drift.y);
     if settings.night.y < 0.35 { return cumulus(q, height, detailed); }
-    let map = textureSampleLevel(noise_map, shape_sampler, q.xz / 21000.0, 0.0);
+    let map = textureSampleLevel(noise_map, shape_sampler, q.xz / 21000.0, 3.0);
     let local = smoothstep(0.32, 0.68, map.x * 0.7 + map.y * 0.3);
     // In fine weather they gather in banks, with wide clear sky between them
     let cover = settings.layer.x * mix(mix(0.40, 1.52, local), mix(0.62, 1.25, local), settings.night.y);

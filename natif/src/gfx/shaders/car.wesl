@@ -182,7 +182,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.material.reflectance = vec3(0.12);
         let flakes = rich * (world(normalize(mix(r, n, 0.35)), p, 1.0) * 0.16 + ceiling * show.x * 0.24 + strip * show.y * 0.30) * clean;
         // The lacquer is a clean mirror laid over the pigment: the line of the trees and the clouds run along it
-        let coat = (world(r, p, 0.05) * (0.085 + 0.70 * pow(slant, 3.2)) * mix(0.12, 1.0, clean) + strip * show.y * show.y * 0.11 * clean) * (1.0 - grime * 1.6);
+        let coat = (world(r, p, 0.26) * (0.085 + 0.70 * pow(slant, 3.2)) * mix(0.12, 1.0, clean) + strip * show.y * show.y * 0.11 * clean) * (1.0 - grime * 1.6);
         glow = ((flakes + coat) * (1.0 + edge * 0.7) + rich * lift + rim) * (1.0 - powder) * (1.0 - gap * 0.9);
         pbr_input.material.base_color *= vec4(vec3(1.0 - gap * 0.88), 1.0);
     } else if settings.options.x < 1.5 {

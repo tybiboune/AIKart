@@ -203,7 +203,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     tn = normalize(vec3(tn.xy * (1.0 - cover * 0.35), tn.z));
     let wet = climate.ground.x * (1.0 - cover * 0.92);
     let depth_map = textureSample(puddle_map, puddle_sampler, vec2(1.0 - in.uv.x, along / len)).r;
-    let level = climate.ground.z * (1.0 - cover);
+    // No water stands from the mouth of a tunnel inwards: it would mirror a sky that is not there
+    let level = climate.ground.z * (1.0 - cover) * (1.0 - smoothstep(0.0, 0.25, in.color.b));
     // A puddle fills from its deepest point; stones and ribs break its shore
     let film = smoothstep(0.0, 0.24, depth_map * level * 1.5 - 0.13 - relief * 0.12 - on_kerb * 0.5 + (fine.x - 0.5) * 0.22 + (textureSample(noise_map, noise_sampler, p.xz / 3.7).y - 0.5) * 0.42);
     color = soak(color, wet, mix(0.95, 0.35, max(paint * wear, on_kerb)));
@@ -320,7 +321,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             sum += glint(p, ground, eye, r, settings.glints[i * 2], light.rgb);
         }
         // The night sky, deep blue, in what lies flat
-        let sky = vec3(0.10, 0.20, 0.62) * climate.wind.w * (0.02 + 0.98 * pow(1.0 - saturate(dot(ground, eye)), 5.0)) * mix(0.06, 1.0, max(film, patches * 0.6)) * 2.4;
+        let sky = vec3(0.10, 0.20, 0.62) * climate.wind.w * (0.02 + 0.98 * pow(1.0 - saturate(dot(ground, eye)), 5.0)) * mix(0.06, 0.62, max(film * 0.75, patches * 0.6)) * 2.4;
         // Bright enough to glow, never enough to burn a hole in the picture
         // and what is brightest goes pale rather than turning into a flat patch of orange
         let most = max(sum.r, max(sum.g, sum.b));
@@ -331,7 +332,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let gloom = max(thunder, (1.0 - climate.sun.w) * (1.0 - climate.wind.w) * saturate(climate.ground.w * 2.0));
         if gloom > 0.02 {
             // The even grey sky of the engine would only wash out the one drawn here
-            pbr_input.material.reflectance *= 1.0 - 0.85 * gloom * max(film, wet * 0.5);
+            pbr_input.material.reflectance *= 1.0 - 0.85 * gloom * max(film, wet);
             let wavy = normalize(vec3(ground.x + (fine.z - 0.5) * 0.05 + rings.x * 0.05, ground.y, ground.z + (fine.y - 0.5) * 0.05 + rings.y * 0.05));
             var up = reflect(-eye, wavy);
             up.y = abs(up.y) + 0.02;
@@ -345,13 +346,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let open = smoothstep(0.05, 0.22, up.y + (around - 0.5) * 0.34 + (grain.y - 0.5) * 0.05);
             // Walls, trees and lit windows, drawn out into tall streaks of colour
             let column = textureSampleLevel(noise_map, noise_sampler, vec2(atan2(up.x, up.z) * 1.273240 + (fine.x - 0.5) * 0.02, 0.71), 1.0);
-            var low_ = mix(vec3(0.10, 0.17, 0.09), vec3(0.72, 0.47, 0.24), smoothstep(0.46, 0.56, column.y)) * (0.35 + 1.5 * column.x);
-            low_ += vec3(1.0, 0.62, 0.28) * 1.6 * smoothstep(0.66, 0.76, column.z);
+            var low_ = mix(vec3(0.10, 0.17, 0.09), vec3(0.50, 0.41, 0.31), smoothstep(0.42, 0.62, column.y)) * (0.35 + 1.5 * column.x);
+            low_ += vec3(1.0, 0.70, 0.42) * 0.7 * smoothstep(0.62, 0.80, column.z);
             let seen = mix(low_, above, open);
             let facing = 1.0 - saturate(dot(wavy, eye));
             // The film keeps some of the sky right up to the wheels
             let mirror = 0.085 + 0.915 * facing * facing * facing * facing;
-            let flood = mix(0.30 + patches * 0.50, 1.05, film) * (1.0 - on_kerb * 0.7) * (1.0 - paint * wear * 0.5);
+            let flood = mix(0.46 + patches * 0.44, 1.05, film) * (1.0 - on_kerb * 0.7) * (1.0 - paint * wear * 0.5);
             let grey = 2100.0 * pow(max(climate.sun.y, 0.02), 0.7);
             pbr_input.material.emissive += vec4(seen * grey * mirror * flood * shine * gloom * (1.0 - deep) * view.exposure, 0.0);
         }

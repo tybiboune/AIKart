@@ -1146,7 +1146,12 @@ pub fn pose(
     for (beam, mut light, mut visible) in &mut beams {
         let night = daylight.night > 0.5;
         // Those who follow must not bleach the back of the player's kart
-        light.intensity = if !night { 400_000.0 } else if beam.0 == 0 { 195_000.0 } else { 9_000.0 };
+        let full = if !night { 400_000.0 } else if beam.0 == 0 { 195_000.0 } else { 9_000.0 };
+        // Right behind another vehicle one dips the headlights, or its back would turn white
+        let pose = race.pose(beam.0);
+        let ahead = pose.rot * Vec3::Z;
+        let gap = (0..karts.len()).filter(|i| *i != beam.0).map(|i| race.pose(i).pos - pose.pos).filter(|d| d.dot(ahead) > 0.5 && d.normalize().dot(ahead) > 0.72).map(|d| d.length()).fold(16.0f32, f32::min);
+        light.intensity = full * (gap / 16.0).powi(2).max(0.02);
         visible.set_if_neq(if night || (inside && beam.0 == 0) { Visibility::Inherited } else { Visibility::Hidden });
     }
 }

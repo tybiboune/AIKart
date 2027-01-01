@@ -12,7 +12,7 @@ use super::Library;
 use crate::game::{Level, Race};
 use aikart_sim::rng::Rng;
 use aikart_sim::terrain::{Terrain, WATER_LEVEL};
-use aikart_sim::track::{wrap, Layout, Style, Track, SHOULDER_WIDTH};
+use aikart_sim::track::{wrap, Layout, Style, Track, PAVEMENT, SHOULDER_WIDTH};
 use bevy::camera::visibility::VisibilityRange;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -51,6 +51,36 @@ fn card(s: &mut Shape, t: Transform, side: f32, cell: usize, still: f32, sway: f
     let (a, b, c) = (row(s, 0.0, 0.0, 0.88), row(s, still, 0.0, 1.0), row(s, 1.0, sway, 1.0));
     s.quad(a[0], a[1], b[1], b[0]);
     s.quad(b[0], b[1], c[1], c[0]);
+}
+
+/// The upper part of a picture of spectators, cut above their barrier
+fn bust(s: &mut Shape, t: Transform, side: f32, cell: usize, flip: bool) {
+    const CUT: f32 = 0.345;
+    let mut uv = plate_cell(cell);
+    if flip {
+        std::mem::swap(&mut uv.min.x, &mut uv.max.x);
+    }
+    let n = t.rotation * Vec3::new(0.0, 0.25, 1.0).normalize();
+    let mut row = |f: f32, free: f32, shade: f32| {
+        [(-0.5, uv.min.x), (0.5, uv.max.x)].map(|(x, u)| s.vertex(t.transform_point(Vec3::new(x * side, (f - CUT) * side, 0.0)), n, Vec2::new(u, uv.max.y + (uv.min.y - uv.max.y) * f), Vec4::new(free, shade, 0.1, 1.0)))
+    };
+    let (a, b) = (row(CUT, 0.0, 0.62), row(1.0, 0.08, 1.0));
+    s.quad(a[0], a[1], b[1], b[0]);
+}
+
+/// Soft dark ellipse on the ground
+fn patch(wide: f32, deep: f32) -> Shape {
+    let mut s = Shape::default();
+    let centre = s.vertex(Vec3::ZERO, Vec3::Y, Vec2::ZERO, Vec4::new(0.0, 0.0, 0.0, 0.62));
+    let rings = [(0.5f32, 0.42f32), (1.0, 0.0)].map(|(f, a)| {
+        (0..16).map(|k| { let d = Vec2::from_angle(k as f32 / 16.0 * std::f32::consts::TAU) * f; s.vertex(Vec3::new(d.x * wide, 0.0, d.y * deep), Vec3::Y, Vec2::ZERO, Vec4::new(0.0, 0.0, 0.0, a)) }).collect::<Vec<_>>()
+    });
+    for k in 0..16 {
+        let n = (k + 1) % 16;
+        s.triangle(centre, rings[0][n], rings[0][k]);
+        s.quad(rings[0][k], rings[0][n], rings[1][n], rings[1][k]);
+    }
+    s
 }
 
 fn facing(at: Vec3, front: Vec3) -> Transform {
@@ -156,7 +186,7 @@ fn groups(track: &Track, terrain: &Terrain, site: &mut Site, rng: &mut Rng) -> V
         let side = if turn.abs() > 0.06 { -turn.signum() } else { rng.sign() };
         let count = 5 + rng.below(5);
         for side in [side, -side] {
-            let feet: Vec<Option<Vec3>> = (0..count).map(|k| beside(track, terrain, site, wrap(t + k as f32 * pitch / track.length), side, edge + 1.5, 0.6)).collect();
+            let feet: Vec<Option<Vec3>> = (0..count).map(|k| beside(track, terrain, site, wrap(t + k as f32 * pitch / track.length), side, edge + 3.9, 0.6)).collect();
             if feet.iter().any(|p| p.is_none()) {
                 continue;
             }
@@ -263,7 +293,7 @@ fn fleet(track: &Track, terrain: &Terrain, rng: &mut Rng) -> Vec<(Vec3, usize, f
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn spawn(commands: &mut Commands, race: &Race, folk: Folk, site: &Site, library: &Library, meshes: &mut Assets<Mesh>, images: &mut Assets<Image>, foliage: &mut Assets<FoliageMaterial>) {
+pub fn spawn(commands: &mut Commands, race: &Race, folk: Folk, site: &Site, library: &Library, meshes: &mut Assets<Mesh>, images: &mut Assets<Image>, foliage: &mut Assets<FoliageMaterial>, standard: &mut Assets<StandardMaterial>) {
     let (track, terrain) = (&race.world.track, &race.world.terrain);
     if track.arena {
         return;
@@ -286,8 +316,8 @@ pub fn spawn(commands: &mut Commands, race: &Race, folk: Folk, site: &Site, libr
     ];
     let pictures: Vec<Option<Image>> = std::thread::scope(|scope| bytes.map(|b| b.map(|b| scope.spawn(move || plate_color(b)))).into_iter().map(|h| h.map(|h| h.join().expect("a plate"))).collect());
     let surface = images.add(plain_surface());
-    let mut sheets = pictures.into_iter().map(|p| {
-        let tint = 1.16;
+    // People were photographed in full light: under the sun of the game they would burn out
+    let mut sheets = pictures.into_iter().zip([0.92, 1.16, 0.84, 1.0, 1.16, 1.16]).map(|(p, tint)| {
         foliage.add(FoliageMaterial {
             base: StandardMaterial { double_sided: true, cull_mode: None, alpha_mode: AlphaMode::Mask(0.5), ..default() },
             extension: Foliage {
@@ -300,6 +330,9 @@ pub fn spawn(commands: &mut Commands, race: &Race, folk: Folk, site: &Site, libr
     });
     let [Some(people), Some(places), Some(crowd), Some(course), Some(boats), Some(tufts)] = std::array::from_fn(|_| sheets.next()) else { return };
     drop(sheets);
+    // What ties a picture to the ground: the soft dark patch under it
+    let shade = standard.add(StandardMaterial { base_color: Color::WHITE, unlit: true, alpha_mode: AlphaMode::Blend, depth_bias: 50.0, cull_mode: None, ..default() });
+    let under = meshes.add(patch(0.62, 0.20).mesh());
 
     for c in &folk.places {
         let mut s = Shape::default();
@@ -323,6 +356,25 @@ pub fn spawn(commands: &mut Commands, race: &Race, folk: Folk, site: &Site, libr
         }
         last = k;
         commands.spawn((Level, c.at.with_scale(Vec3::splat(c.side)), models[k * 2 + c.cell / 32].clone(), MeshMaterial3d(crowd.clone()), VisibilityRange::abrupt(0.0, 260.0)));
+        let lie = Quat::from_rotation_arc(Vec3::Y, terrain.normal(c.at.translation.x, c.at.translation.z));
+        commands.spawn((Level, Transform::from_translation(c.at.translation + Vec3::Y * 0.05).with_rotation(lie * c.at.rotation).with_scale(Vec3::splat(c.side)), Mesh3d(under.clone()), MeshMaterial3d(shade.clone()), VisibilityRange::abrupt(0.0, 90.0), NotShadowCaster));
+    }
+    // The same people fill the stands, seen above the heads of those in front of them
+    for at in super::life::stands(race) {
+        for group in 0..3usize {
+            let mut s = Shape::default();
+            for r in 0..super::life::ROWS {
+                for k in 0..11usize {
+                    if (k + r) % 3 != group || rng.chance(0.07) {
+                        continue;
+                    }
+                    let x = ((k as f32 - 5.0) * 2.08 + (r % 2) as f32 * 0.9 - 0.45 + rng.centered() * 0.2).clamp(-10.9, 10.9);
+                    let here = Transform::from_xyz(x, 0.88 + r as f32 * 0.45, -(r as f32) * 0.95 - 0.52 + rng.centered() * 0.08).with_rotation(Quat::from_rotation_y(rng.centered() * 0.35));
+                    bust(&mut s, here, GROUP * rng.range(0.90, 1.0), first + (k * 3 + r * 5 + rng.below(2)) % sorts, rng.chance(0.5));
+                }
+            }
+            commands.spawn((Level, super::life::Crowd::new(at.translation, group as f32 * 1.9), at, Mesh3d(meshes.add(s.textured())), MeshMaterial3d(crowd.clone()), VisibilityRange::abrupt(0.0, 420.0)));
+        }
     }
     for c in &folk.posts {
         let mut s = Shape::default();
@@ -352,9 +404,15 @@ pub fn spawn(commands: &mut Commands, race: &Race, folk: Folk, site: &Site, libr
         if half < 1.0 || rng.chance(0.16) {
             continue;
         }
-        let mut s = Shape::default();
-        let put = |s: &mut Shape, x: f32, cell: usize, by: f32, flip: bool, rng: &mut Rng| {
-            let at = Transform { translation: Vec3::ZERO, ..plot.at } * Transform::from_xyz(x, 0.02, front + rng.range(1.0, 1.5)).with_rotation(Quat::from_rotation_y(-way * by));
+        let (mut s, mut dark) = (Shape::default(), Shape::default());
+        let mut put = |s: &mut Shape, x: f32, cell: usize, by: f32, flip: bool, rng: &mut Rng| {
+            let mut at = Transform { translation: Vec3::ZERO, ..plot.at } * Transform::from_xyz(x, 0.0, front + rng.range(0.85, 1.25)).with_rotation(Quat::from_rotation_y(-way * by));
+            // The house is level, the pavement follows the slope of the road: feet stand on the pavement
+            let here = origin + at.translation;
+            let (t, d) = track.closest(here.x, here.z);
+            let edge = (d - track.width() / 2.0).clamp(0.0, PAVEMENT);
+            at.translation.y = track.embankment(t, edge).unwrap_or_else(|| terrain.ground(track, here.x, here.z)) - origin.y + 0.02;
+            dark.add(&patch(0.46, 0.34), Transform::from_translation(at.translation + Vec3::Y * 0.02));
             card(s, at, PERSON * rng.range(0.96, 1.04), cell, 0.45, 0.02, flip);
         };
         let x = rng.centered() * 2.0 * half;
@@ -372,6 +430,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, folk: Folk, site: &Site, libr
             }
         }
         commands.spawn((Level, Transform::from_translation(origin), Mesh3d(meshes.add(s.textured())), MeshMaterial3d(people.clone()), VisibilityRange::abrupt(0.0, 170.0)));
+        commands.spawn((Level, Transform::from_translation(origin), Mesh3d(meshes.add(dark.mesh())), MeshMaterial3d(shade.clone()), VisibilityRange::abrupt(0.0, 70.0), NotShadowCaster));
     }
 
     if !winter {

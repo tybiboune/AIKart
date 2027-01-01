@@ -76,7 +76,15 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
     let world_from_local = mesh_functions::get_world_from_local(vertex_in.instance_index);
     let origin = world_from_local[3].xyz;
     let still = mesh_functions::mesh_position_local_to_world(world_from_local, vec4(v.position, 1.0)).xyz;
-    let world = sway(still, origin, v.color, globals.time);
+    var world = sway(still, origin, v.color, globals.time);
+@if(PREPASS_PIPELINE && !PREPASS_FRAGMENT)
+    if settings.tint.w > 0.5 && settings.climate.ground.y < 0.5 && abs(v.color.a) < 1.5 {
+        // Alone on the road the shade of a limb is a black hook that nothing explains: only the foot of the trunk
+        // casts one, it thins out to nothing where the crown begins, and the leaves give the rest
+        let off = world.xz - origin.xz;
+        let most = 1.1 * (1.0 - smoothstep(2.2, 5.2, world.y - origin.y));
+        world = vec3(origin.x + off.x * min(1.0, most / max(length(off), 0.01)), world.y, origin.z + off.y * min(1.0, most / max(length(off), 0.01)));
+    }
     out.world_position = vec4(world, 1.0);
     out.position = position_world_to_clip(world);
     out.uv = v.uv;
@@ -101,7 +109,7 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
         let gap = value2(p * 0.23) * 0.68 + value2(p * 0.61 + 17.0) * 0.32;
         out.color.a = 0.5 + (gap - 0.53) * 9.0;
         // Half of the sprays are enough to draw the shade of a tree
-        if fract(v.color.b * 7.31) < 0.62 { out.position = vec4(2.0, 2.0, 2.0, 1.0); }
+        if fract(v.color.b * 7.31) < 0.50 { out.position = vec4(2.0, 2.0, 2.0, 1.0); }
     }
 @if(VERTEX_OUTPUT_INSTANCE_INDEX)
     out.instance_index = vertex_in.instance_index;

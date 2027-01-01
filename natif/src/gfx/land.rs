@@ -83,7 +83,8 @@ pub fn spawn(commands: &mut Commands, race: &Race, canopy: &Canopy, library: &Li
     );
     far.extension.settings.options.z = 1.0;
     let far = materials.add(far);
-    for mesh in horizon(terrain, far_seed(track, terrain), track.land.as_ref()) {
+    let bare = if race.world.weather.winter() { 0.0 } else { 420.0 };
+    for mesh in horizon(terrain, far_seed(track, terrain), track.land.as_ref(), bare) {
         commands.spawn((Level, Mesh3d(meshes.add(mesh)), MeshMaterial3d(far.clone()), bevy::light::NotShadowCaster));
     }
 }
@@ -193,14 +194,16 @@ impl Shape {
 /// previous ones raised, the way erosion does.
 fn ridges(x: f32, z: f32, seed: i32) -> f32 {
     // The crests wander instead of following the grid of the noise
-    let wx = x + fbm(x / 1900.0, z / 1900.0, seed + 11, 3) * 900.0;
-    let wz = z + fbm(x / 1900.0, z / 1900.0, seed + 12, 3) * 900.0;
+    // Gently: a stronger pull folds the land over itself, and the slopes turn into combs of parallel blades
+    let wx = x + fbm(x / 2600.0, z / 2600.0, seed + 11, 2) * 520.0;
+    let wz = z + fbm(x / 2600.0, z / 2600.0, seed + 12, 2) * 520.0;
     let (mut sum, mut weight, mut amplitude, mut scale) = (0.0, 1.0f32, 0.5, 1.0 / 3500.0);
     for octave in 0..7 {
         let crest = (1.0 - fbm(wx * scale, wz * scale, seed + 20 + octave, 1).abs() * 1.7).max(0.0);
         let crest = crest * crest * weight;
         sum += crest * amplitude;
-        weight = (crest * 1.9).clamp(0.0, 1.0);
+        // The crests are worn: small ribs belong to the slopes, on a summit they would stand like the teeth of a comb
+        weight = (crest * 1.9).clamp(0.0, 1.0) * (1.0 - 0.72 * smoothstep(0.55, 1.0, crest));
         amplitude *= 0.44;
         scale *= 2.07;
     }
@@ -213,7 +216,8 @@ pub fn horizon_height(seed: i32, size: f32, land: Option<&Crossing>, x: f32, z: 
     let r = x.hypot(z);
     let hills = (fbm(x / 420.0, z / 420.0, seed + 201, 5) * 0.5 + 0.5).powf(1.5) * 120.0;
     let range = smoothstep(-0.3, 0.4, fbm(x / 3600.0, z / 3600.0, seed + 203, 2));
-    let foot = smoothstep(1300.0, 5400.0, r);
+    // They rise slowly with the distance: nothing may loom over the valley like a wall
+    let foot = smoothstep(1300.0, 7800.0, r);
     let mountains = if foot > 0.0 { ridges(x, z, seed + 202).powf(1.12) * 2150.0 * foot * lerp(0.35, 1.0, range) * lerp(0.50, 1.18, smoothstep(-0.28, 0.30, fbm(x / 1450.0, z / 1450.0, seed + 207, 2))) } else { 0.0 };
     match land {
         // An island has the open sea on one side
@@ -228,7 +232,8 @@ pub fn far_seed(track: &Track, terrain: &Terrain) -> i32 {
 }
 
 /// Rings of quads widening from the edge of the terrain to the horizon, cut into sectors
-fn horizon(terrain: &Terrain, seed: i32, land: Option<&Crossing>) -> Vec<Mesh> {
+/// `bare`: how much higher than in winter the snow begins
+fn horizon(terrain: &Terrain, seed: i32, land: Option<&Crossing>, bare: f32) -> Vec<Mesh> {
     const RINGS: usize = 280;
     const SIDE: usize = 320; // points per side of the square
     const SECTORS: usize = 16;
@@ -271,7 +276,7 @@ fn horizon(terrain: &Terrain, seed: i32, land: Option<&Crossing>) -> Vec<Mesh> {
                 let rock = smoothstep(0.14, 0.34, 1.0 - n.y + patch * 0.1 + smoothstep(250.0, 700.0, p.y) * 0.08);
                 // Snow stays on the gentle slopes, lower on those turned away from the sun
                 let line = p.y + fbm(p.x / 260.0, p.z / 260.0, seed + 6, 4) * 170.0 - n.z * 90.0;
-                let white = smoothstep(430.0, 640.0, line) * (1.0 - smoothstep(0.26, 0.5, 1.0 - n.y + patch * 0.08) * 0.92);
+                let white = smoothstep(430.0 + bare, 640.0 + bare * 1.3, line) * (1.0 - smoothstep(0.26, 0.5, 1.0 - n.y + patch * 0.08) * 0.92);
                 let meadow = smoothstep(-0.1, 0.35, fbm(p.x / 240.0, p.z / 240.0, seed + 31, 3));
                 let green = (1.0 - rock) * (1.0 - white);
                 s.vertex(p, n, Vec2::ZERO, Vec4::new(green * (1.0 - meadow), green * meadow, rock * (1.0 - white), white));

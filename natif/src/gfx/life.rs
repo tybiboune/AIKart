@@ -20,6 +20,11 @@ pub(crate) struct Crowd {
     home: Vec3,
     phase: f32,
 }
+impl Crowd {
+    pub fn new(home: Vec3, phase: f32) -> Self {
+        Self { home, phase }
+    }
+}
 #[derive(Component)]
 pub(crate) struct StartLamp(usize);
 #[derive(Component)]
@@ -49,7 +54,7 @@ fn facing(at: Vec3, front: Vec3) -> Transform {
 /// Distance from the line to the gantry
 pub const GANTRY: f32 = 15.0;
 pub const STAND: Vec3 = Vec3::new(24.0, 0.0, 7.0);
-const ROWS: usize = 6;
+pub const ROWS: usize = 6;
 
 /// Where the stands fit: beside the first straight, on ground that is not too steep
 pub fn stands(race: &Race) -> Vec<Transform> {
@@ -87,7 +92,7 @@ pub fn stands(race: &Race) -> Vec<Transform> {
     found
 }
 
-fn stand() -> (Shape, Shape) {
+fn stand(night: bool) -> (Shape, Shape) {
     let (concrete, steel) = (rgb(0.42, 0.41, 0.39), rgb(0.72, 0.74, 0.77));
     let mut solid = Shape::default();
     let mut metal = Shape::default();
@@ -139,41 +144,10 @@ fn stand() -> (Shape, Shape) {
         metal.add(&pole(Vec3::new(x, 5.0, back), Vec3::new(x, 6.85, back + 2.6), 0.045, steel), Transform::IDENTITY);
     }
     // Roof: a light sheet on its beams
-    let roof = Shape::rounded_box(Vec3::new(STAND.x + 0.8, 0.09, -back + 0.6), 0.03).tinted(rgb(0.82, 0.83, 0.86));
+    let roof = Shape::rounded_box(Vec3::new(STAND.x + 0.8, 0.09, -back + 0.6), 0.03).tinted(if night { rgb(0.17, 0.155, 0.14) } else { rgb(0.56, 0.56, 0.57) });
     solid.add(&roof, Transform::from_xyz(0.0, 7.0, back / 2.0 - 0.1).with_rotation(Quat::from_rotation_x(-(0.6f32 / -back).atan())));
     solid.add(&block(Vec3::new(STAND.x + 0.8, 0.5, 0.08), Vec3::new(0.0, 7.2, 0.12), rgb(0.8, 0.03, 0.12)), Transform::IDENTITY);
     (solid, metal)
-}
-
-fn person(rng: &mut Rng, cheering: bool) -> Shape {
-    // Mostly quiet clothes, and here and there the bright colours of a supporter
-    let shirts = [0xb63a42u32, 0xc99a6b, 0x4a6b94, 0xe4e0d8, 0x5d7f63, 0xd9b54c, 0x5f4a72, 0x2b333c, 0xc4683c, 0x4d8790, 0x8b8f93, 0xece7dc, 0x36425a, 0x7a5a48, 0xa9b8c4, 0x1f2226];
-    let hex = |c: u32| Color::srgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8).to_linear().to_vec4();
-    let shade = rng.range(0.7, 1.12);
-    let shirt = (hex(shirts[rng.below(shirts.len())]).truncate() * shade).extend(1.0);
-    let trousers = hex([0x23304au32, 0x2b2b2e, 0x5a4a3a, 0x6f7276, 0x39455c][rng.below(5)]);
-    let skin = hex([0xf1c9a5u32, 0xe0ac7e, 0xb97a4f, 0x8a5533, 0x5a3823][rng.below(5)]);
-    let hair = hex([0x1b1411u32, 0x3a2618, 0x6d4a2a, 0xb58a4a, 0x8d8d8d, 0xc8102e][rng.below(6)]);
-    let mut p = Shape::lathe_y(&[(0.0, 0.15), (0.12, 0.2), (0.42, 0.19), (0.56, 0.13), (0.6, 0.05)], 8).smooth(1.2).tinted(shirt);
-    p.add(&Shape::sphere(0.115, 8).tinted(skin), Transform::from_xyz(0.0, 0.73, 0.0));
-    p.add(&Shape::sphere(0.122, 8).tinted(hair), Transform::from_xyz(0.0, 0.76, -0.025));
-    // A cap in the colours of the race for some
-    if rng.chance(0.28) {
-        let cap = hex([0xd3303du32, 0xf08a24, 0xf2efe8, 0x23262c][rng.below(4)]);
-        p.add(&Shape::lathe_y(&[(0.0, 0.128), (0.05, 0.12), (0.1, 0.07), (0.115, 0.0)], 10).smooth(1.2).tinted(cap), Transform::from_xyz(0.0, 0.775, -0.012));
-        p.add(&Shape::rounded_box(Vec3::new(0.15, 0.014, 0.1), 0.006).tinted(cap), Transform::from_xyz(0.0, 0.785, 0.14));
-    }
-    for s in [-1.0f32, 1.0] {
-        let shoulder = Vec3::new(0.18 * s, 0.5, 0.0);
-        let hand = if cheering { Vec3::new((0.25 + rng.f() * 0.15) * s, 0.95 + rng.f() * 0.12, 0.12) } else { Vec3::new(0.2 * s, 0.18, 0.2) };
-        p.add(&Shape::tube(&[shoulder, shoulder.lerp(hand, 0.5) + Vec3::X * 0.05 * s, hand], |f| 0.05 - f * 0.012, 5).tinted(if cheering { skin } else { shirt }), Transform::IDENTITY);
-    }
-    // Knees: they are seated or stand on the step
-    for s in [-1.0f32, 1.0] {
-        let leg = [Vec3::new(0.09 * s, 0.03, 0.0), Vec3::new(0.11 * s, 0.05, 0.36), Vec3::new(0.11 * s, -0.36, 0.4)];
-        p.add(&Shape::tube(&leg, |f| 0.082 - f * 0.024, 6).tinted(trousers), Transform::IDENTITY);
-    }
-    p
 }
 
 /// The gantry over the start line; +Z looks at the drivers on the grid
@@ -266,7 +240,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, finishes: &Finishes, meshes: 
     let half = track.width() / 2.0;
 
     // Stands
-    let (solid, frame) = stand();
+    let (solid, frame) = stand(race.daylight.night > 0.5);
     let (solid, frame) = (meshes.add(solid.mesh()), meshes.add(frame.mesh()));
     let cloth = materials.add(StandardMaterial { perceptual_roughness: 0.8, double_sided: true, cull_mode: None, ..default() });
     let flag = meshes.add(flag_shape(0.0).mesh());
@@ -274,20 +248,17 @@ pub fn spawn(commands: &mut Commands, race: &Race, finishes: &Finishes, meshes: 
     for at in stands(race) {
         commands.spawn((Level, at, Mesh3d(solid.clone()), MeshMaterial3d(matt.clone())));
         commands.spawn((Level, at, Mesh3d(frame.clone()), MeshMaterial3d(metal.clone())));
-        for group in 0..4 {
-            let mut people = Shape::default();
-            for r in 0..ROWS {
-                for s in 0..36 {
-                    if s % 4 != (group + r) % 4 || !rng.chance(0.82) {
-                        continue;
-                    }
-                    let cheering = rng.chance(0.35);
-                    let up = if cheering { 0.62 } else { 0.42 };
-                    let seat = Vec3::new((s as f32 - 17.5) * 0.64 + rng.centered() * 0.14, 0.9 + r as f32 * 0.45 + up, -(r as f32) * 0.95 - 0.72);
-                    people.add(&person(&mut rng, cheering), Transform::from_translation(seat).with_rotation(Quat::from_rotation_y(rng.centered() * 0.9)).with_scale(Vec3::splat(rng.range(0.92, 1.08))));
-                }
+        if race.daylight.night > 0.5 {
+            // Warm tubes under the edge of the roof light the public and the road in front of it
+            let tube = meshes.add(Shape::rounded_box(Vec3::new(5.2, 0.07, 0.16), 0.03).mesh());
+            let glow = materials.add(StandardMaterial { base_color: Color::srgb(1.0, 0.85, 0.6), emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(46.0, 27.0, 11.0), ..default() });
+            for x in [-8.0f32, 0.0, 8.0] {
+                commands.spawn((Level, at * Transform::from_xyz(x, 6.82, -0.25), Mesh3d(tube.clone()), MeshMaterial3d(glow.clone()), super::glints::Glint { light: Vec3::new(1.0, 0.50, 0.15) * 900.0, radius: 0.5, kart: None }, NotShadowCaster));
+                let (from, to) = (at.transform_point(Vec3::new(x, 6.6, 0.2)), at.transform_point(Vec3::new(x, 1.0, -2.6)));
+                commands.spawn((Level, Transform::from_translation(from).looking_at(to, Vec3::Y), SpotLight { color: Color::srgb(1.0, 0.76, 0.48), intensity: 9_000.0, range: 18.0, radius: 0.3, outer_angle: 1.15, inner_angle: 0.5, shadow_maps_enabled: false, ..default() }));
             }
-            commands.spawn((Level, Crowd { home: at.translation, phase: group as f32 * 1.7 }, at, Mesh3d(meshes.add(people.mesh())), MeshMaterial3d(matt.clone())));
+            let (from, to) = (at.transform_point(Vec3::new(0.0, 7.2, 0.6)), at.transform_point(Vec3::new(0.0, 0.0, 8.5)));
+            commands.spawn((Level, Transform::from_translation(from).looking_at(to, Vec3::Y), SpotLight { color: Color::srgb(1.0, 0.70, 0.38), intensity: 26_000.0, range: 34.0, radius: 0.3, outer_angle: 1.2, inner_angle: 0.5, shadow_maps_enabled: false, ..default() }));
         }
         for k in 0..4 {
             let foot = at.transform_point(Vec3::new((k as f32 - 1.5) * 7.6, 6.6, -6.1));

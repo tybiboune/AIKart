@@ -331,7 +331,7 @@ fn build_level(
         market::spawn(&mut commands, &race, &site, &library, &mut meshes, &mut foliage);
     }
     if on("folk") {
-        folk::spawn(&mut commands, &race, folk, &site, &library, &mut meshes, &mut images, &mut foliage);
+        folk::spawn(&mut commands, &race, folk, &site, &library, &mut meshes, &mut images, &mut foliage, &mut standard);
     }
     if on("coast") {
         coast::spawn(&mut commands, &race, &site.clear, &mut meshes, &masonry);

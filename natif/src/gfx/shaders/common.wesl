@@ -32,7 +32,8 @@ fn meadow_tint(noise: vec4<f32>, broad: vec4<f32>, season: vec4<f32>) -> vec3<f3
     // Autumn turns the grass to gold in patches, the south dries it
     tint = mix(tint, mix(vec3(1.42, 1.02, 0.58), vec3(1.95, 1.12, 0.52), warm), season.x * (0.55 + 0.45 * smoothstep(0.35, 0.6, broad.z)));
     tint = mix(tint, mix(vec3(1.62, 1.22, 0.92), vec3(2.35, 1.62, 1.12), warm), season.y * (0.60 + 0.40 * smoothstep(0.6, 0.35, broad.z)));
-    return tint * (0.82 + noise.x * 0.36);
+    // Real grass is less yellow than paint
+    return tint * vec3(0.90, 0.98, 1.16) * (0.82 + noise.x * 0.36);
 }
 
 /// Wild flowers of a meadow at a place: their colour, and their share of the stems. They grow in families that melt
