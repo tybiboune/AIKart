@@ -69,7 +69,7 @@ impl Terrain {
                     let far = match &track.land {
                         _ if blend <= 0.0 => 0.0,
                         Some(land) => land.height(x, z),
-                        None => far_height(track, relief, seed, x, z),
+                        None => scened(track, far_height(track, relief, seed, x, z), distance, seed, x, z),
                     };
                     let mut h = lerp(near, far, blend);
                     if let Some(land) = &track.land {
@@ -292,6 +292,22 @@ fn tunnel_hill(track: &Track, t: f32, distance: f32, x: f32, z: f32) -> Option<f
     let road = track.frame(t).pos.y;
     let bumps = fbm(x / 17.0, z / 17.0, 71, 2) * 1.4;
     (there > 0.0).then(|| road + lerp(-5.0, lerp(-4.0, 6.3 + bumps, smoothstep(46.0, 9.0, distance)), there))
+}
+
+/// The relief makes room for the scenes along the road: wide gentle land where it is open, crags where it is rocky
+fn scened(track: &Track, far: f32, distance: f32, seed: i32, x: f32, z: f32) -> f32 {
+    let s = track.scenery.at(x, z);
+    let near = smoothstep(250.0, 120.0, distance);
+    // Long swells, lower than the road, that let the eye go far
+    let swell = s.level - 1.8 + fbm(x / 95.0, z / 95.0, seed + 23, 2) * 5.5 + fbm(x / 34.0, z / 34.0, seed + 24, 2) * 1.3;
+    let mut h = lerp(far, swell.max(WATER_LEVEL + 1.4), s.open * (1.0 - s.rock) * near * 0.88);
+    // Slabs of rock that come out of the slope in steps, steep on one side
+    let rock = s.rock * smoothstep(13.0, 27.0, distance) * smoothstep(150.0, 85.0, distance);
+    if rock > 0.0 {
+        let k = fbm(x / 31.0, z / 31.0, seed + 25, 3) + fbm(x / 9.0, z / 9.0, seed + 26, 2) * 0.16;
+        h += rock * (smoothstep(0.02, 0.10, k) * 3.6 + smoothstep(0.17, 0.24, k) * 4.2 + smoothstep(0.31, 0.37, k) * 4.6);
+    }
+    h
 }
 
 fn far_height(track: &Track, relief: f32, seed: i32, x: f32, z: f32) -> f32 {

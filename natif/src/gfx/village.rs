@@ -1,5 +1,6 @@
 //! Houses, chalets, barns, church, windmill, street lamps and garden walls.
 
+use super::air::Halo;
 use super::masonry::*;
 use super::materials::*;
 use super::shape::Shape;
@@ -132,7 +133,8 @@ fn door(s: &mut Shape, t: Transform, o: Opening, leaf: Vec4, stone: Vec4, roof: 
 }
 
 /// Front towards +z. `near`: with everything that only shows from close by
-fn house(seed: u32, chalet: bool, near: bool) -> (Shape, Vec<Vec3>) {
+fn house(seed: u32, chalet: bool, near: bool) -> (Shape, Vec<Vec3>, Vec<Vec3>) {
+    let mut lights = vec![];
     let mut rng = Rng::new(seed);
     let mut s = Shape::default();
     let plaster = *rng.pick(&[0xf3e8d2u32, 0xeed9b4, 0xe7c9a0, 0xf0e4e0, 0xe0c0a8, 0xdfe3dc, 0xf6efe2]);
@@ -163,10 +165,25 @@ fn house(seed: u32, chalet: bool, near: bool) -> (Shape, Vec<Vec3>) {
         let split = if chalet { plan.base + plan.storey - 0.1 } else { height };
         s.wall(t * at(0.0, -FOOT, 0.0), len, FOOT + 0.0, -FOOT, &[], 0.0, if near { stone } else { low });
         let lower: Vec<Opening> = holes.iter().copied().filter(|o| o.y < split).collect();
-        s.wall(t, len, split, 0.0, &lower, 0.2, low);
+        let over = if chalet { 1.05f32 } else { 0.45 };
+        let eaves = |top: f32| {
+            if gable > 0.0 { Ledge { x0: 0.0, x1: len, y: top + 0.1, h: 0.2, out: 0.35 } } else { Ledge { x0: -over, x1: len + over, y: top - 0.12, h: 0.3, out: over } }
+        };
+        let around = |holes: &[Opening]| -> Vec<Ledge> {
+            if !near {
+                return vec![];
+            }
+            let leaf = |o: &Opening| o.w * 0.5 + 0.03;
+            holes.iter().flat_map(|o| [Ledge { x0: o.x - 0.1, x1: o.x + o.w + 0.1, y: o.y - 0.1, h: 0.1, out: 0.15 }, Ledge { x0: o.x - leaf(o), x1: o.x + o.w + leaf(o), y: o.y, h: o.h, out: 0.07 }]).collect()
+        };
+        let mut ledges = around(&lower);
+        ledges.push(if !chalet { eaves(split) } else { Ledge { x0: 0.2, x1: len - 0.2, y: split - 0.1, h: 0.2, out: if side == 0 { 1.15 } else { 0.1 } } });
+        s.shaded_wall(t, len, split, 0.0, &lower, 0.2, low, &ledges);
         if chalet {
             let upper: Vec<Opening> = holes.iter().filter(|o| o.y >= split).map(|o| Opening { y: o.y - split, ..*o }).collect();
-            s.wall(t * at(0.0, split, 0.0), len, height - split, 2.0, &upper, 0.2, high);
+            let mut ledges = around(&upper);
+            ledges.push(eaves(height - split));
+            s.shaded_wall(t * at(0.0, split, 0.0), len, height - split, 2.0, &upper, 0.2, high, &ledges);
             s.beam(Vec3::new(len + 0.12, 0.22, 0.16), t * at(len / 2.0, split, 0.04), timber * Vec4::new(0.7, 0.7, 0.7, 1.0));
         }
         if gable > 0.0 {
@@ -191,6 +208,9 @@ fn house(seed: u32, chalet: bool, near: bool) -> (Shape, Vec<Vec3>) {
         for (o, floor) in &windows {
             let attic = *floor >= floors;
             let lit = rng.chance(0.6);
+            if lit {
+                lights.push(t.transform_point(Vec3::new(o.x + o.w / 2.0, o.y + o.h / 2.0, 0.1)));
+            }
             let folds = (!attic && near) || (!attic && !near);
             if attic {
                 // No hole in the gable: the little window is applied on it
@@ -291,7 +311,7 @@ fn house(seed: u32, chalet: bool, near: bool) -> (Shape, Vec<Vec3>) {
         }
         s.gable_roof(at(ax, ah, 0.0), aw, ad, 1.1, 0.35, roof, timber);
     }
-    (s, smoke)
+    (s, smoke, lights)
 }
 
 fn barn(seed: u32) -> Shape {
@@ -576,9 +596,15 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, meshes: &mut Ass
         match plot.kind {
             Kind::House | Kind::Chalet => {
                 let chalet = plot.kind == Kind::Chalet;
-                let (full, smoke) = house(plot.seed, chalet, true);
+                let (full, smoke, lights) = house(plot.seed, chalet, true);
+
                 put(full, Some(near()));
                 put(house(plot.seed, chalet, false).0, Some(far()));
+                if race.daylight.night > 0.5 {
+                    for p in lights {
+                        commands.spawn((Level, Transform::from_translation(plot.at.transform_point(p)), Halo::ROOM));
+                    }
+                }
                 for p in smoke {
                     commands.spawn((Level, Chimney { owed: plot.seed as f32 % 7.0 * 0.1, rate: 3.2, size: 1.0 }, Transform::from_translation(plot.at.transform_point(p))));
                 }
@@ -590,15 +616,32 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, meshes: &mut Ass
                 put(street::townhouse(plot.seed, plot.size, false, coast).shape, Some(VisibilityRange { start_margin: 70.0..78.0, end_margin: 4000.0..4001.0, use_aabb: false }));
                 commands.spawn((Level, Chimney { owed: plot.seed as f32 % 7.0 * 0.1, rate: 2.0, size: 0.8 }, Transform::from_translation(plot.at.transform_point(built.smoke))));
                 if race.daylight.night > 0.5 {
+                    // What the rooms throw on the front, floor by floor
+                    for floor in 0..plot.size.y as usize {
+                        let (low, high) = (floor as f32 * 2.8, floor as f32 * 2.8 + 2.9);
+                        let here: Vec<Vec3> = built.panes.iter().copied().filter(|p| p.y > low && p.y <= high).collect();
+                        if !here.is_empty() {
+                            let middle = here.iter().sum::<Vec3>() / here.len() as f32 + Vec3::Z * 1.5;
+                            commands.spawn((
+                                Level,
+                                Transform::from_translation(plot.at.transform_point(middle)),
+                                PointLight { color: Color::srgb(1.0, 0.60, 0.26), intensity: 900.0 + 650.0 * here.len() as f32, range: 9.0, radius: 0.5, shadow_maps_enabled: false, ..default() },
+                            ));
+                        }
+                    }
+                    for p in built.aside {
+                        commands.spawn((Level, Transform::from_translation(plot.at.transform_point(p)), Halo::ROOM));
+                    }
                     for p in built.panes {
-                        commands.spawn((Level, Transform::from_translation(plot.at.transform_point(p)), super::glints::Glint { light: Vec3::new(1.0, 0.36, 0.06) * 85.0, radius: 0.42, kart: None }));
+                        commands.spawn((Level, Halo::ROOM, Transform::from_translation(plot.at.transform_point(p)), super::glints::Glint { light: Vec3::new(1.0, 0.36, 0.06) * 85.0, radius: 0.42, kart: None }));
                     }
                     for p in built.lanterns {
                         commands.spawn((
                             Level,
                             Transform::from_translation(plot.at.transform_point(p) - Vec3::Y * 0.05),
                             super::glints::Glint { light: Vec3::new(1.0, 0.35, 0.05) * 420.0, radius: 0.13, kart: None },
-                            PointLight { color: Color::srgb(1.0, 0.62, 0.27), intensity: 3_600.0, range: 14.0, radius: 0.1, shadow_maps_enabled: false, ..default() },
+                            Halo::LANTERN,
+                            PointLight { color: Color::srgb(1.0, 0.62, 0.27), intensity: 8_500.0, range: 15.0, radius: 0.1, shadow_maps_enabled: false, ..default() },
                         ));
                     }
                 }
@@ -621,6 +664,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, meshes: &mut Ass
                 Level,
                 Transform::from_translation(head.translation).looking_to(Vec3::NEG_Y, Vec3::X),
                 super::glints::Glint { light: Vec3::new(1.0, 0.40, 0.075) * 900.0, radius: 0.2, kart: None },
+                Halo::POST,
                 SpotLight { color: Color::srgb(1.0, 0.65, 0.30), intensity: 17_000.0, range: 32.0, radius: 0.15, outer_angle: 1.25, inner_angle: 0.6, shadow_maps_enabled: false, ..default() },
             ));
         }

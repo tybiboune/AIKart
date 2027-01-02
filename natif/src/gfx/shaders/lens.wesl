@@ -28,7 +28,7 @@ fn develop(c: vec3<f32>) -> vec3<f32> {
     // Leaves and grass are lively enough by themselves: more would turn them to lime
     let top = max(c.r, max(c.g, c.b)) + 0.00001;
     let leafy = smoothstep(0.80, 1.05, c.g / (c.r + 0.00001)) * smoothstep(0.25, 0.75, (min(c.r, c.g) - c.b) / top);
-    let lively = l + (c * mix(vec3(1.0), vec3(0.92, 0.99, 1.10), leafy) - l) * mix(1.14, 0.94, leafy);
+    let lively = l + (c * mix(vec3(1.0), vec3(1.07, 0.965, 1.08), leafy) - l) * mix(1.20, 0.95, leafy);
     let low = max(lively.r, max(lively.g, lively.b)) * 0.045 + 0.00001;
     let rich = select(lively, low + max(lively, vec3(0.0)) * max(lively, vec3(0.0)) / (4.0 * low), lively < vec3(2.0 * low));
     let gain = pow((l + lens.grade.y) / (0.18 + lens.grade.y), lens.grade.x - 1.0);

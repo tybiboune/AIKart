@@ -506,6 +506,8 @@ pub struct Built {
     pub lanterns: Vec<Vec3>,
     /// Middle of the windows lit on the street side
     pub panes: Vec<Vec3>,
+    /// Those of the other sides
+    pub aside: Vec<Vec3>,
 }
 
 /// Width of the picture of a shop front, in metres
@@ -533,7 +535,7 @@ pub fn townhouse(seed: u32, size: Vec3, near: bool, coast: bool) -> Built {
     let mut s = Shape::default();
     let (w, d, floors) = (size.x, size.z, size.y as usize);
     // One family of colours for the whole village
-    let walls = [0xf0d8acu32, 0xf3e0c0, 0xe6b596, 0xf1e3ca, 0xdba184, 0xc9d3cf, 0xeecbb8, 0xefe9da, 0xe4c592, 0xb9c8c4, 0xd98f78];
+    let walls = [0xefd0a8u32, 0xf1dcc2, 0xe6b596, 0xefe0cc, 0xdba184, 0xcfd0c8, 0xeec6ae, 0xefe6da, 0xe6c098, 0xc6c9c0, 0xd98f78];
     let walls = if coast { [0xf0b8a8, 0xf5e0cc, 0xe89c86, 0xf2c8a2, 0xf6eadb, 0xf0c0b4, 0xf5e0cc, 0xe8a890, 0xf2d8a8, 0xc8d6d4, 0xf6eadb] } else { walls };
     // One house in five shows its stones
     let bare = !coast && rng.chance(0.2);
@@ -553,7 +555,7 @@ pub fn townhouse(seed: u32, size: Vec3, near: bool, coast: bool) -> Built {
     let rise = d * rng.range(0.2, 0.26);
     let over = 0.75;
     let mut lanterns = vec![];
-    let mut panes = vec![];
+    let (mut panes, mut aside) = (vec![], vec![]);
 
     let bays = bays(size);
     let door_bay = door_bay(seed, size);
@@ -580,7 +582,33 @@ pub fn townhouse(seed: u32, size: Vec3, near: bool, coast: bool) -> Built {
         }
         s.wall(t * at(0.0, -2.6, 0.0), len, 2.6, -2.6, &[], 0.0, stone);
         let cut: Vec<Opening> = holes.iter().map(|h| h.0).collect();
-        s.wall(t, len, height, 0.0, &cut, 0.24, walls);
+        // What stands out of this front, and the shade it leaves on the wall
+        let mut ledges = vec![];
+        if !gable {
+            ledges.push(Ledge { x0: -over, x1: len + over, y: height - 0.16, h: 0.3, out: over });
+        } else {
+            ledges.push(Ledge { x0: 0.0, x1: len, y: height + 0.1, h: 0.2, out: 0.35 });
+        }
+        for (o, floor, tall) in &holes {
+            let c = o.x + o.w / 2.0;
+            let (half, out) = if side == 0 && !tall && *floor > 0 { (o.w / 2.0 + 0.15, 0.42) } else { (o.w / 2.0 + 0.1, 0.15) };
+            if near {
+                ledges.push(Ledge { x0: c - half, x1: c + half, y: o.y - 0.16, h: 0.14, out });
+                // The lintel and the two leaves folded back
+                let leaf = o.w * 0.52 + 0.03;
+                if side != 2 {
+                    ledges.push(Ledge { x0: o.x - leaf, x1: o.x + o.w + leaf, y: o.y, h: o.h + 0.04, out: 0.075 });
+                }
+            }
+        }
+        if side == 0 && floors > 1 && !shop {
+            let door = (door_bay as f32 + 0.5) * len / count as f32;
+            let doors: Vec<(f32, f32)> = holes.iter().filter(|h| h.2).map(|h| (h.0.x, h.0.x + h.0.w)).chain([(door - 0.5, door + 0.5)]).collect();
+            let left = doors.iter().map(|o| o.0).fold(f32::MAX, f32::min) - 0.62;
+            let right = doors.iter().map(|o| o.1).fold(f32::MIN, f32::max) + 0.62;
+            ledges.push(Ledge { x0: left, x1: right, y: base + storeys[0] - 0.09, h: 0.16, out: 0.86 });
+        }
+        s.shaded_wall(t, len, height, 0.0, &cut, 0.24, walls, &ledges);
         if gable {
             s.pediment(t * at(0.0, height, 0.0), len, rise, height, walls);
         }
@@ -598,11 +626,12 @@ pub fn townhouse(seed: u32, size: Vec3, near: bool, coast: bool) -> Built {
             }
         }
         for (o, floor, tall) in &holes {
-            let (room, lit) = (rng.f(), rng.chance(0.72));
+            let (room, lit) = (rng.f(), rng.chance(0.80));
             s.window(t, *o, room, lit, frame, None, dressed, near);
             let c = o.x + o.w / 2.0;
-            if side == 0 && lit {
-                panes.push(t.transform_point(Vec3::new(c, o.y + o.h / 2.0, 0.1)));
+            if lit {
+                let list = if side == 0 { &mut panes } else { &mut aside };
+                list.push(t.transform_point(Vec3::new(c, o.y + o.h / 2.0, 0.1)));
             }
             if side != 2 {
                 for m in [-1.0f32, 1.0] {
@@ -730,7 +759,7 @@ pub fn townhouse(seed: u32, size: Vec3, near: bool, coast: bool) -> Built {
             }
         }
     }
-    Built { shape: s, smoke: Vec3::new(x, top + 0.5, -d * 0.1), lanterns, panes }
+    Built { shape: s, smoke: Vec3::new(x, top + 0.5, -d * 0.1), lanterns, panes, aside }
 }
 fn rng_pick<T>(seed: u32, from: &[T]) -> &T {
     Rng::new(seed ^ 0x77a1).pick(from)

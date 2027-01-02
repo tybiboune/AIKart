@@ -286,7 +286,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         behind = smoothstep(0.12, -0.30, dot(face, sun)) * day * (1.0 - settings.tint.w * 2.6);
         let towards = saturate(dot(-pbr_input.V, sun));
         let glow = mix(0.62, 1.50, towards * towards) * mix(0.75, 1.15, surface.a);
-        let crossed = pow(color, vec3(0.92)) * vec3(0.55, 0.72, 0.37) * glow;
+        let crossed = pow(color, vec3(0.92)) * vec3(0.66, 0.76, 0.26) * glow;
         let front = color * mix(vec3(1.0), vec3(0.88, 0.97, 0.66), day);
         color = min(mix(front, crossed * mix(vec3(1.0), vec3(1.22, 1.0, 0.86), climate.season.x), behind), vec3(0.88));
         // The light that crosses is received by the far face
@@ -299,7 +299,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if settings.tint.w < 0.5 {
         color *= mix(mix(vec3(1.0), vec3(1.18, 1.03, 0.72), warm * warm * 0.7), vec3(1.0), white);
         // The heart of the crown is deep and cool, the leaves of its edge take the light
-        color *= mix(mix(vec3(0.58, 0.68, 0.58), vec3(0.40, 0.50, 0.42), climate.sun.w * (1.0 - white)), vec3(1.10), smoothstep(0.12, 0.86, in.color.g));
+        color *= mix(mix(vec3(0.58, 0.68, 0.58), vec3(0.33, 0.45, 0.42), climate.sun.w * (1.0 - white)), vec3(1.10), smoothstep(0.12, 0.86, in.color.g));
         // The boughs form masses: some take the light, others keep the shade between them, each with its own green
         let q = in.world_position.xyz;
         let mass = value2(vec2(q.x + q.y * 0.6, q.z - q.y * 0.8) / 1.15) * 0.65 + value2(vec2(q.x - q.z * 0.7, q.y * 1.3) / 0.52) * 0.35;
@@ -379,7 +379,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Inside a crown in the sun the light goes from leaf to leaf: green and soft, it opens the darkest places
         // and under the moon the crowns stay blue masses, never black ones
         let inner = (climate.sun.w * (1.0 - climate.wind.w) * 2500.0 + climate.wind.w * 1.1) * mix(0.55, 1.0, in.color.g);
-        pbr_input.material.emissive = vec4(color * vec3(1.02, 1.08, 0.62) * inner * view.exposure, 0.0);
+        // A leaf between the eye and the sun is a small lantern, above all at the edge of the crown
+        let towards_ = saturate(dot(-pbr_input.V, climate.sun.xyz));
+        let lantern = behind * smoothstep(0.34, 0.92, in.color.g) * mix(900.0, 6200.0, towards_ * towards_) * climate.sun.w * (1.0 - climate.wind.w);
+        pbr_input.material.emissive = vec4(color * (vec3(1.02, 1.08, 0.62) * inner + vec3(1.18, 1.06, 0.40) * lantern) * view.exposure, 0.0);
     }
     if settings.tint.w < -0.5 {
         // Snow sends the light from grain to grain: its own shade is pale blue, never grey

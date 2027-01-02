@@ -71,6 +71,8 @@ pub fn spawn(
                 Level,
                 PointLight { color: Color::srgb(1.0, 0.67, 0.35), intensity: 6_300_000.0 * dim, range: 12.5, radius: 0.14, ..default() },
                 super::glints::Glint { light: Vec3::new(1.0, 0.46, 0.12) * lerp(880_000.0, 620.0, race.daylight.night), radius: 0.2, kart: None },
+                // In there the lamps burn by day too, and the eye sees by their light
+                super::air::Halo { radius: 1.15, strength: lerp(460.0, 0.75, race.daylight.night), hue: Vec3::new(1.0, 0.58, 0.24) },
                 Transform::from_translation(at),
             ));
         }
@@ -241,7 +243,7 @@ fn ribbon(track: &Track) -> Vec<Mesh> {
                     track.road_point(t, lateral) + Vec3::Y * y,
                     up,
                     Vec2::new(lateral / width + 0.5, u * track.length),
-                    Vec4::new(cover, b * 0.5 + 0.5, enclosed(track, t), 1.0),
+                    Vec4::new(cover, b * 0.5 + 0.5, enclosed(track, t), track.dry(t)),
                 );
             }
         }

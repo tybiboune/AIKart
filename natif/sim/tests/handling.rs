@@ -112,3 +112,56 @@ fn a_figure_is_paid_on_landing() {
     hold(&mut w, GO, 0.9);
     assert!(!w.player().body.airborne && w.player().body.mini_turbo > 0.1);
 }
+
+/// A winter circuit with tunnels
+fn in_the_snow() -> World {
+    let mut w = World::new(RaceConfig {
+        level: LevelSpec { number: 3, kind: LevelKind::Circuit, seed: 3, style: None },
+        mode: Mode::Drift,
+        laps: 2,
+        weather: aikart_sim::weather::scenario_named("Neige"),
+        night: false,
+        vehicle: VehicleKind::Kart,
+        color: 0,
+        skill: 1.0,
+        rival: None,
+        ghost: None,
+    });
+    w.start_countdown();
+    while !matches!(w.phase, Phase::Racing) {
+        w.step(&Controls::default());
+    }
+    w
+}
+
+#[test]
+fn a_tunnel_keeps_its_road_dry() {
+    let mut w = in_the_snow();
+    let tunnel = w.track.tunnels.iter().max_by(|a, b| a.len.total_cmp(&b.len)).copied().expect("a tunnel");
+    let length = w.track.length;
+    let metres = tunnel.len * length;
+    let at = |m: f32| wrap(tunnel.start + m / length);
+    // As outside at both mouths, dry in the heart, and no step between the two
+    assert_eq!(w.track.dry(at(-5.0)), 0.0);
+    assert!(w.track.dry(at(1.0)) < 0.05 && w.track.dry(at(metres - 1.0)) < 0.05);
+    assert!(w.track.dry(at(metres * 0.55)) > 0.95, "{}", w.track.dry(at(metres * 0.55)));
+    for m in 0..metres as usize {
+        let step = (w.track.dry(at(m as f32 + 1.0)) - w.track.dry(at(m as f32))).abs();
+        assert!(step < 0.16, "{step} at {m} m of {metres}");
+    }
+    // The same kart brakes harder in the heart of the tunnel than on the snow outside
+    let mut braking = |t: f32| {
+        let (p, f) = (w.track.road_point(t, 0.0), w.track.frame(t));
+        let b = &mut w.karts[0].body;
+        (b.pos, b.t) = (p, t);
+        b.rot = glam::Quat::from_rotation_arc(glam::Vec3::Z, f.heading);
+        b.vel = f.heading * 20.0;
+        for _ in 0..(0.3 / STEP) as usize {
+            w.step(&Controls { throttle: 0.0, brake: 1.0, steer: 0.0, drift: false, use_item: false });
+        }
+        20.0 - w.player().body.vel.length()
+    };
+    let (inside, outside) = (braking(at(metres * 0.5)), braking(at(-60.0)));
+    println!("braking: {inside:.2} m/s lost in the tunnel, {outside:.2} on the snow, tunnel of {metres:.0} m");
+    assert!(inside > outside * 1.2, "{inside} {outside}");
+}

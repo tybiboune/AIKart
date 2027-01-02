@@ -327,12 +327,27 @@ fn is_moment(script: &Script, world: &aikart_sim::world::World) -> bool {
         Some("tunnel") => world.track.tunnels.iter().any(|s| (0.0..12.0).contains(&(aikart_sim::track::wrap(b.t - s.start + 26.0 / world.track.length) * world.track.length))),
         // In the heart of it, between the lanterns
         Some("voute") => world.track.tunnels.iter().any(|s| (0.0..12.0).contains(&(aikart_sim::track::wrap(b.t - s.start + 1.0 / world.track.length) * world.track.length))),
+        // Where its road has dried
+        Some("sec") => world.track.dry(b.t) > 0.97,
         // A heap of cones, crates, straw or tyres just ahead; then one of them in the air
         Some("objets") => world.loose.things.iter().filter(|o| (9.0..20.0).contains(&(o.pos - b.pos).dot(b.rot * Vec3::Z)) && o.pos.distance(b.pos) < 21.0).count() > 4,
         Some("choc") => world.loose.things.iter().filter(|o| o.pos.distance(o.prev.0) > 0.05 && (2.0..13.0).contains(&(o.pos - b.pos).dot(b.rot * Vec3::Z)) && (1.2..6.0).contains(&(o.pos - b.pos).dot(b.rot * Vec3::X).abs())).count() > 1,
         Some("port") => harbour(world, b.pos).is_some_and(|d| (30.0..60.0).contains(&d)),
         // Out in the open, at full speed, neither rock nor roof over the next hundred metres
         Some("ouvert") => b.vel.length() > 20.0 && !b.airborne && (0..11).all(|k| { let t = aikart_sim::track::wrap(b.t + k as f32 * 13.0 / world.track.length); !world.track.in_tunnel(t) && world.track.street_level(t) <= 0.0 }),
+        // In the middle of a scene of the road: meadow or field of snow, grove, rocks
+        Some(scene @ ("plaine" | "bosquet" | "roches")) => {
+            use aikart_sim::scenery::Scene;
+            let wanted = match scene {
+                "plaine" => Scene::Open,
+                "bosquet" => Scene::Grove,
+                _ => Scene::Rocks,
+            };
+            world.track.scenery.list.iter().any(|s| {
+                let into = aikart_sim::track::wrap(b.t - s.start) / s.len;
+                s.scene == wanted && (0.12..0.45).contains(&into)
+            })
+        }
         Some("derapage") => b.drift != 0.0 && b.drift_level >= 1 && !b.airborne,
         Some("figure") => (0.15..0.4).contains(&b.trick),
         Some("turbo") => (0.2..0.5).contains(&b.mini_turbo) && b.drift == 0.0,

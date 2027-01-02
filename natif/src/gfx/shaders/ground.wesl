@@ -377,8 +377,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if vegetation > 0.05 && settings.climate.ground.y < 0.5 {
         let bloom = blooming(textureSample(noise_map, noise_sampler, p.xz / 83.0 + 0.19), settings.climate.season);
         let speck = textureSample(noise_map, noise_sampler, p.xz / 2.9);
-        let dots_ = mix(smoothstep(0.60, 0.70, speck.x * 0.6 + speck.z * 0.4), 0.42 * smoothstep(0.48, 0.66, textureSample(noise_map, noise_sampler, p.xz / 14.0).y), smoothstep(40.0, 130.0, distance));
-        albedo = mix(albedo, bloom.rgb * 0.8, dots_ * bloom.w * 0.62 * vegetation * smoothstep(12.0, 34.0, distance) * (1.0 - smoothstep(500.0, 1100.0, distance)));
+        let dots_ = mix(smoothstep(0.60, 0.70, speck.x * 0.6 + speck.z * 0.4), 0.60 * smoothstep(0.42, 0.62, textureSample(noise_map, noise_sampler, p.xz / 14.0).y), smoothstep(40.0, 130.0, distance));
+        albedo = mix(albedo, bloom.rgb * 0.9, dots_ * bloom.w * 0.78 * vegetation * smoothstep(12.0, 34.0, distance) * (1.0 - smoothstep(500.0, 1100.0, distance)));
     }
     var rough = surface.b;
     var ao = surface.a;
@@ -483,16 +483,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         albedo = mix(albedo, straw, vegetation * settle * 0.85);
         let gusts = textureSample(noise_map, noise_sampler, p.xz / 13.0);
         let grit = textureSample(noise_map, noise_sampler, vec2(p.x + p.y * 0.4, p.z - p.y * 0.3) / 2.6);
-        let holds = smoothstep(mix(0.72, 0.50, settle), mix(0.95, 0.74, settle), n.y + (color.a - 0.5) * 0.22 + (gusts.x - 0.5) * 0.18 + raw.w * ((grit.x + grit.z * 0.5 - 0.75) * 0.55 + (fine.y - 0.5) * 0.3 + hewn.y * 0.18 - 0.13 + (grit.x - 0.5) * 0.55 + min(n.y - 0.66, 0.0) * 1.4) + (1.0 - raw.w) * 0.24);
-        snow = smoothstep(0.0, 0.25, settle * 1.7 - (1.0 - holds) * 1.7 - (color.a * 0.35 + fine.x * 0.25) * (1.3 - settle));
+        // From afar the same stone would repeat its edge all over the slope: there the snow follows the beds of the rock
+        let beds_ = textureSample(noise_map, noise_sampler, vec2((p.x + p.z * 0.62) / 23.0 + (fine.y - 0.5) * 0.7, p.y / 5.5 + (gusts.x - 0.5) * 0.5));
+        let raised = mix(color.a, saturate(beds_.x * 0.62 + gusts.z * 0.38), smoothstep(18.0, 60.0, distance) * (1.0 - raw.w * smoothstep(110.0, 50.0, distance)));
+        let holds = smoothstep(mix(0.72, 0.50, settle), mix(0.95, 0.74, settle), n.y + (raised - 0.5) * 0.22 + (gusts.x - 0.5) * 0.18 + raw.w * ((grit.x + grit.z * 0.5 - 0.75) * 0.55 + (fine.y - 0.5) * 0.3 + hewn.y * 0.18 - 0.13 + (grit.x - 0.5) * 0.55 + min(n.y - 0.66, 0.0) * 1.4) + (1.0 - raw.w) * 0.24);
+        snow = smoothstep(0.0, 0.25, settle * 1.7 - (1.0 - holds) * 1.7 - (raised * 0.35 + fine.x * 0.25) * (1.3 - settle));
         let s = sample_layer(7u, p.xz * 0.36, dx.xz * 0.36, dy.xz * 0.36, pick);
         // Waves left by the wind
         crystal = glitter(p, normalize(n + vec3(gusts.x - 0.5, 0.0, gusts.y - 0.5) * 0.35), distance);
         crystal.w *= snow;
         // Long drifts first, then the low ridges the wind has combed across them
         let drifts = textureSample(noise_map, noise_sampler, (p.xz * mat2x2(0.76, -0.64, 0.64, 0.76)) / vec2(9.5, 3.4) + 0.19);
-        bend = (vec3(gusts.x - 0.5, 0.0, gusts.y - 0.5) * 0.62 + vec3(drifts.x - 0.5, 0.0, drifts.y - 0.5) * 0.50 * smoothstep(90.0, 30.0, distance)) * snow * smoothstep(0.6, 0.9, n.y);
-        albedo = mix(albedo, s.color.rgb * mix(vec3(0.62, 0.73, 0.90), vec3(0.98), smoothstep(0.30, 0.62, gusts.x * 0.5 + drifts.x * 0.35 + fine.y * 0.15)), snow);
+        bend = (vec3(gusts.x - 0.5, 0.0, gusts.y - 0.5) * 0.85 + vec3(drifts.x - 0.5, 0.0, drifts.y - 0.5) * 0.72 * smoothstep(90.0, 30.0, distance)) * snow * smoothstep(0.6, 0.9, n.y);
+        albedo = mix(albedo, s.color.rgb * mix(vec3(0.43, 0.56, 0.82), vec3(0.93), smoothstep(0.30, 0.64, gusts.x * 0.5 + drifts.x * 0.35 + fine.y * 0.15)), snow);
         rough = mix(rough, s.surface.b, snow);
         ao = mix(ao, s.surface.a, snow);
         tn = normalize(mix(tn, tangent_normal(s.surface), snow));
@@ -548,6 +551,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.reflectance *= 1.0 - deep;
     pbr_input.material.emissive = vec4(albedo * ao * vec3(0.88, 0.90, 0.88) * settings.options.w * deep * view.exposure, 0.0);
     pbr_input.material.emissive += vec4(albedo * ao * around.light * 0.3183 * settings.climate.sun.w * (1.0 - deep) * view.exposure, 0.0);
+    // The shade of a hill on a meadow is green and clear, never a black hole
+    pbr_input.material.emissive += vec4(albedo * vec3(0.92, 1.0, 0.90) * 1500.0 * turf * settings.climate.sun.w * (1.0 - settings.climate.wind.w) * (1.0 - snow) * view.exposure, 0.0);
     pbr_input.N = world_n;
 
 @if(PREPASS_PIPELINE) {

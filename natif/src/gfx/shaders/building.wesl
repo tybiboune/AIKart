@@ -150,6 +150,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let gloom = (1.0 - night) * (1.0 - settings.climate.sun.w) * smoothstep(0.05, 0.35, max(settings.climate.ground.w, max(settings.climate.wind.z, settings.climate.ground.y)));
     let wet = settings.climate.ground.x;
     let tint = in.color.rgb;
+    // Shade of the eaves, sills, balconies and shutters, worked out with the wall (see masonry.rs)
+    let nook = saturate((in.color.a - f32(kind)) / 0.45) * f32(kind == PLASTER || kind == STONE || kind == DRESSED || kind == WOOD);
 
     // Frame of the face, from the way the uv run over it
     let q1 = dpdx(p);
@@ -310,7 +312,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let quarry = textureSample(noise_map, noise_sampler, in.uv / 5.3);
         let tone = dot(texel.rgb, vec3(0.30, 0.59, 0.11));
         let body = mix(vec3(tone), texel.rgb, mix(0.34, 0.80, smoothstep(0.35, 0.65, stone.own.x)));
-        color = tint * vec3(1.56, 1.40, 1.14) * body * mix(0.78, 1.20, stone.own.z) * (0.78 + quarry.y * 0.44);
+        color = tint * vec3(1.22, 1.03, 0.80) * body * mix(0.78, 1.20, stone.own.z) * (0.78 + quarry.y * 0.44);
         // Old mortar, deep between them: nearly black where no light goes
         let joint = smoothstep(0.045, 0.004, stone.edge);
         color = mix(color, tint * vec3(0.085, 0.072, 0.058), joint * 0.88);
@@ -326,15 +328,26 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let moss = smoothstep(0.46, 0.66, quarry.z * 0.6 + fine.y * 0.4 + 0.22 * smoothstep(2.0, 0.2, in.uv.y) + 0.16 * joint) * smoothstep(4.6, 0.6, min(in.uv.y, GIRTH - in.uv.y));
         color = mix(color, vec3(0.060, 0.085, 0.022) * (0.5 + grain * 0.8) * mix(0.4, 1.0, seen_), moss * mix(0.38, 0.92, 1.0 - smoothstep(0.1, 0.5, stone.high)));
         // Water seeps through (from the springing down: at the crown it would draw rings): the stone turns dark and glistens
-        let seep = smoothstep(0.50, 0.66, textureSample(noise_map, noise_sampler, vec2(in.uv.x / 7.0, in.uv.y / 38.0)).y + (fine.x - 0.5) * 0.30) * smoothstep(0.55, 0.15, -n.y);
-        color *= 1.0 - 0.46 * seep;
-        rough = mix(clamp(surface.b, 0.55, 0.95), 0.30 + 0.22 * (1.0 - grain * 0.5), seep);
-        reflectance = mix(0.34, 0.62, seep) * mix(0.15, 1.0, seen_);
+        let seep = smoothstep(0.40, 0.56, textureSample(noise_map, noise_sampler, vec2(in.uv.x / 7.0, in.uv.y / 38.0)).y + (fine.x - 0.5) * 0.30) * smoothstep(0.55, 0.15, -n.y);
+        // The whole lining sweats: dull only on the proudest faces
+        let film = max(seep, 0.42 * smoothstep(0.75, 0.25, stone.own.y));
+        color *= 1.0 - 0.52 * film;
+        rough = mix(clamp(surface.b, 0.55, 0.95), 0.20 + 0.20 * (1.0 - grain * 0.5), film);
+        reflectance = mix(0.34, 0.72, film) * mix(0.15, 1.0, seen_);
         // Between two lanterns the cold light of the mouths lingers
-        glow = color * ao * vec3(0.72, 0.76, 0.90) * mix(250.0, 1.0, night);
+        glow = color * ao * mix(vec3(0.72, 0.76, 0.90) * 95.0, vec3(1.0, 0.64, 0.36) * 0.34, night);
         // Its own shape first, then the marks of the tools
         tn = normalize(vec3(-swell * 1.15 + tangent_normal(surface).xy * 0.75, 1.0));
         porosity = 0.8;
+        // Every wet stone holds a spark of the nearest lanterns
+        let eye = normalize(view.world_position - p);
+        let m = normalize(t * tn.x + b * tn.y + n * tn.z);
+        var sparks = vec3(0.0);
+        for (var k = -1; k <= 1; k++) {
+            let place = vec2((round((in.uv.x + 0.85) / BAY) + f32(k)) * BAY - 0.85, select(GIRTH - 3.3, 3.3, in.uv.y < GIRTH * 0.5)) - in.uv;
+            sparks += glint(p, m, eye, mix(0.46, 0.17, film), vec4(p + t * place.x + b * place.y + n * 0.85, 0.12), vec3(1.0, 0.62, 0.28) * mix(5200.0, 15.0, night));
+        }
+        glow += sparks / (1.0 + max(sparks.r, max(sparks.g, sparks.b)) / mix(3200.0, 9.0, night)) * film * seen_ * ao;
     }
     if kind == STONE && in.uv.y > 1.2 {
         // The tones of a wall of bare stone change from one end to the other
@@ -424,7 +437,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             // A lamp stands somewhere in the room: its light falls off towards the corners of the pane
             let lamp = in.uv - vec2((fract(tint.r * 3.1) - 0.5) * 0.5, 0.18);
             let pool = mix(1.0, 0.30 + 1.55 * exp(-dot(lamp, lamp) * 2.8), night);
-            glow = mix(inside * warm, hung.rgb * mix(vec3(1.5, 0.92, 0.48), vec3(1.35), smoothstep(0.05, 0.30, hung.r - hung.b)), hung.a) * pool * (21.0 * night + 2100.0 * gloom) * max(tint.g, 0.9 * gloom * step(0.45, fract(tint.r * 13.7)));
+            glow = mix(inside * warm, hung.rgb * mix(vec3(1.5, 0.92, 0.48), vec3(1.35), smoothstep(0.05, 0.30, hung.r - hung.b)), hung.a) * pool * (34.0 * night + 2100.0 * gloom) * max(tint.g, 0.9 * gloom * step(0.45, fract(tint.r * 13.7)));
             // The sky, its clouds and the sunlit houses across the street, on the panes
             let mirror = reflect(-to_eye, normalize(n + (t * bow.x + b * bow.y) * 1.6));
             let at = textureSampleLevel(noise_map, noise_sampler, mirror.xz / (max(mirror.y, 0.0) + 0.35) * 0.24 + p.xz / 300.0, 1.0);
@@ -436,6 +449,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
     }
 
+    if kind == PLASTER || kind == STONE || kind == DRESSED {
+        // Lime and old stone hold the gold of the sun
+        color *= mix(vec3(1.0), vec3(1.08, 0.955, 0.84), 1.0 - settings.climate.ground.y * 0.6);
+    }
+    // Dust and rain marks gather where the sky is hidden
+    color *= mix(vec3(1.0), vec3(0.60, 0.54, 0.48), nook * 0.85);
     color = soak(color, wet * (1.0 - 0.6 * step(n.y, 0.2)), porosity);
     rough = mix(rough, rough * 0.55, wet * step(0.2, n.y) * porosity);
 
@@ -491,6 +510,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // Never quite black: the sunlit stones close by always send something back
     color *= mix(mix(0.66, 0.42, night), 1.0, smoothstep(0.25, 1.0, shade));
     ao *= mix(mix(0.38, 0.0, night), 1.0, shade);
+    ao *= 1.0 - 0.78 * nook;
+    // In fine weather a front that turns its back to the sun is frankly in the shade
+    let fine_day = settings.climate.sun.w * (1.0 - night);
+    if kind != VAULT && kind != LAMP && kind != FLAME { ao *= mix(1.0, select(0.80, 0.90, n.y > 0.7), fine_day); }
     pbr_input.material.base_color = vec4(color, 1.0);
     pbr_input.material.perceptual_roughness = clamp(rough, 0.04, 1.0);
     pbr_input.material.metallic = metal;

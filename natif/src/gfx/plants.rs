@@ -9,7 +9,8 @@ use super::grove::{fern, flowing, limb, root, stub, trunk, wind, Canopy, Crown, 
 use super::textures::{bouquet, clamp_sampler, fir_bough, flower_cell, foliage_cell, whole_fir, Layer, BEECH, BIRCH, OAK, PINE, TWIG};
 use super::Library;
 use crate::game::{Level, Race};
-use aikart_sim::noise::{fbm, smoothstep};
+use aikart_sim::noise::{fbm, lerp, smoothstep};
+use aikart_sim::scenery::Scene;
 use aikart_sim::rng::Rng;
 use aikart_sim::terrain::{Terrain, OUTER_Y, WATER_LEVEL};
 use aikart_sim::track::{wrap, Layout, Style, Track, BANK_REACH, SHOULDER_WIDTH};
@@ -276,11 +277,11 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
                 }
                 // Here and there a hole, through which the sky shows
                 let edge = smoothstep(0.55, 0.95, pad.at.distance(centre) / radius);
-                if !distant && own.chance(0.17) {
+                if !distant && own.chance(0.40 - 0.20 * edge) {
                     continue;
                 }
                 // Flat storeys with air between them, where the boughs show
-                cushion(&mut leaves, pad, if beech { 0.27 } else { 0.34 }, each, cards, scale, &cells, (centre, radius), &mut own);
+                cushion(&mut leaves, pad, if beech { 0.24 } else { 0.28 }, each, cards, scale, &cells, (centre, radius), &mut own);
                 // Loose twigs run ahead of the leaves: the outline of a crown is never the edge of a cushion
                 if !beech && !bare && detail < 2 {
                     for _ in 0..[2, 1][detail] {
@@ -473,7 +474,10 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
                 if thin && k % 2 == 1 {
                     continue;
                 }
-                cushion(&mut leaves, pad, 0.40, each, cards, scale, &PINE, (middle, height * 0.42), &mut own);
+                if !distant && own.chance(0.14) {
+                    continue;
+                }
+                cushion(&mut leaves, pad, 0.34, each, cards, scale, &PINE, (middle, height * 0.42), &mut own);
             }
             Grown { wood, leaves, dead: Shape::default(), height }
         }
@@ -585,7 +589,8 @@ fn scatter(rng: &mut Rng, draw: impl Fn(&mut Rng) -> Vec2, tries: usize, spacing
         }
         if let Some(at) = keep(x, z, rng) {
             grid.entry((cx, cz)).or_default().push(taken.len());
-            taken.push((p, spacing));
+            // The older a tree, the more room it keeps for itself
+            taken.push((p, spacing * (0.45 + 0.75 * at.scale.x)));
             out.push(Placed { at });
         }
     }
@@ -613,10 +618,20 @@ fn beside<'a>(track: &'a Track, passages: &'a [(f32, f32)], near: f32, far: f32)
     }
 }
 
+/// Gaps in a wood, where an old tree has fallen: one side of the road at a time, full of light and of young shoots
+fn glade(track: &Track, t: f32, side: f32, seed: i32) -> f32 {
+    smoothstep(0.10, 0.26, fbm(t * track.length / 27.0, side * 13.0, seed + 131, 2))
+}
+
 /// Stretches where the road goes through a wood: (start in t, length in metres)
 pub fn passages(track: &Track, seed: i32) -> Vec<(f32, f32)> {
     if track.arena {
         return vec![];
+    }
+    if track.land.is_none() {
+        let mut list: Vec<_> = track.scenery.list.iter().filter(|s| s.scene == Scene::Wood).map(|s| (s.start, s.len * track.length)).collect();
+        list.sort_by(|a, b| b.1.total_cmp(&a.1));
+        return list;
     }
     // The longest stretches with nothing beside them: no street, tunnel, bridge, cliff nor stand
     let n = (track.length / 4.0) as usize;
@@ -667,7 +682,19 @@ pub fn passages(track: &Track, seed: i32) -> Vec<(f32, f32)> {
 /// Woods: clumps drawn by a broad noise, thinning at their edges, and those that the road goes through
 pub fn wooded(track: &Track, passages: &[(f32, f32)], seed: i32, x: f32, z: f32) -> f32 {
     let even = smoothstep(-0.2, 0.22, fbm(x / 95.0, z / 95.0, seed + 41, 3));
-    track.land.as_ref().map_or(even, |l| l.woods(x, z, even)).max(through(track, passages, x, z))
+    let even = track.land.as_ref().map_or(even, |l| l.woods(x, z, even));
+    let (open, rock) = scene(track, x, z);
+    // Groves are islands, with a clear outline
+    let isle = smoothstep(-0.02, 0.16, fbm(x / 37.0, z / 37.0, seed + 141, 2));
+    let near = smoothstep(150.0, 90.0, track.closest(x, z).1);
+    let even = even * (1.0 - near) + near * isle * (0.35 + 0.65 * even);
+    (even * (1.0 - open) * (1.0 - 0.72 * rock)).max(through(track, passages, x, z))
+}
+/// How open and how rocky the land is; far from the road the hills are wooded again
+fn scene(track: &Track, x: f32, z: f32) -> (f32, f32) {
+    let s = track.scenery.at(x, z);
+    let near = smoothstep(240.0, 140.0, track.closest(x, z).1);
+    (s.open * (1.0 - 0.6 * s.rock) * near, s.rock * near)
 }
 /// How much a place belongs to a wood that the road goes through
 fn through(track: &Track, passages: &[(f32, f32)], x: f32, z: f32) -> f32 {
@@ -750,14 +777,17 @@ pub fn plan(race: &Race, site: &super::site::Site, sight: &super::sight::Sight) 
         vec![]
     } else {
         let metres: f32 = passages.iter().map(|p| p.1).sum();
-        scatter(&mut rng, beside(track, &passages, 3.6, 46.0), (metres * 11.0) as usize, 2.5, &mut taken, |x, z, rng| {
+        scatter(&mut rng, beside(track, &passages, 3.6, 46.0), (metres * 11.0) as usize, 2.8, &mut taken, |x, z, rng| {
             let n = terrain.normal(x, z);
             let from_road = track.closest(x, z).1 - half;
             if from_road < 3.4 || n.y < 0.70 || terrain.height(x, z) < WATER_LEVEL + 0.8 || !rng.chance(through(track, &passages, x, z)) {
                 return None;
             }
+            let (t, lateral) = track.locate(x, z);
+            if rng.chance(glade(track, t, lateral.signum(), seed) * smoothstep(34.0, 24.0, from_road) * 0.94) {
+                return None;
+            }
             let size = rng.range(1.0, 1.75);
-            let (t, _) = track.closest(x, z);
             let need = (track.frame(t).pos.y + 2.5 - terrain.height(x, z)) / 3.2;
             if from_road < 6.0 * size && need > 1.95 {
                 return None;
@@ -771,6 +801,7 @@ pub fn plan(race: &Race, site: &super::site::Site, sight: &super::sight::Sight) 
         })
     };
     giants.extend(avenue(track, terrain, &passages, super::sky::hour(race, &passages).to_sun(), &mut rng, &mut taken));
+    let lones = lone_trees(track, terrain, country, winter, mountain, &mut rng, &mut taken);
     let hedges = hedges(track, terrain, sight, &passages, winter, mountain, &mut rng, &mut taken);
     let boulders = boulders(track, terrain, mountain, &mut rng, &mut taken);
     let gardens = super::coast::planted(track, terrain, &site.clear);
@@ -801,14 +832,17 @@ pub fn plan(race: &Race, site: &super::site::Site, sight: &super::sight::Sight) 
                 return None;
             }
             let w = wooded(track, &passages, seed, x, z);
+            let (open, rock) = scene(track, x, z);
             // Old oaks along the road, unless it is high in the mountains
             let kind = fbm(x / 70.0, z / 70.0, seed + 43, 2) + h * 0.012 + if winter { 0.55 } else { 0.0 } - if mountain { 0.0 } else { 0.35 * through(track, &passages, x, z) };
             let chance = match species {
                 Species::Fir => w * smoothstep(-0.2, 0.3, kind) * if winter { 0.18 + 0.82 * smoothstep(-0.16, 0.04, fbm(x / 34.0, z / 34.0, seed + 47, 2)) } else { 1.0 },
-                Species::Oak => 0.07 + w * 0.9 * smoothstep(0.3, -0.2, kind),
-                Species::Birch => 0.03 + w * (1.0 - w) * 2.2,
+                Species::Oak => 0.03 + w * 0.9 * smoothstep(0.3, -0.2, kind),
+                // Birches come first wherever there is light: at the edge of the woods
+                Species::Birch => 0.01 + w * (1.0 - w) * 2.2,
                 // No slope stays bare: scrub in drifts, thicker where it is too steep for the mower
-                Species::Bush => 0.1 + w * (1.0 - w) * 2.6 + w * 0.08 + smoothstep(0.985, 0.88, n.y) * 0.7 * smoothstep(-0.05, 0.20, fbm(x / 19.0, z / 19.0, seed + 97, 3)),
+                // They make the mantle of a wood: many at its edge, few in its shade, none in the meadow
+                Species::Bush => 0.03 + (w * (1.0 - w) * 4.0).powi(2) * 0.9 + w * 0.05 + rock * 0.22 * smoothstep(0.05, 0.2, fbm(x / 11.0, z / 11.0, seed + 98, 2)) + smoothstep(0.985, 0.88, n.y) * 0.7 * smoothstep(-0.05, 0.20, fbm(x / 19.0, z / 19.0, seed + 97, 3)),
                 Species::Pine | Species::Cypress | Species::Oleander => 1.0,
             };
             let warm = if provence { 0.55 } else { south(x, z) };
@@ -822,15 +856,69 @@ pub fn plan(race: &Race, site: &super::site::Site, sight: &super::sight::Sight) 
                 Species::Cypress => warm * smoothstep(0.12, 0.3, fbm(x / 26.0, z / 26.0, seed + 92, 2)),
                 Species::Oleander => warm * smoothstep(38.0, 12.0, track.closest(x, z).1),
             };
+            // A meadow keeps its few lone trees, and nothing else
+            let chance = chance * (1.0 - 0.985 * open) * (1.0 - 0.55 * rock * (species != Species::Bush) as u32 as f32);
             rng.chance(chance * seen(x, z)).then(|| {
-                // Young ones among the old
-                let size = if rng.chance(if species == Species::Fir { 0.38 } else { 0.24 }) { rng.range(0.34, 0.72) } else { rng.range(0.78, 1.34) } * if winter && species == Species::Fir { 1.16 } else { 1.0 };
+                // In the heart of a wood the old have taken the light; the young stand at its edge, lower and lower
+                let heart = smoothstep(0.35, 0.85, w);
+                let size = if species == Species::Bush {
+                    rng.range(0.34, 1.30) * lerp(0.72, 1.05, heart)
+                } else if rng.chance(lerp(0.62, if species == Species::Fir { 0.30 } else { 0.14 }, heart)) {
+                    rng.range(0.30, 0.74)
+                } else {
+                    rng.range(0.82, 1.42)
+                } * if winter && species == Species::Fir { 1.16 } else { 1.0 };
                 let lean = match species { Species::Oak | Species::Birch => 0.15, Species::Pine => 0.12, Species::Fir => 0.075, _ => 0.05 };
                 Transform::from_xyz(x, terrain.ground(track, x, z) - 0.06, z)
                     .with_rotation(tilt(rng, lean) * Quat::from_rotation_y(rng.f() * TAU))
                     .with_scale(Vec3::new(size, size * rng.range(0.86, 1.16), size))
             })
         });
+        placed.extend(lones.iter().filter(|l| l.0 == species).map(|l| Placed { at: l.1 }));
+        // Seeds fall around the old trees, and those that reach the light grow: families of every height
+        if matches!(species, Species::Fir | Species::Oak | Species::Birch | Species::Pine) {
+            let parents: Vec<(Vec2, f32)> = placed.iter().filter(|p| p.at.scale.x > 0.85 && track.closest(p.at.translation.x, p.at.translation.z).1 < 150.0).map(|p| (p.at.translation.xz(), p.at.scale.x)).collect();
+            if !parents.is_empty() {
+                let wide = match species { Species::Fir => 3.4, Species::Birch => 3.2, _ => 5.6 };
+                let around = |rng: &mut Rng| {
+                    let (at, size) = parents[rng.below(parents.len())];
+                    at + Vec2::from_angle(rng.f() * TAU) * wide * size * rng.range(0.85, 1.9)
+                };
+                let young = scatter(&mut rng, around, parents.len() * 3, 0.8, &mut taken, |x, z, rng| {
+                    let h = terrain.height(x, z);
+                    let (t, lateral) = track.locate(x, z);
+                    if h < WATER_LEVEL + 0.8 || terrain.normal(x, z).y < 0.74 || track.closest(x, z).1 < half + SHOULDER_WIDTH + BANK_REACH * 0.55 + if winter { 3.0 } else { 1.6 } {
+                        return None;
+                    }
+                    let light = 1.0 - smoothstep(0.55, 0.9, wooded(track, &passages, seed, x, z)) * (1.0 - glade(track, t, lateral.signum(), seed));
+                    rng.chance(light * if species == Species::Fir { 0.62 } else { 0.34 }).then(|| {
+                        let size = rng.range(0.20, 0.66) * if species == Species::Fir { 1.1 } else { 0.9 };
+                        Transform::from_xyz(x, terrain.ground(track, x, z) - 0.05, z)
+                            .with_rotation(tilt(rng, 0.09) * Quat::from_rotation_y(rng.f() * TAU))
+                            .with_scale(Vec3::new(size, size * rng.range(0.9, 1.2), size))
+                    })
+                });
+                placed.extend(young);
+            }
+        }
+        // Shrubs shelter against the large stones, on one side only
+        if species == Species::Bush {
+            let stones: Vec<(Vec2, f32)> = boulders.iter().filter(|b| b.at.scale.x > 0.8).map(|b| (b.at.translation.xz(), b.at.scale.x)).collect();
+            if !stones.is_empty() {
+                let lee = |rng: &mut Rng| {
+                    let (at, size) = stones[rng.below(stones.len())];
+                    at + Vec2::from_angle(0.9 + rng.centered() * 2.2 + (at.x * 0.13).sin()) * size * rng.range(1.15, 1.9)
+                };
+                let sheltered = scatter(&mut rng, lee, stones.len() * 2, 0.1, &mut taken, |x, z, rng| {
+                    if terrain.height(x, z) < WATER_LEVEL + 0.6 || track.closest(x, z).1 < half + SHOULDER_WIDTH + 1.6 {
+                        return None;
+                    }
+                    let size = rng.range(0.28, 0.62);
+                    Some(Transform::from_xyz(x, terrain.ground(track, x, z) - 0.06, z).with_rotation(Quat::from_rotation_y(rng.f() * TAU)).with_scale(Vec3::new(size, size * rng.range(0.8, 1.1), size)))
+                });
+                placed.extend(sheltered);
+            }
+        }
         let garden = match species {
             Species::Pine => Some(super::coast::Planted::Pine),
             Species::Cypress => Some(super::coast::Planted::Cypress),
@@ -890,8 +978,9 @@ pub fn plan(race: &Race, site: &super::site::Site, sight: &super::sight::Sight) 
             let t = wrap(s + (k as f32 * 6.0).min(l) / track.length);
             for out in [-34.0f32, -22.0, -11.0, 11.0, 22.0, 34.0] {
                 let p = track.road_point(t, out);
-                canopy.add(p, 11.0, 0.45 * through(track, &passages, p.x, p.z));
-                floor.add(p, 11.0, 0.45 * through(track, &passages, p.x, p.z));
+                let shade = 0.45 * through(track, &passages, p.x, p.z) * (1.0 - 0.9 * glade(track, t, out.signum(), seed) * (out.abs() < 30.0) as u32 as f32);
+                canopy.add(p, 11.0, shade);
+                floor.add(p, 11.0, shade);
             }
         }
     }
@@ -911,6 +1000,46 @@ fn roadside(track: &Track, terrain: &Terrain, t: f32, side: f32, away: f32) -> O
     let y = terrain.ground(track, p.x, p.z);
     (!shut && !(wall > 0.0 && rock * side > 0.0) && track.closest(p.x, p.z).1 > half + away - 0.6 && y > WATER_LEVEL + 0.6 && (-1.8..4.0).contains(&(y - f.pos.y))).then(|| p.with_y(y))
 }
+/// The trees of open land: far from each other, each with its whole crown, now and then with its young
+fn lone_trees(track: &Track, terrain: &Terrain, country: super::season::Country, winter: bool, mountain: bool, rng: &mut Rng, taken: &mut Vec<(Vec2, f32)>) -> Vec<(Species, Transform)> {
+    let mut out: Vec<(Species, Transform)> = vec![];
+    if track.arena {
+        return out;
+    }
+    let half = track.width() / 2.0;
+    let warm = country == super::season::Country::Provence;
+    for _ in 0..(track.length * 1.6) as usize {
+        let (t, side) = (rng.f(), rng.sign());
+        let away = 9.0 + 135.0 * rng.f().powf(1.15);
+        let p = track.road_point(t, side * (half + away));
+        let (open, rock) = scene(track, p.x, p.z);
+        let n = terrain.normal(p.x, p.z);
+        let h = terrain.height(p.x, p.z);
+        let apart = if winter { 21.0 } else { 27.0 } + away * 0.07;
+        if !rng.chance(open.max(rock * 0.4)) || n.y < 0.80 || h < WATER_LEVEL + 1.0 || track.closest(p.x, p.z).1 < half + 8.0 || taken.iter().any(|(c, r)| c.distance(p.xz()) < r + 2.5) || out.iter().any(|(_, o)| o.translation.xz().distance(p.xz()) < apart) {
+            continue;
+        }
+        let species = if winter {
+            if rng.chance(0.86) { Species::Fir } else { Species::Oak }
+        } else if warm {
+            if rng.chance(0.55) { Species::Pine } else { Species::Oak }
+        } else if mountain {
+            if rng.chance(0.7) { Species::Fir } else { Species::Oak }
+        } else if rng.chance(0.88) {
+            Species::Oak
+        } else {
+            Species::Birch
+        };
+        if matches!(species, Species::Oak | Species::Pine) && !headroom(track, terrain, p.x, p.z, 2.7, 7.5) {
+            continue;
+        }
+        let size = match species { Species::Oak => rng.range(1.05, 1.65), Species::Fir => rng.range(0.85, 1.55), _ => rng.range(0.9, 1.3) };
+        taken.push((p.xz(), 2.6 * size));
+        out.push((species, Transform::from_xyz(p.x, terrain.ground(track, p.x, p.z) - 0.08, p.z).with_rotation(tilt(rng, 0.10) * Quat::from_rotation_y(rng.f() * TAU)).with_scale(Vec3::new(size, size * rng.range(0.86, 1.05), size))));
+    }
+    info!("{} lone trees in the open land", out.len());
+    out
+}
 /// Hedgerows, on the side where they hide the least of the view
 #[allow(clippy::too_many_arguments)]
 fn hedges(track: &Track, terrain: &Terrain, sight: &super::sight::Sight, passages: &[(f32, f32)], winter: bool, mountain: bool, rng: &mut Rng, taken: &mut Vec<(Vec2, f32)>) -> Vec<Placed> {
@@ -920,7 +1049,10 @@ fn hedges(track: &Track, terrain: &Terrain, sight: &super::sight::Sight, passage
     }
     let mut s = 30.0 + rng.f() * 25.0;
     while s < track.length - 30.0 {
-        let long = rng.range(16.0, 42.0);
+        let here = track.road_point(wrap(s / track.length), 0.0);
+        // They divide the meadows: long and clipped there, wild elsewhere
+        let clipped = scene(track, here.x, here.z).0 > 0.5;
+        let long = if clipped { rng.range(38.0, 80.0) } else { rng.range(14.0, 30.0) };
         let f = track.frame(wrap((s + long / 2.0) / track.length));
         let view = |side: f32| {
             let p = f.pos + f.left * side * 30.0;
@@ -935,11 +1067,11 @@ fn hedges(track: &Track, terrain: &Terrain, sight: &super::sight::Sight, passage
             if through(track, passages, p.x, p.z) > 0.3 || taken.iter().any(|(c, r)| *r > 0.9 && c.distance(p.xz()) < r + 0.2) {
                 continue;
             }
-            let size = rng.range(0.72, 1.12) * smoothstep(-0.5, 5.0, d.min(long - d) + 2.0);
+            let size = if clipped { rng.range(0.60, 0.70) } else { rng.range(0.66, 1.12) } * smoothstep(-0.5, 5.0, d.min(long - d) + 2.0);
             taken.push((p.xz(), 0.6));
-            out.push(Placed { at: Transform::from_translation(p - Vec3::Y * 0.1).with_rotation(Quat::from_rotation_y(rng.f() * TAU)).with_scale(Vec3::new(size, size * rng.range(0.85, 1.2), size)) });
+            out.push(Placed { at: Transform::from_translation(p - Vec3::Y * 0.1).with_rotation(Quat::from_rotation_y(rng.f() * TAU)).with_scale(Vec3::new(size, size * if clipped { rng.range(0.92, 1.0) } else { rng.range(0.85, 1.2) }, size)) });
         }
-        s += long + rng.range(28.0, 80.0);
+        s += long + if clipped { rng.range(12.0, 45.0) } else { rng.range(45.0, 110.0) };
     }
     out
 }
@@ -952,10 +1084,12 @@ fn boulders(track: &Track, terrain: &Terrain, mountain: bool, rng: &mut Rng, tak
     let mut s = 25.0;
     while s < track.length - 25.0 {
         let side = rng.sign();
+        let here = track.road_point(wrap(s / track.length), 0.0);
+        let rock = scene(track, here.x, here.z).1;
         for k in 0..3 + rng.below(4) {
             let t = wrap((s + rng.centered() * if k == 0 { 0.0 } else { 7.0 }) / track.length);
             let size = match k {
-                0 => rng.range(0.9, if mountain { 2.3 } else { 1.6 }),
+                0 => rng.range(0.9, if mountain { 2.3 } else { 1.6 }) * (1.0 + 0.5 * rock),
                 1 => rng.range(0.55, 1.15),
                 _ => rng.range(0.2, 0.55),
             };
@@ -966,14 +1100,19 @@ fn boulders(track: &Track, terrain: &Terrain, mountain: bool, rng: &mut Rng, tak
             taken.push((p.xz(), size * 0.7));
             out.push(Placed { at: Transform::from_translation(p - Vec3::Y * size * 0.22).with_rotation(tilt(rng, 0.3) * Quat::from_rotation_y(rng.f() * TAU)).with_scale(Vec3::splat(size)) });
         }
-        s += if mountain { rng.range(11.0, 26.0) } else { rng.range(30.0, 80.0) };
+        s += if mountain { rng.range(13.0, 30.0) } else { rng.range(30.0, 80.0) } * (1.0 - 0.6 * rock);
     }
     // Others came out of the slopes that overlook the road, one large with its splinters
     let mut s = 12.0;
     while s < track.length - 12.0 {
         let p = track.road_point(wrap(s / track.length), rng.sign() * rng.range(16.0, 105.0));
+        let (open, rock) = scene(track, p.x, p.z);
+        if rng.chance(open * 0.6) {
+            s += 9.0;
+            continue;
+        }
         for k in 0..1 + rng.below(4) {
-            let size = if k == 0 { rng.range(1.0, 2.6) } else { rng.range(0.4, 0.9) };
+            let size = if k == 0 { rng.range(1.0, 2.6) * (1.0 + 0.75 * rock * rng.f()) } else { rng.range(0.4, 0.9) };
             let q = p.xz() + if k == 0 { Vec2::ZERO } else { Vec2::from_angle(rng.f() * TAU) * rng.range(1.6, 4.5) };
             let (n, h) = (terrain.normal(q.x, q.y), terrain.height(q.x, q.y));
             if h < WATER_LEVEL + 0.5 || n.y > 0.955 || track.closest(q.x, q.y).1 < track.width() / 2.0 + SHOULDER_WIDTH + 5.0 || taken.iter().any(|(c, r)| c.distance(q) < r + size * 0.6) {
@@ -1001,7 +1140,11 @@ fn avenue(track: &Track, terrain: &Terrain, passages: &[(f32, f32)], sun: Vec3, 
     while s < track.length - 30.0 {
         let lit = track.frame(wrap(s * metre)).left.dot(sun);
         let side = if lit.abs() < 0.2 { rng.sign() } else if rng.chance(0.86) { lit.signum() } else { -lit.signum() };
-        for _ in 0..2 + rng.below(4) {
+        let here = track.road_point(wrap(s * metre), 0.0);
+        let (open, rock) = scene(track, here.x, here.z);
+        // Across the meadows one old tree at a time stands by the road, and the eye goes far between two of them
+        let alone = open.max(rock) > 0.5;
+        for _ in 0..if alone { 1 } else { 2 + rng.below(3) } {
             let t = wrap(s * metre);
             let f = track.frame(t);
             for (side, chance) in [(side, 1.0), (-side, 0.34)] {
@@ -1020,7 +1163,7 @@ fn avenue(track: &Track, terrain: &Terrain, passages: &[(f32, f32)], sun: Vec3, 
                     && through(track, passages, p.x, p.z) < 0.25
                     && taken.iter().all(|(c, r)| c.distance(p.xz()) > r + 1.0);
                 if fits && rng.chance(chance) {
-                    let size = rng.range(0.92, 1.42);
+                    let size = rng.range(0.92, 1.42) * if alone { 1.12 } else { 1.0 };
                     taken.push((p.xz(), 2.5));
                     out.push(Placed {
                         at: Transform::from_xyz(p.x, terrain.ground(track, p.x, p.z) - 0.08, p.z)
@@ -1035,7 +1178,7 @@ fn avenue(track: &Track, terrain: &Terrain, passages: &[(f32, f32)], sun: Vec3, 
             }
             s += rng.range(8.5, 13.5);
         }
-        s += rng.range(14.0, 40.0);
+        s += if alone { rng.range(26.0, 62.0) } else { rng.range(14.0, 40.0) };
     }
     info!("{} old trees along the open road", out.len());
     out
@@ -1210,9 +1353,13 @@ pub fn spawn(
             })
             .collect();
         let whole = [(0.0, track.length)];
-        let draw = beside(track, &whole, SHOULDER_WIDTH + 0.9, 15.0);
-        for _ in 0..(track.length * 15.0) as usize {
-            let p = draw(&mut rng);
+        let (draw, further) = (beside(track, &whole, SHOULDER_WIDTH + 0.9, 15.0), beside(track, &whole, 13.0, 58.0));
+        let close = (track.length * 15.0) as usize;
+        for k in 0..close + (track.length * 22.0) as usize {
+            let p = if k < close { draw(&mut rng) } else { further(&mut rng) };
+            if k >= close && !rng.chance(scene(track, p.x, p.y).0) {
+                continue;
+            }
             let drift = smoothstep(-0.16, 0.10, fbm(p.x / 17.0, p.y / 17.0, seed + 83, 3));
             if !rng.chance(drift * smoothstep(0.95, 0.55, wooded(track, &passages, seed, p.x, p.y))) {
                 continue;
@@ -1343,6 +1490,23 @@ pub fn spawn(
         }
     }
     let mut total = 0;
+    let mut places = places;
+    let by_the_sea = track.land.is_some();
+    if by_the_sea {
+        // Along this coast the tall trees are umbrella pines; an oak remains here and there
+        let (oak, pine) = (1, 4);
+        let mut k = 0;
+        let moved: Vec<Placed> = {
+            let all = std::mem::take(&mut places[oak]);
+            let mut gone = vec![];
+            for p in all {
+                k += 1;
+                if k % 4 == 0 { places[oak].push(p) } else { gone.push(p) }
+            }
+            gone
+        };
+        places[pine].extend(moved);
+    }
     for (species, mut places) in SPECIES.into_iter().zip(places) {
         let (leaf_tint, bark_tint) = match species {
             Species::Oak => (Vec3::new(1.0, 1.0, 0.95), Vec3::new(0.95, 0.9, 0.84)),
@@ -1407,7 +1571,7 @@ pub fn spawn(
         if species == Species::Bush {
             places.extend(site.shrubs.iter().map(|(p, h)| Placed { at: Transform::from_translation(*p).with_scale(Vec3::splat(*h)).with_rotation(Quat::from_rotation_y(p.x * 7.0)) }));
         }
-        if species == Species::Oak {
+        if species == if by_the_sea { Species::Pine } else { Species::Oak } {
             places.extend(site.trees.iter().map(|(p, h)| Placed { at: Transform::from_translation(*p).with_scale(Vec3::splat(*h)).with_rotation(Quat::from_rotation_y(p.z * 5.0)) }));
         }
         // Woods on the hills beyond the map: the simplest trees, their crowns only

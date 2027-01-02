@@ -109,7 +109,9 @@ impl Driver {
         let length = track.length;
         let expert = ((s.skill - 1.0) / 0.8).clamp(0.0, 1.0);
         let racing_line = ((s.skill - 0.85) / 0.5).clamp(0.0, 1.0);
-        let slippery = (s.slip * spec.wet_slip + (1.0 - spec.grip).max(0.0) * 0.6).min(1.0);
+        // In a tunnel the road is dry, and it thinks of the way out before it comes
+        let exposed = track.exposed(body.t).max(track.exposed(wrap(body.t + body.forward.max(0.0) * 0.8 / length)));
+        let slippery = (s.slip * exposed * spec.wet_slip + (1.0 - spec.grip).max(0.0) * 0.6).min(1.0);
         let t = body.t;
         let speed = body.forward;
         let p = self.personality;

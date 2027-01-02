@@ -36,6 +36,33 @@ pub const CLOTH: f32 = 21.0;
 pub fn hex(c: u32, kind: f32) -> Vec4 {
     Color::srgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8).to_linear().to_vec3().extend(kind)
 }
+/// Something that stands out of a wall: its box on the wall, and how far it comes out
+#[derive(Clone, Copy)]
+pub struct Ledge {
+    pub x0: f32,
+    pub x1: f32,
+    pub y: f32,
+    pub h: f32,
+    pub out: f32,
+}
+/// How much of the light of the sky these hide from a point of the wall, 0..1
+fn shade_of(ledges: &[Ledge], p: Vec2) -> f32 {
+    use aikart_sim::noise::smoothstep;
+    let mut open = 1.0;
+    for l in ledges {
+        // Close around it, in the corner that it makes with the wall
+        let d = Vec2::new((l.x0 - p.x).max(p.x - l.x1).max(0.0), (l.y - p.y).max(p.y - l.y - l.h).max(0.0)).length();
+        open *= 1.0 - 0.55 * smoothstep(l.out * 1.6, 0.0, d);
+        // Below it the whole top of the sky is missing
+        let under = l.y - p.y;
+        if under > 0.0 {
+            let soft = 0.05 + under * 0.45;
+            let across = smoothstep(l.x0 - soft, l.x0 + soft, p.x) * smoothstep(l.x1 + soft, l.x1 - soft, p.x);
+            open *= 1.0 - 0.80 * across * (1.0 - under / under.hypot(l.out * 1.5));
+        }
+    }
+    1.0 - open
+}
 pub fn at(x: f32, y: f32, z: f32) -> Transform {
     Transform::from_xyz(x, y, z)
 }
@@ -112,6 +139,70 @@ impl Shape {
         self.add(&s, t);
     }
 
+    /// The same wall with the shade of what stands out of it, worked out once and for all: the eaves, the sills, the
+    /// balconies, the shutters. It is kept in the fraction of the code of its matter, 0 to 0.45
+    #[allow(clippy::too_many_arguments)]
+    pub fn shaded_wall(&mut self, t: Transform, w: f32, h: f32, foot: f32, holes: &[Opening], thick: f32, c: Vec4, ledges: &[Ledge]) {
+        let (mut xs, mut ys) = (vec![0.0, w], vec![0.0, h]);
+        for o in holes {
+            xs.extend([o.x, o.x + o.w]);
+            ys.extend([o.y, o.y + o.h]);
+        }
+        for l in ledges {
+            let reach = l.out * 1.6;
+            xs.extend([l.x0 - reach, l.x0, l.x0 + reach.min(0.2), l.x1 - reach.min(0.2), l.x1, l.x1 + reach]);
+            ys.extend([l.y + l.h, l.y + l.h + reach.min(0.2), l.y]);
+            ys.extend([0.35, 0.9, 1.8, 3.2].map(|k| l.y - l.out * k));
+        }
+        let tidy = |v: &mut Vec<f32>, top: f32| {
+            v.retain(|x| (0.0..=top).contains(x));
+            v.sort_by(f32::total_cmp);
+            v.dedup_by(|a, b| (*a - *b).abs() < 0.015);
+        };
+        // The edges of the openings must stay exact: they win over the lines of the shade
+        let exact = |v: &mut Vec<f32>, edges: Vec<f32>| {
+            v.retain(|x| edges.iter().all(|e| (x - e).abs() > 0.03 || x == e));
+        };
+        exact(&mut xs, holes.iter().flat_map(|o| [o.x, o.x + o.w]).chain([0.0, w]).collect());
+        exact(&mut ys, holes.iter().flat_map(|o| [o.y, o.y + o.h]).chain([0.0, h]).collect());
+        tidy(&mut xs, w);
+        tidy(&mut ys, h);
+        for y in ys.windows(2) {
+            let mut from: Option<f32> = None;
+            for x in xs.windows(2) {
+                let m = Vec2::new((x[0] + x[1]) / 2.0, (y[0] + y[1]) / 2.0);
+                let solid = !holes.iter().any(|o| m.x > o.x && m.x < o.x + o.w && m.y > o.y && m.y < o.y + o.h);
+                let corners = [(x[0], y[0]), (x[1], y[0]), (x[1], y[1]), (x[0], y[1])];
+                // Just inside the cell: the shade stops dead on the edge of what casts it
+                let dark = corners.map(|(a, b)| shade_of(ledges, Vec2::new(a, b).lerp(m, 0.02)));
+                let plain = solid && dark.iter().all(|d| *d < 0.015);
+                let mut lay = |a: f32, b: f32, dark: [f32; 4]| {
+                    let q = [(a, y[0]), (b, y[0]), (b, y[1]), (a, y[1])];
+                    let first = self.vertices.len();
+                    self.face(q.map(|(x, y)| t.transform_point(Vec3::new(x, y, 0.0))), q.map(|(x, y)| Vec2::new(x, y + foot)), c);
+                    for (v, d) in self.vertices[first..].iter_mut().zip(dark) {
+                        v.color.w += 0.45 * d;
+                    }
+                };
+                // Cells in full light are joined
+                if let Some(a) = from.filter(|_| !plain) {
+                    lay(a, x[0], [0.0; 4]);
+                    from = None;
+                }
+                if plain {
+                    from = from.or(Some(x[0]));
+                } else if solid {
+                    lay(x[0], x[1], dark);
+                }
+            }
+            if let Some(a) = from {
+                let q = [(a, y[0]), (w, y[0]), (w, y[1]), (a, y[1])];
+                self.face(q.map(|(x, y)| t.transform_point(Vec3::new(x, y, 0.0))), q.map(|(x, y)| Vec2::new(x, y + foot)), c);
+            }
+        }
+        self.reveals(t, holes, thick, c);
+    }
+
     /// A wall `w` wide and `h` high standing on the x axis of `t` and looking along its +z, with its openings
     /// cut out. Returns nothing behind the holes: windows and doors close them.
     pub fn wall(&mut self, t: Transform, w: f32, h: f32, foot: f32, holes: &[Opening], thick: f32, c: Vec4) {
@@ -146,9 +237,19 @@ impl Shape {
                 }
             }
         }
+        self.reveals(t, holes, thick, c);
+    }
+    /// The thickness of the wall, seen in its openings: no light comes straight there
+    fn reveals(&mut self, t: Transform, holes: &[Opening], thick: f32, c: Vec4) {
         for o in holes {
             let (l, r, b, u) = (o.x, o.x + o.w, o.y, o.y + o.h);
-            let side = |s: &mut Shape, p: [(f32, f32, f32); 4]| s.board(p.map(|(x, y, z)| t.transform_point(Vec3::new(x, y, z))), c * Vec4::new(0.93, 0.93, 0.93, 1.0));
+            let side = |s: &mut Shape, p: [(f32, f32, f32); 4]| {
+                let first = s.vertices.len();
+                s.board(p.map(|(x, y, z)| t.transform_point(Vec3::new(x, y, z))), c * Vec4::new(0.93, 0.93, 0.93, 1.0));
+                for (v, q) in s.vertices[first..].iter_mut().zip(p) {
+                    v.color.w += if q.2 < 0.0 { 0.36 } else { 0.12 };
+                }
+            };
             // They look into the opening: the other way round they vanish, and one sees through the house
             side(self, [(l, b, 0.0), (l, b, -thick), (l, u, -thick), (l, u, 0.0)]);
             side(self, [(r, b, -thick), (r, b, 0.0), (r, u, 0.0), (r, u, -thick)]);

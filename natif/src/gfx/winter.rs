@@ -236,7 +236,7 @@ pub fn caps(track: &Track, terrain: &aikart_sim::terrain::Terrain) -> Vec<Shape>
                     continue;
                 }
                 let f = track.frame(wrap(c.start + k as f32 * STEP / track.length));
-                let along = f.heading * rng.range(0.5, 1.0);
+                let along = f.heading * rng.range(0.25, 0.5);
                 path.insert(0, path[0] - along - Vec3::Y * 0.12);
                 path.push(path[path.len() - 1] + along - Vec3::Y * 0.12);
                 cap(&mut s, &path, -f.left * c.side, &mut rng);
@@ -261,7 +261,7 @@ fn cap(out: &mut Shape, path: &[Vec3], front: Vec3, rng: &mut Rng) {
     }
     let line = super::grove::flowing(&even, 5);
     let (n, seed) = (line.len() - 1, rng.below(900) as i32);
-    let (thick, back) = (rng.range(0.36, 0.62), rng.range(0.7, 1.3));
+    let (thick, back) = (rng.range(0.20, 0.38), rng.range(0.7, 1.3));
     let mut foot = vec![];
     let mut rows: Vec<Vec<Vec3>> = (0..=n)
         .map(|j| {
@@ -270,7 +270,7 @@ fn cap(out: &mut Shape, path: &[Vec3], front: Vec3, rng: &mut Rng) {
             let bump = lump(p, 0.9, seed) + 0.5 * lump(p, 0.38, seed + 9);
             let high = thick * body * (1.0 + 1.1 * bump);
             // Some lobes have slid and hang lower than others
-            let hang = body * (0.08 + 0.50 * smoothstep(-0.12, 0.34, lump(p, 1.15, seed + 3)) + 0.16 * smoothstep(-0.1, 0.3, lump(p, 0.42, seed + 4)));
+            let hang = body * (0.05 + 0.24 * smoothstep(-0.12, 0.34, lump(p, 1.15, seed + 3)) + 0.10 * smoothstep(-0.1, 0.3, lump(p, 0.42, seed + 4)));
             let over = body * (0.16 + 0.22 * hang + 0.12 * bump);
             let q = |away: f32, up: f32| p + front * away + Vec3::Y * up;
             foot.push((q(over * 0.72, -hang - 0.05), body));

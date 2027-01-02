@@ -1,6 +1,7 @@
 //! Life around the circuit: a railway and its steam train, a country lane and its cars, sailing boats,
 //! herds in the meadows, birds that take off when a kart goes by.
 
+use super::air::Halo;
 use super::masonry::*;
 use super::materials::BuildingMaterial;
 use super::shape::Shape;
@@ -865,6 +866,13 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, meshes: &mut Ass
         }
         for (index, (size, shape)) in units.into_iter().enumerate() {
             let mut e = commands.spawn((Level, Carriage { index, long: size, behind: long + size / 2.0 }, Transform::default(), Visibility::Hidden, Mesh3d(meshes.add(shape.textured())), MeshMaterial3d(material.clone())));
+            if index == 0 && race.daylight.night > 0.5 {
+                e.with_children(|c| {
+                    for side in [-0.79f32, 0.79] {
+                        c.spawn((at(side, 1.72, 4.5), Visibility::default(), Halo { radius: 0.9, strength: 1.0, hue: Vec3::new(1.0, 0.70, 0.36) }));
+                    }
+                });
+            }
             if index == 0 {
                 let red = hex(0xb3202a, LACQUER);
                 let wheel = meshes.add(disc_wheel(DRIVE, 0.06, 12, red).textured());
@@ -917,13 +925,21 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, meshes: &mut Ass
         }
         for k in 0..8 {
             let tint = [0xc3272bu32, 0x2c5f9e, 0xeeeae0, 0x23262b, 0xe0b21c, 0x3f7f5a, 0x9a9da3, 0xe7e2d4][k];
-            commands.spawn((
+            let mut e = commands.spawn((
                 Level,
                 Car { s: rng.f() * path.total(), way: rng.sign(), speed: rng.range(12.0, 19.0) },
                 Transform::default(),
                 Mesh3d(meshes.add(car(tint, k == 2 || k == 5).textured())),
                 MeshMaterial3d(material.clone()),
             ));
+            if race.daylight.night > 0.5 {
+                e.with_children(|c| {
+                    for side in [-0.57f32, 0.57] {
+                        c.spawn((at(side, 0.66, 2.05), Visibility::default(), Halo { radius: 0.7, strength: 0.9, hue: Vec3::new(1.0, 0.86, 0.62) }));
+                        c.spawn((at(side, 0.72, -2.08), Visibility::default(), Halo::TAIL));
+                    }
+                });
+            }
         }
     }
 

@@ -11,7 +11,7 @@ use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass, MotionVectorPr
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::light::atmosphere::ScatteringMedium;
 use bevy::light::{Atmosphere, AtmosphereEnvironmentMapLight, EnvironmentMapLight, GeneratedEnvironmentMapLight, ShadowFilteringMethod, VolumetricFog};
-use bevy::pbr::{AtmosphereSettings, ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel, ScreenSpaceReflections};
+use bevy::pbr::{AtmosphereSettings, ContactShadows, ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel, ScreenSpaceReflections};
 use bevy::post_process::bloom::Bloom;
 use bevy::post_process::motion_blur::MotionBlur;
 use bevy::prelude::*;
@@ -40,7 +40,7 @@ pub struct Look {
 }
 impl Default for Look {
     fn default() -> Self {
-        Self { curve: 2.0, darker: 0.42, saturation: 1.27, contrast: 1.4, black: 0.108, white: 0.88, colour: 0.92, warmth: 0.0, air: 0.6, filter: 0.12, fill: 3.8 }
+        Self { curve: 2.0, darker: 0.42, saturation: 1.34, contrast: 1.46, black: 0.112, white: 0.87, colour: 0.98, warmth: 0.0, air: 0.6, filter: 0.12, fill: 3.8 }
     }
 }
 impl Look {
@@ -103,9 +103,11 @@ pub fn spawn(mut commands: Commands, script: Res<crate::capture::Script>, canvas
         (
             ScreenSpaceAmbientOcclusion {
                 quality_level: ScreenSpaceAmbientOcclusionQualityLevel::High,
-                radius: 0.9,
+                // The widest of its scales; the finer ones are in `lighting.wesl`
+                radius: 2.0,
                 constant_object_thickness: 0.35,
             },
+            ContactShadows { linear_steps: 14, thickness: 0.32, length: 1.5 },
             ScreenSpaceReflections {
                 min_perceptual_roughness: 0.0..0.0,
                 max_perceptual_roughness: 0.38..0.5,
@@ -140,6 +142,7 @@ pub fn spawn(mut commands: Commands, script: Res<crate::capture::Script>, canvas
             "taa" => c.remove::<TemporalAntiAliasing>(),
             "blur" => c.remove::<MotionBlur>(),
             "bloom" => c.remove::<Bloom>(),
+            "contact" => c.remove::<ContactShadows>(),
             "ssao" => c.remove::<ScreenSpaceAmbientOcclusion>(),
             "ssr" => c.remove::<ScreenSpaceReflections>(),
             "print" => c.remove::<super::lens::Print>(),
@@ -158,7 +161,7 @@ pub fn keep_sky_light(
     mut commands: Commands,
     shaders: Res<super::Shaders>,
     race: Option<Res<Race>>,
-    sun: Query<(&DirectionalLight, &Transform), Without<Camera3d>>,
+    sun: Query<(&DirectionalLight, &Transform), (With<super::sky::Sun>, Without<Camera3d>)>,
     camera: Single<(Entity, Option<&GeneratedEnvironmentMapLight>, Has<EnvironmentMapLight>), With<Camera3d>>,
     mut kept: Local<Option<GeneratedEnvironmentMapLight>>,
     mut state: Local<(u32, u32, Vec4)>,
@@ -302,7 +305,9 @@ pub fn chase(
             mirrors.max_perceptual_roughness = 0.04..0.07;
         }
     }
-    grading.global.post_saturation = look.saturation * lerp(1.0, 0.86, daylight.night);
+    // Mist takes the colours away with the distance, and a little of them everywhere
+    let misty = world.weather.sky.fog * (1.0 - super::sky::overcast(&world.weather.sky));
+    grading.global.post_saturation = look.saturation * lerp(1.0, 0.86, daylight.night) * lerp(1.0, 0.86, misty);
     grading.global.temperature = look.warmth * (1.0 - daylight.night);
     let curve = look.tone_curve();
     if **tone != curve {
@@ -318,8 +323,8 @@ pub fn chase(
     let used = chase.tunnel * (1.0 - 0.52 * smoothstep(48.0, 8.0, way) * dim / 2.1 * (1.0 - daylight.night));
     exposure.ev100 = lerp(daylight.ev100 - dim * (1.0 - daylight.night), 13.2 - daylight.night * 9.5, used);
     // and closes before a sunny one, which would be a white hole: all the more when the country is under snow
-    let glare = (1.0 - super::sky::overcast(&world.weather.sky)) * (1.0 - daylight.night) * (0.35 + 0.75 * world.weather.snow_cover);
-    exposure.ev100 += chase.tunnel * glare * smoothstep(52.0, 10.0, way);
+    let glare = (1.0 - super::sky::overcast(&world.weather.sky)) * (1.0 - daylight.night) * (0.55 + 1.00 * world.weather.snow_cover);
+    exposure.ev100 += chase.tunnel * glare * smoothstep(60.0, 12.0, way);
     // The eye opens up in the shade of the trees
     exposure.ev100 -= woods.as_ref().map_or(0.0, |w| w.depth) * 0.22 * (1.0 - daylight.night) * (1.0 - chase.tunnel);
     // A storm is dark, never blind
@@ -328,12 +333,17 @@ pub fn chase(
     exposure.ev100 -= world.weather.sky.fog * (1.0 - super::sky::overcast(&world.weather.sky)) * 0.32 * (1.0 - daylight.night) * (1.0 - chase.tunnel);
     exposure.ev100 += look.darker * (1.0 - daylight.night) * (1.0 - chase.tunnel);
     // By night the eye closes a little among the lamps, and the sky stays deep
-    exposure.ev100 += chase.street * daylight.night * 1.15 * (1.0 - chase.tunnel);
+    exposure.ev100 += chase.street * daylight.night * 1.9 * (1.0 - chase.tunnel);
+    // Under the snow even the moon would be enough to light the whole country
+    exposure.ev100 += daylight.night * world.weather.snow_cover * 0.85 * (1.0 - chase.tunnel);
     // Snow sends back so much light that it would burn the picture
-    exposure.ev100 += world.weather.snow_cover * (0.36 + 0.62 * (1.0 - super::sky::overcast(&world.weather.sky))) * (1.0 - daylight.night) * (1.0 - chase.tunnel);
+    exposure.ev100 += world.weather.snow_cover * (0.55 + 0.80 * (1.0 - super::sky::overcast(&world.weather.sky))) * (1.0 - daylight.night) * (1.0 - chase.tunnel);
     let seen = haze.0 * exposure.exposure();
     fog.color = Color::linear_rgb(seen.x, seen.y, seen.z);
-    fog.falloff = FogFalloff::Exponential { density: haze.1 * (1.0 - 0.93 * chase.tunnel) };
+    let dense = haze.1 * (1.0 - 0.93 * chase.tunnel);
+    // Mist leaves what is near in its own colours, then closes the view: a wall of pearl behind dark trunks
+    fog.falloff = if misty > 0.25 { FogFalloff::ExponentialSquared { density: dense * 1.5 } } else { FogFalloff::Exponential { density: dense } };
     fog.directional_light_color = Color::linear_rgba(haze.2.x, haze.2.y, haze.2.z, if haze.2.x > 0.0 { 1.0 } else { 0.0 });
-    fog.directional_light_exponent = 5.0;
+    // In the mist the gold of the sun spreads over a third of the sky
+    fog.directional_light_exponent = if world.weather.sky.fog > 0.3 { 6.0 } else { 5.0 };
 }

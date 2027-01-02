@@ -1,6 +1,6 @@
 // The road: asphalt, worn paint, kerbs, rubber, repairs and puddles.
 // uv.x: 0 (right edge) to 1 (left edge); uv.y: metres from the start line.
-// colour.r: under cover (tunnel), colour.g: curvature of the bend (signed, 0.5 = straight)
+// colour.r: under cover (tunnel), colour.g: curvature of the bend (signed, 0.5 = straight), colour.a: how dry a tunnel keeps it
 
 import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -70,8 +70,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var surface = textureSample(surface_maps, albedo_sampler, suv, 4u);
     // Bitumen is a neutral grey, barely warm: the sun already gilds it, and the sky cools its shade
     var color = asphalt.rgb * mix(vec3(1.68, 1.70, 1.70), vec3(1.7, 1.74, 1.78), in.color.b) * (0.86 + broad.x * 0.3);
-    // Dry and by day the bitumen is a middle grey, never a black ribbon
-    color *= mix(1.0, 1.34, (1.0 - settings.climate.wind.w) * (1.0 - settings.climate.ground.x)) * mix(vec3(1.0), vec3(0.90, 0.92, 0.93), settings.climate.sun.w);
+    // Dry and by day the bitumen is a warm dark grey: what the sun and the shade of the trees draw on it stands out
+    color *= mix(1.0, 0.93, (1.0 - settings.climate.wind.w) * (1.0 - settings.climate.ground.x)) * mix(vec3(1.0), vec3(1.03, 0.97, 0.93), settings.climate.sun.w);
     var rough = surface.b;
     // Stones smaller than a pixel sparkle: afar the bitumen is one even matter
     let blend = smoothstep(9.0, 34.0, distance);
@@ -189,9 +189,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let block = along / 1.6;
         let which = smoothstep(-0.02, 0.02, sin(block * 3.14159265)) ;
         let joint = smoothstep(0.03, 0.01, abs(fract(block + 0.5) - 0.5) * 1.6);
-        var k = mix(vec3(0.56, 0.030, 0.022), vec3(0.76, 0.75, 0.72), which);
+        var k = mix(vec3(0.47, 0.026, 0.020), vec3(0.62, 0.59, 0.54), which);
         let scuff = smoothstep(0.45, 0.8, fine.z * 0.6 + grain.y * 0.5);
-        k = mix(k, vec3(0.05), scuff * 0.42) * (0.85 + grain.x * 0.25);
+        k = mix(k, vec3(0.05), scuff * 0.46) * (0.74 + grain.x * 0.28 + (broad.y - 0.5) * 0.5);
         k *= 1.0 - joint * 0.55;
         color = mix(color, k, on_kerb);
         rough = mix(rough, 0.52 + scuff * 0.2, on_kerb);
@@ -209,7 +209,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     color *= 1.0 - 0.28 * cover;
     rough = mix(rough, 0.27 + relief * 0.16, cover * 0.85 * (1.0 - max(paint * wear, on_kerb) * 0.6));
     tn = normalize(vec3(tn.xy * (1.0 - cover * 0.35), tn.z));
-    let wet = climate.ground.x * (1.0 - cover * 0.92);
+    // The wheels carry the rain in: the road dries little by little, and it is damp again before the way out
+    let dry = in.color.a;
+    let wet = climate.ground.x * mix(1.0, mix(0.78, 0.05, dry), cover);
     let depth_map = textureSample(puddle_map, puddle_sampler, vec2(1.0 - in.uv.x, along / len)).r;
     // No water stands from the mouth of a tunnel inwards: it would mirror a sky that is not there
     let level = climate.ground.z * (1.0 - cover) * (1.0 - smoothstep(0.0, 0.25, in.color.b));
@@ -226,7 +228,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     ao = mix(ao, 1.0, film);
     var rings = vec2(0.0);
     if climate.ground.w > 0.01 && distance < 45.0 {
-        rings = ripples(p.xz * 2.6, globals.time) * climate.ground.w * smoothstep(45.0, 25.0, distance) * 0.3;
+        rings = ripples(p.xz * 2.6, globals.time) * climate.ground.w * smoothstep(45.0, 25.0, distance) * 0.3 * (1.0 - cover);
     }
     // Every drop that hits the road throws up a tiny crown
     if climate.ground.w > 0.01 && distance < 32.0 {
@@ -246,8 +248,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     tn = normalize(tn + vec3(rings * 0.3 * wet * (1.0 - film), 0.0));
 
     // Snow: rolled in the middle, fresh on the sides, worn down to the bitumen where the wheels pass
-    let snow_level = climate.ground.y * (1.0 - cover);
-    var shine = max(wet, cover * 0.8);
+    // Of the snow the tyres leave a slush that wears out
+    let snow_level = climate.ground.y * mix(1.0, 0.55 * (1.0 - dry) * (1.0 - dry), cover);
+    var shine = max(wet, cover * mix(0.8, 0.68, dry));
     var icy = 0.0;
     var crystal = vec4(n, 0.0);
     if snow_level > 0.001 {
@@ -328,7 +331,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.reflectance *= 1.0 - 0.62 * wet * climate.wind.w;
     pbr_input.material.emissive = vec4((color * ao * 165.0 + 0.30) * settings.bounce.rgb * deep * view.exposure, 0.0);
     // By a fine day the whole blue sky lights the road: its shade is cool and readable, never a black hole
-    pbr_input.material.emissive += vec4(color * ao * vec3(0.66, 0.86, 1.16) * 4600.0 * sky_seen * climate.sun.w * (1.0 - climate.wind.w) * (1.0 - deep) * view.exposure, 0.0);
+    pbr_input.material.emissive += vec4(color * ao * vec3(0.80, 0.88, 1.02) * 2700.0 * sky_seen * climate.sun.w * (1.0 - climate.wind.w) * (1.0 - deep) * view.exposure, 0.0);
     pbr_input.material.emissive += vec4(color * ao * around.light * 0.3183 * climate.sun.w * (1.0 - deep) * view.exposure, 0.0);
     pbr_input.N = normalize(mix(vec3(n.x + tn.x, n.y * tn.z, n.z + tn.y), crystal.xyz, crystal.w));
 

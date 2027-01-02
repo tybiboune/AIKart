@@ -1070,7 +1070,10 @@ pub fn spawn(commands: &mut Commands, race: &Race, library: &Library, finishes: 
                 body.spawn((SteeringWheel(i, rest), Transform::from_translation(model.steering.0).with_rotation(rest), Visibility::default()))
                     .with_children(|p| attach(p, Bone::Steering));
                 for p in &model.tails {
-                    body.spawn((Transform::from_translation(*p), super::glints::Glint { light: Vec3::new(1.0, 0.03, 0.015) * 34.0, radius: 0.09, kart: Some(i) }));
+                    let mut lamp = body.spawn((Transform::from_translation(*p), Visibility::default(), super::glints::Glint { light: Vec3::new(1.0, 0.03, 0.015) * 34.0, radius: 0.09, kart: Some(i) }));
+                    if race.daylight.night > 0.5 {
+                        lamp.insert(super::air::Halo::TAIL);
+                    }
                 }
                 // Two lamps for the player, one in the middle for each of the others
                 let middle = [model.lamps.iter().sum::<Vec3>() / model.lamps.len().max(1) as f32];

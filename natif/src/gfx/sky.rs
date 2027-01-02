@@ -141,7 +141,7 @@ pub fn hour(race: &Race, passages: &[(f32, f32)]) -> Daylight {
     // A misty morning has its sun low, just above the trees: gold through the haze, and long shadows
     let s = &race.world.weather.sky;
     if daylight.night < 0.5 && s.fog * (1.0 - s.rain) * (1.0 - s.storm) * (1.0 - s.snow) > 0.4 {
-        let hour = crate::game::daylight(23.0, 0.0, false);
+        let hour = crate::game::daylight(15.0, 0.0, false);
         daylight = Daylight { azimuth: daylight.azimuth, ..hour };
     }
     daylight
@@ -182,6 +182,17 @@ pub fn spawn(
         Transform::default().looking_to(-daylight.to_sun(), Vec3::Y),
         SunDisk::EARTH,
         VolumetricLight,
+        // It also sees the boughs of `dapple.rs`
+        bevy::camera::visibility::RenderLayers::from_layers(&[0, super::dapple::SUN_ONLY]),
+    ));
+    // The light of the sky, from the side away from the sun: it gives a shape to what is in the shade. Its shadows are
+    // those of small things on each other, read on the screen: eaves, sills, boughs, stones. See `lighting.wesl`
+    commands.spawn((
+        Level,
+        Skylight,
+        DirectionalLight { illuminance: 0.0, shadow_maps_enabled: false, contact_shadows_enabled: true, ..default() },
+        Transform::default(),
+        SunDisk::OFF,
     ));
     commands.spawn((
         Level,
@@ -206,6 +217,28 @@ pub fn spawn(
         FogVolume { density_factor: 0.0, scattering: 0.6, absorption: 0.05, ..default() },
         Transform::from_scale(Vec3::new(900.0, 60.0, 900.0)),
     ));
+}
+
+#[derive(Component)]
+pub struct Skylight;
+
+/// Part of the light of the shade that comes from one side, the rest coming from everywhere
+pub fn light_shade(race: Option<Res<Race>>, daylight: Res<Daylight>, ambient: Res<GlobalAmbientLight>, chase: Single<&super::camera::Chase>, mut sky: Single<(&mut DirectionalLight, &mut Transform), With<Skylight>>) {
+    let Some(race) = race else { return };
+    let w = &race.world.weather;
+    let covered = overcast(&w.sky);
+    let sun = daylight.to_sun();
+    // Away from the sun, a little aside, so that no wall of a street is left without it. Closed skies light from above
+    let away = Quat::from_rotation_y(0.62) * Vec3::new(-sun.x, 0.0, -sun.z).normalize_or(Vec3::X);
+    let height = lerp(0.86, 1.25, covered);
+    let from = away * height.cos() + Vec3::Y * height.sin();
+    let c = ambient.color.to_linear();
+    // (the sum of both must stay what the whole was: a face that looks at the sky gets more, the others less)
+    let blue = Vec3::new(0.80, 0.94, 1.14).lerp(Vec3::ONE, covered.max(w.snow_cover * 0.5));
+    let tint = Vec3::new(c.red, c.green, c.blue) * blue;
+    sky.0.color = Color::linear_rgb(tint.x, tint.y, tint.z);
+    sky.0.illuminance = ambient.brightness * std::f32::consts::PI * lerp(1.15, 0.95, covered) * (1.0 - 0.45 * w.sky.fog * (1.0 - covered)) * lerp(1.0, 0.8, daylight.night) * (1.0 - chase.tunnel);
+    *sky.1 = Transform::default().looking_to(-from, Vec3::Y);
 }
 
 /// Light that crosses the air for a given height of the sun, per colour (thin at noon, red at dusk)
@@ -299,7 +332,7 @@ pub fn follow_weather(
         let warm = colour * bounce * lux::RAW_SUNLIGHT * daylight.elevation.sin().max(0.05).powf(0.8) * (1.0 - overcast) * (1.0 - daylight.night) * 0.085 * look.fill;
         let veil = Vec3::new(0.80, 0.89, 1.0) * covered * lerp(5200.0, 7600.0, s.snow);
         // Bright mist lights the ground from every side, in gold
-        let sum = (warm + veil) * Vec3::ONE.lerp(Vec3::new(1.95, 1.74, 1.46), mist * (1.0 - overcast));
+        let sum = (warm + veil) * Vec3::ONE.lerp(Vec3::new(1.72, 1.62, 1.48), mist * (1.0 - overcast));
         let top = sum.max_element().max(1.0);
         ambient.brightness = top;
         ambient.color = Color::linear_rgb(sum.x / top, sum.y / top, sum.z / top);
@@ -322,8 +355,8 @@ pub fn follow_weather(
     let grey = grey * Vec3::ONE.lerp(Vec3::new(0.42, 0.62, 1.15), daylight.night);
     // The sun is still in it: mist shines far more than a closed sky
     let gilded = mist * (1.0 - overcast) * (1.0 - daylight.night);
-    let grey = grey * lerp(1.0, 9.0, gilded) * Vec3::ONE.lerp(Vec3::new(1.10, 0.98, 0.84), gilded);
-    let spread = Vec3::new(1.0, 0.64, 0.30) * 16_000.0 * gilded * height.powf(0.35);
+    let grey = grey * lerp(1.0, 7.0, gilded) * Vec3::ONE.lerp(Vec3::new(1.02, 0.98, 0.92), gilded);
+    let spread = Vec3::new(1.0, 0.70, 0.40) * 17_000.0 * gilded * height.powf(0.35);
     // A night sky is never closed: the moon and the stars show between the clouds
     let veiled = overcast.max(smoothstep(0.0, 0.85, mist) * 0.97) * lerp(1.0, 0.46, daylight.night);
     // Heavy snow clouds: slate decks with cold gaps, as in a storm
@@ -354,7 +387,7 @@ pub fn follow_weather(
     let fair = (1.0 - overcast) * (1.0 - mist) * (1.0 - daylight.night);
     *haze = Haze(
         veil.lerp(clear * 1.25, fair),
-        fair * 0.00034 + mist * 0.0070 * (1.0 - overcast) + overcast * (s.fog * lerp(0.0026, 0.00020, thunder) + s.rain * lerp(0.0014, 0.00014, thunder) + s.storm * 0.00006 + s.snow * (0.0022 + 0.0110 * s.storm)),
+        fair * 0.00034 + mist * 0.0098 * (1.0 - overcast) + overcast * (s.fog * lerp(0.0026, 0.00020, thunder) + s.rain * lerp(0.0014, 0.00014, thunder) + s.storm * 0.00006 + s.snow * (0.0022 + 0.0110 * s.storm)),
         (spread + Vec3::new(1.0, 0.74, 0.46).lerp(Vec3::new(0.62, 0.76, 1.0) * 0.55, w.snow_cover) * 3_200.0 * fair * height.powf(0.35)) / (lux::RAW_SUNLIGHT * through),
     );
     // Only a trace of it in the mist: over hundreds of metres this volume takes away more light than it gives
@@ -372,14 +405,21 @@ pub fn follow_weather(
     let c = ambient.color.to_linear();
     let green = under * (1.0 - daylight.night) * (1.0 - overcast) * (1.0 - w.snow_cover);
     ambient.color = Color::linear_rgb(c.red * lerp(1.0, 0.95, green), c.green, c.blue * lerp(1.0, 0.78, green));
-    fog.density_factor = thick + low + under * 0.0026 * (1.0 - 0.93 * w.snow_cover) * (1.0 - overcast) * (1.0 - s.snow * 0.6);
+    fog.density_factor = thick + low + under * 0.0018 * (1.0 - 0.93 * w.snow_cover) * (1.0 - overcast) * (1.0 - s.snow * 0.6);
     // Spots of sun keep their edges, though the leaves that draw them are high above the road
     // A wide sun drowns the shadow of a kart in the penumbra of the houses, and blurs the play of the leaves
     // The moon keeps a wide one: on a wet road its shadows would cut black holes in the reflections
     sun.0.soft_shadow_size = Some(lerp(lerp(9.0, 3.0, under), 30.0, daylight.night));
     ambient.brightness *= lerp(1.0, 0.84, green);
+    // The other half comes from one side: see `light_shade`
+    ambient.brightness *= 0.56;
     // Nothing of the bright mist comes into a tunnel
     ambient.brightness *= 1.0 - 0.55 * mist * chase.tunnel;
+    // Nor of the blue of the night: under a vault only the lanterns light the stones
+    let vaulted = daylight.night * chase.tunnel;
+    let c = ambient.color.to_linear();
+    ambient.color = Color::linear_rgb(lerp(c.red, 1.0, vaulted), lerp(c.green, 0.62, vaulted), lerp(c.blue, 0.32, vaulted));
+    ambient.brightness *= 1.0 - 0.45 * vaulted;
     fog.scattering_asymmetry = lerp(0.8, 0.42, under);
     // Milk-white in the open, gold under the leaves
     let tint = Vec3::new(6.6, 6.2, 5.2).lerp(Vec3::new(3.0, 3.0, 3.9), w.snow_cover);

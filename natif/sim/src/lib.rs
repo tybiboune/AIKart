@@ -10,6 +10,7 @@ pub mod noise;
 pub mod physics;
 pub mod profile;
 pub mod rng;
+pub mod scenery;
 pub mod terrain;
 pub mod track;
 pub mod vehicle;

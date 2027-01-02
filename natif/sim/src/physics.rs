@@ -393,7 +393,7 @@ impl Body {
         let gravity = GRAVITY * spec.gravity;
 
         // --- Grip of what is under the tyres ---
-        let slippery = (g.slip * spec.wet_slip + self.extra_slip).min(1.0);
+        let slippery = (g.slip * g.track.exposed(self.t) * spec.wet_slip + self.extra_slip).min(1.0);
         let on_shoulder = self.surface != Surface::Road;
         let grass = if on_shoulder { 1.0 - spec.off_road } else { 0.0 };
         let puddle = self.puddle;

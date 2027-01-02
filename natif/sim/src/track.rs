@@ -3,6 +3,7 @@ use super::crossing::{self, Crossing};
 use super::curve::{Curve, CurveKind, left_of};
 use super::noise::smoothstep;
 use super::rng::Rng;
+use super::scenery::Scenery;
 use glam::Vec3;
 use std::f32::consts::{PI, TAU};
 
@@ -16,6 +17,12 @@ pub const KERB_FRACTION: f32 = 26.0 / 512.0;
 /// Horizontal reach and depth of the grassy embankment under the shoulders
 pub const BANK_REACH: f32 = 7.0;
 pub const BANK_DROP: f32 = 4.6;
+/// Metres after the mouth of a tunnel where its road begins to dry, and where it is dry
+pub const DRY_FROM: (f32, f32) = (5.0, 30.0);
+/// Metres before the way out where the road is as outside again, and where it was still dry
+pub const DRY_UNTIL: (f32, f32) = (3.0, 20.0);
+/// Share of the slipperiness that stays in the heart of a tunnel
+pub const DAMP: f32 = 0.2;
 /// Width of the pavement along the streets of a village, and how far the land stays level with it
 pub const PAVEMENT: f32 = 2.2;
 pub const STREET_REACH: f32 = 34.0;
@@ -118,6 +125,8 @@ pub struct Track {
     /// Stretches lined with houses, where the land comes up to the road
     pub streets: Vec<Tunnel>,
     pub cliffs: Vec<Cliff>,
+    /// What the road goes through, one stretch after the other
+    pub scenery: Scenery,
     pub bridge: Vec<bool>,
     pub under_bridge: Vec<bool>,
     pub lower_y: Vec<f32>,
@@ -257,6 +266,7 @@ impl Track {
             tunnels: vec![],
             streets: vec![],
             cliffs: vec![],
+            scenery: Scenery::default(),
             bridge: vec![false; count],
             under_bridge: vec![false; count],
             lower_y: vec![f32::INFINITY; count],
@@ -272,6 +282,7 @@ impl Track {
             track.dig_tunnel(&mut Rng::phase(track.spec.seed, &format!("bridges{attempt}")));
             track.lay_street();
             track.cut_cliffs();
+            track.scenery = Scenery::lay(&track);
         }
         track.pour_puddles(&mut Rng::phase(track.spec.seed, "puddles"));
         Some(track)
@@ -362,6 +373,7 @@ impl Track {
             i += 1;
         }
         self.land = Some(land);
+        self.scenery = Scenery::lay(&self);
         self
     }
 
@@ -604,6 +616,24 @@ impl Track {
     }
     pub fn in_tunnel(&self, t: f32) -> bool {
         self.tunnels.iter().any(|s| wrap(t - s.start) <= s.len)
+    }
+    /// How dry the road is: 0 under the sky, 1 in the heart of a tunnel. The wheels carry rain and snow
+    /// through the mouth, then the road dries; before the way out the weather has blown in again.
+    pub fn dry(&self, t: f32) -> f32 {
+        self.tunnels
+            .iter()
+            .map(|s| (wrap(t - s.start), s.len))
+            .filter(|(into, len)| into <= len)
+            .map(|(into, len)| {
+                // A short tunnel dries sooner, or it would never be dry
+                let scale = (len * self.length / 70.0).min(1.0);
+                smoothstep(DRY_FROM.0 * scale, DRY_FROM.1 * scale, into * self.length) * smoothstep(DRY_UNTIL.0 * scale, DRY_UNTIL.1 * scale, (len - into) * self.length)
+            })
+            .fold(0.0, f32::max)
+    }
+    /// What is left of the slipperiness of the weather at a place
+    pub fn exposed(&self, t: f32) -> f32 {
+        1.0 - (1.0 - DAMP) * self.dry(t)
     }
     pub fn walled(&self, t: f32) -> bool {
         self.arena || self.in_tunnel(t) || self.on_bridge(t)

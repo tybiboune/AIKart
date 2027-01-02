@@ -140,6 +140,6 @@ pub fn update(climate: Res<WorldClimate>, woods: Option<Res<plants::Passages>>, 
     for (_, m) in materials.iter_mut() {
         // Gold through the leaves, pale over the snow
         let colour = Vec3::new(1.0, 0.86, 0.56).lerp(Vec3::new(0.50, 0.49, 0.46), climate.0.ground.y);
-        m.light = (colour * 6400.0 * power).extend(1.0);
+        m.light = (colour * 4700.0 * power).extend(1.0);
     }
 }

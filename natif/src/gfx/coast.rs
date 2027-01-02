@@ -357,6 +357,10 @@ pub fn spawn(commands: &mut Commands, race: &Race, clear: &[(Vec2, f32)], meshes
     commands.spawn((Level, root, wear(s), MeshMaterial3d(material.clone())));
     let tower = root * at(0.0, 1.95, JETTY + 4.5) * Transform::from_rotation(Quat::from_rotation_y(-side * PI / 2.0));
     commands.spawn((Level, tower, wear(lighthouse()), MeshMaterial3d(material.clone())));
+    if race.daylight.night > 0.5 {
+        let lamp = tower * at(0.0, 16.55, 0.0);
+        commands.spawn((Level, Transform::from_translation(lamp.translation), super::air::Halo { radius: 5.0, strength: 1.3, hue: Vec3::new(1.0, 0.80, 0.48) }));
+    }
 
     // Boats at their moorings, sheltered by the jetty
     let models: Vec<Mesh3d> = [(0x2f7fb8, 0xf2efe6, true), (0xc4372c, 0xf2efe6, true), (0xf2efe6, 0x2f7fb8, false), (0x2a8f8a, 0xf0c54a, true), (0xf2efe6, 0xc4372c, false), (0xe3b23c, 0x2b4f73, false)]

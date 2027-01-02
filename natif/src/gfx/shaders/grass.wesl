@@ -87,7 +87,7 @@ fn grow(origin: vec3<f32>, local: vec2<f32>, uv: vec2<f32>, random: vec4<f32>, t
     height *= 1.0 - settings.climate.ground.y * mix(1.0, 0.45, step(0.965, random.x) * tall);
     // Some stems carry a flower
     let bloom = blooming(textureSampleLevel(noise_map, noise_sampler, root / 83.0 + 0.19, 0.0), settings.climate.season);
-    let flower = step(1.0 - 0.22 * bloom.w * smoothstep(4.0, 16.0, distance + random.w * 6.0), fract(random.x * 17.31 + random.z * 5.7)) * (1.0 - settings.climate.ground.y) * step(0.66 + random.w * 0.28, growth.r);
+    let flower = step(1.0 - 0.34 * bloom.w * smoothstep(4.0, 16.0, distance + random.w * 6.0), fract(random.x * 17.31 + random.z * 5.7)) * (1.0 - settings.climate.ground.y) * step(0.66 + random.w * 0.28, growth.r);
     height *= 1.0 + 0.12 * flower;
     out.keep = height;
 
@@ -139,7 +139,7 @@ fn grow(origin: vec3<f32>, local: vec2<f32>, uv: vec2<f32>, random: vec4<f32>, t
     // The foot is dark where the grass is thick, not where a few blades stand in the gravel
     tint *= mix(mix(0.80, 0.44, smoothstep(0.35, 0.90, growth.r)), 1.18, t) * mix(0.80, 1.16, tuft.z);
     
-    tint = mix(tint, bloom.rgb * 0.72, flower * smoothstep(0.74, 0.82, t));
+    tint = mix(tint, bloom.rgb * 0.95, flower * smoothstep(0.74, 0.82, t));
     tint = mix(tint, vec3(0.75, 0.79, 0.85), settings.climate.ground.y * smoothstep(0.3, 0.9, t) * 0.85);
     out.tint = tint;
     return out;
@@ -199,6 +199,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.flags = pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE | pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
     pbr_input.diffuse_occlusion = vec3(mix(0.52, 1.0, smoothstep(0.0, 0.7, in.color.a)));
     pbr_input.specular_occlusion = smoothstep(0.1, 0.9, in.color.a);
+    pbr_input.material.emissive = vec4(in.color.rgb * 1300.0 * saturate(in.color.a) * settings.climate.sun.w * (1.0 - settings.climate.wind.w) * view.exposure, 0.0);
 @if(PREPASS_PIPELINE)
     return deferred_output(in, pbr_input);
 @else {

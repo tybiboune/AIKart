@@ -253,7 +253,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, finishes: &Finishes, meshes: 
             let tube = meshes.add(Shape::rounded_box(Vec3::new(5.2, 0.07, 0.16), 0.03).mesh());
             let glow = materials.add(StandardMaterial { base_color: Color::srgb(1.0, 0.85, 0.6), emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(46.0, 27.0, 11.0), ..default() });
             for x in [-8.0f32, 0.0, 8.0] {
-                commands.spawn((Level, at * Transform::from_xyz(x, 6.82, -0.25), Mesh3d(tube.clone()), MeshMaterial3d(glow.clone()), super::glints::Glint { light: Vec3::new(1.0, 0.50, 0.15) * 900.0, radius: 0.5, kart: None }, NotShadowCaster));
+                commands.spawn((Level, at * Transform::from_xyz(x, 6.82, -0.25), Mesh3d(tube.clone()), MeshMaterial3d(glow.clone()), super::glints::Glint { light: Vec3::new(1.0, 0.50, 0.15) * 900.0, radius: 0.5, kart: None }, super::air::Halo { radius: 3.2, strength: 1.1, hue: Vec3::new(1.0, 0.62, 0.28) }, NotShadowCaster));
                 let (from, to) = (at.transform_point(Vec3::new(x, 6.6, 0.2)), at.transform_point(Vec3::new(x, 1.0, -2.6)));
                 commands.spawn((Level, Transform::from_translation(from).looking_at(to, Vec3::Y), SpotLight { color: Color::srgb(1.0, 0.76, 0.48), intensity: 9_000.0, range: 18.0, radius: 0.3, outer_angle: 1.15, inner_angle: 0.5, shadow_maps_enabled: false, ..default() }));
             }

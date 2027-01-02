@@ -73,7 +73,7 @@ fn blooming(family: vec4<f32>, season: vec4<f32>) -> vec4<f32> {
     var hue = mix(vec3(0.66, 0.035, 0.015), vec3(0.80, 0.77, 0.66), smoothstep(0.42, 0.45, k));
     hue = mix(hue, vec3(0.82, 0.52, 0.03), smoothstep(0.49, 0.52, k));
     hue = mix(hue, vec3(0.30, 0.14, 0.62), smoothstep(0.56, 0.59, k));
-    let share = smoothstep(0.38, 0.60, family.x) * (1.0 - season.x * 0.85);
+    let share = smoothstep(0.33, 0.52, family.x) * (1.0 - season.x * 0.85);
     return vec4(hue, share);
 }
 

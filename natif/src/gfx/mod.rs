@@ -9,6 +9,7 @@ pub mod willow;
 pub mod greens;
 pub mod lake;
 pub mod country;
+mod dapple;
 pub mod feet;
 pub mod fx;
 pub mod kart;
@@ -28,6 +29,7 @@ pub mod props;
 pub mod road;
 pub mod shafts;
 pub mod shape;
+pub mod air;
 pub mod glints;
 pub mod gorge;
 pub mod rock;
@@ -216,7 +218,15 @@ impl Plugin for GraphicsPlugin {
             std::path::Path::new("bevy_anti_alias/taa/taa.wesl"),
             include_bytes!("shaders/smoothing.wesl").as_slice(),
         );
+        // In the same way, its lighting and its sky: they learn that the second light is that of the sky
+        for (path, bytes) in [
+            ("bevy_pbr/render/pbr_functions.wesl", include_bytes!("shaders/lighting.wesl").as_slice()),
+            ("bevy_pbr/atmosphere/functions.wesl", include_bytes!("shaders/atmosphere.wesl").as_slice()),
+        ] {
+            app.world().resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>().insert_asset(path.into(), std::path::Path::new(path), bytes);
+        }
         bevy::asset::embedded_asset!(app, "shaders/ground.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/air.wesl");
         bevy::asset::embedded_asset!(app, "shaders/aura.wesl");
         bevy::asset::embedded_asset!(app, "shaders/building.wesl");
         bevy::asset::embedded_asset!(app, "shaders/car.wesl");
@@ -276,12 +286,12 @@ impl Plugin for GraphicsPlugin {
                 MaterialPlugin::<WaterMaterial>::default(),
                 MaterialPlugin::<fx::ParticleMaterial>::default(),
                 MaterialPlugin::<fx::RainMaterial>::default(),
-                (MaterialPlugin::<shafts::ShaftMaterial>::default(), MaterialPlugin::<gorge::FallMaterial>::default()),
+                (MaterialPlugin::<shafts::ShaftMaterial>::default(), MaterialPlugin::<gorge::FallMaterial>::default(), MaterialPlugin::<air::AirMaterial>::default()),
                 MaterialPlugin::<FoliageMaterial>::default(),
                 MaterialPlugin::<sky::CloudMaterial>::default(),
             ))
             .add_systems(Update, sky::clear_sky.run_if(|s: Res<crate::capture::Script>| s.off.iter().any(|o| o == "clouds")))
-            .add_systems(Update, (spare_reflections, lens::update.after(camera::chase), lens::develop.after(camera::chase), glints::update.after(camera::chase), shafts::update.after(sky::follow_weather), (season::fly, season::flutter).after(camera::chase), sky::sort_shadows, camera::keep_sky_light.after(sky::follow_weather), land::veil_summits.after(sky::follow_weather)))
+            .add_systems(Update, (spare_reflections, lens::update.after(camera::chase), lens::develop.after(camera::chase), glints::update.after(camera::chase), (shafts::update, air::update, sky::light_shade).after(sky::follow_weather), air::halos, (season::fly, season::flutter).after(camera::chase), sky::sort_shadows, camera::keep_sky_light.after(sky::follow_weather), land::veil_summits.after(sky::follow_weather)))
             .add_systems(Startup, (prepare, camera::spawn, fx::setup).chain())
             .add_systems(
                 Update,
@@ -434,7 +444,7 @@ fn build_level(
     mut roads: ResMut<Assets<RoadMaterial>>,
     mut clouds: ResMut<Assets<sky::CloudMaterial>>,
     (mut grass, mut foliage, mut water): (ResMut<Assets<GrassMaterial>>, ResMut<Assets<FoliageMaterial>>, ResMut<Assets<WaterMaterial>>),
-    (script, mut buildings, mut beams, mut falls): (Res<crate::capture::Script>, ResMut<Assets<BuildingMaterial>>, ResMut<Assets<shafts::ShaftMaterial>>, ResMut<Assets<gorge::FallMaterial>>),
+    (script, mut buildings, mut beams, mut falls, mut airs): (Res<crate::capture::Script>, ResMut<Assets<BuildingMaterial>>, ResMut<Assets<shafts::ShaftMaterial>>, ResMut<Assets<gorge::FallMaterial>>, ResMut<Assets<air::AirMaterial>>),
 ) {
     if *built == race.id {
         return;
@@ -512,6 +522,12 @@ fn build_level(
     if on("shafts") {
         let gaps = site.gorge.as_ref().map_or(vec![], |(g, _)| g.beams());
         shafts::spawn(&mut commands, &race, &library, &woods, &gaps, sky::hour(race, &woods).to_sun(), &mut meshes, &mut beams);
+    }
+    if on("dapple") {
+        dapple::spawn(&mut commands, &race, sky::hour(race, &woods).to_sun(), &mut meshes, &mut standard);
+    }
+    if on("mist") {
+        air::mist(&mut commands, &race, &library, sky::hour(race, &woods).to_sun(), &mut meshes, &mut airs);
     }
     commands.insert_resource(Fresh);
     info!("level built in {:.2} s", start.elapsed().as_secs_f32());
