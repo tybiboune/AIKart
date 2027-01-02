@@ -96,7 +96,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Rounded corners and edges eaten by the traffic; the tone fades with age
         let gnawed = (fine.y - 0.5) * 0.42 + (grain.x - 0.5) * 0.16;
         let d = length(max(local + 0.35, vec2(0.0))) + min(max(local.x, local.y) + 0.35, 0.0) - 0.35 + gnawed;
-        let age = 0.90 + 0.07 * hash21(patch_cell + 1.7);
+        // Some are recent and dark, others have turned paler than the road
+        let age = mix(0.72, 1.16, hash21(patch_cell + 1.7));
         color = mix(color, color * age, smoothstep(0.10, -0.10, d));
         color *= 1.0 - smoothstep(0.05, 0.01, abs(d)) * 0.20 * smoothstep(0.35, 0.6, grain.y);
     }
@@ -120,7 +121,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let lane = across - line_at;
     let tracks = exp(-pow((abs(lane) - 0.86) / 0.3, 2.0)) * 0.55 + exp(-pow(lane / 1.7, 2.0)) * 0.45;
     let rubber = tracks * (0.5 + abs(bend) * 0.7) * (0.75 + fine.z * 0.5);
-    color = mix(color, vec3(0.034, 0.031, 0.028), clamp(rubber * 0.66, 0.0, 0.78));
+    color = mix(color, vec3(0.034, 0.031, 0.028), clamp(rubber * 0.84, 0.0, 0.82));
     // Years of wheels have combed the surface: long pale and dark threads that run with the road
     let thread = textureSample(noise_map, noise_sampler, vec2(across * 0.92, along * 0.021));
     let strand = textureSample(noise_map, noise_sampler, vec2(across * 0.27 + 0.4, along * 0.008));
@@ -265,10 +266,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         depth += (grain.z - 0.5) * 0.30 - (relief - 0.5) * 0.30;
         // The kerbs show in pieces between the patches of snow
         // The snow creeps over both of their edges, and no patch keeps the square outline of a block
-        let creep = smoothstep(kerb * 0.45, 0.0, edge) * 0.5 + smoothstep(kerb * 0.62, kerb, edge) * 0.45;
-        let patch_ = 0.37 + (fine.y - 0.5) * 1.3 + (grain.x - 0.5) * 1.1 + (streak.w - 0.5) * 0.7 + creep - (grain.z - 0.5) * 0.5;
+        let creep = smoothstep(kerb * 0.50, 0.0, edge) * 0.62 + smoothstep(kerb * 0.58, kerb, edge) * 0.55;
+        // Whole lengths are swept by the wheels, others stay buried: long soft shapes, never scraps
+        let swept = textureSample(noise_map, noise_sampler, vec2(along / 64.0, 0.63 + sign(across) * 0.17)).x;
+        let patch_ = 0.34 + (swept - 0.5) * 2.1 + (fine.y - 0.5) * 0.55 + (grain.x - 0.5) * 0.22 + creep;
         depth = mix(depth, patch_, on_kerb);
-        let held = smoothstep(0.34, 0.54, depth * (0.25 + 0.75 * snow_level) + (snow_level - 1.0) * 0.2);
+        let lies = depth * (0.25 + 0.75 * snow_level) + (snow_level - 1.0) * 0.2;
+        // On the kerb the snow thins out to a dust that lets the red through
+        let held = mix(smoothstep(0.34, 0.54, lies), max(smoothstep(0.22, 0.62, lies), 0.16 * snow_level * grain.y), on_kerb);
 
         let packed = textureSample(albedo_maps, albedo_sampler, p.xz * 0.34, 13u);
         let packed_s = textureSample(surface_maps, albedo_sampler, p.xz * 0.34, 13u);

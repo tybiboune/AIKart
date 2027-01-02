@@ -3,10 +3,10 @@
 use super::land::ground_material;
 use super::materials::*;
 use super::nursery::{melt, Kit, Nursery};
-use super::shape::{Shape, Vertex};
+use super::shape::{Shape, Turning, Vertex};
 use super::feet::{bed, dress, perch, skirt, verge, Perch, Soil};
 use super::grove::{fern, flowing, limb, root, stub, trunk, wind, Canopy, Crown, Habit, Pad};
-use super::textures::{bouquet, clamp_sampler, flower_cell, foliage_cell, Layer, BEECH, BIRCH, FIR, FIR_WHITE, OAK, PINE};
+use super::textures::{bouquet, clamp_sampler, fir_bough, flower_cell, foliage_cell, whole_fir, Layer, BEECH, BIRCH, OAK, PINE, TWIG};
 use super::Library;
 use crate::game::{Level, Race};
 use aikart_sim::noise::{fbm, smoothstep};
@@ -91,10 +91,43 @@ fn facing(out: &mut Shape, middle: Vec3, size: f32, uv: Rect, upright: bool, lig
     let ids = corners.map(|(d, u, v, free, right)| {
         let (n, shade) = light(middle + d);
         let id = out.vertex(middle + d, n, Vec2::new(u, v), Vec4::new(free, shade, phase, 1.0));
-        out.turning(id, middle, size, right, upright);
+        out.turning(id, middle, size, right, if upright { Turning::Upright } else { Turning::Leaning });
         id
     });
     out.quad(ids[0], ids[1], ids[2], ids[3]);
+}
+
+/// A bough of a fir from the trunk to its tip, painted from the side on one card; `load`: which of the four
+fn bough(out: &mut Shape, root: Vec3, way: Vec3, len: f32, load: usize, shade: f32, rng: &mut Rng) {
+    let (uv, phase) = (fir_bough(load), rng.f());
+    // It sags under its weight: the shader knows by how much from the phase
+    let (fall, drop) = (0.05 + 0.5 * phase).sin_cos();
+    let (along, up) = ((way * drop - Vec3::Y * fall) * len * 0.5, (Vec3::Y * drop + way * fall) * len * 0.25);
+    let middle = root + along;
+    let n = (way * 0.45 + Vec3::Y * 0.9).normalize();
+    let ids = [(-along - up, uv.min.x, uv.max.y, 0.25, false), (along - up, uv.max.x, uv.max.y, 0.25, true), (along + up, uv.max.x, uv.min.y, 0.75, true), (up - along, uv.min.x, uv.min.y, 0.75, false)].map(|(d, u, v, free, tip)| {
+        // Deep near the trunk, in the light at the tip
+        let id = out.vertex(middle + d, n, Vec2::new(u, v), Vec4::new(free, shade * if tip { 1.0 } else { 0.35 }, phase, 1.0));
+        out.turning(id, middle, len, tip, Turning::Bough);
+        id
+    });
+    out.quad(ids[0], ids[1], ids[2], ids[3]);
+}
+/// A whole fir on one card that turns to the eye, or on two that cross for the far tiles
+fn painted_fir(out: &mut Shape, foot: Vec3, height: f32, uv: Rect, turns: bool, turn: f32, phase: f32) {
+    let middle = foot + Vec3::Y * height * 0.5;
+    for k in 0..if turns { 1 } else { 2 } {
+        let side = Quat::from_rotation_y(turn + k as f32 * PI / 2.0) * Vec3::X * height * 0.25;
+        let up = Vec3::Y * height * 0.5;
+        let ids = [(-side - up, uv.min.x, uv.max.y, 0.25, false), (side - up, uv.max.x, uv.max.y, 0.25, true), (side + up, uv.max.x, uv.min.y, 0.75, true), (up - side, uv.min.x, uv.min.y, 0.75, false)].map(|(d, u, v, free, right)| {
+            let id = out.vertex(middle + d, (d.with_y(0.0).normalize_or_zero() * 0.5 + Vec3::Y * 0.8).normalize(), Vec2::new(u, v), Vec4::new(free, if free > 0.5 { 0.9 } else { 0.55 }, phase, 1.0));
+            if turns {
+                out.turning(id, middle, height, right, Turning::Tree);
+            }
+            id
+        });
+        out.quad(ids[0], ids[1], ids[2], ids[3]);
+    }
 }
 
 /// How a spray takes the light within its cushion and its crown
@@ -241,7 +274,24 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
                 if thin && k % 2 == 1 {
                     continue;
                 }
+                // Here and there a hole, through which the sky shows
+                let edge = smoothstep(0.55, 0.95, pad.at.distance(centre) / radius);
+                if !distant && own.chance(0.10) {
+                    continue;
+                }
                 cushion(&mut leaves, pad, if beech { 0.40 } else { 0.50 }, each, cards, scale, &cells, (centre, radius), &mut own);
+                // Loose twigs run ahead of the leaves: the outline of a crown is never the edge of a cushion
+                if !beech && !bare && detail < 2 {
+                    for _ in 0..[3, 2][detail] {
+                        if !own.chance(edge) {
+                            continue;
+                        }
+                        let way = ((pad.at - centre).normalize_or(Vec3::Y) + Vec3::new(own.centered(), own.centered() * 0.7 + 0.25, own.centered()) * 0.9).normalize_or(Vec3::Y);
+                        let size = pad.wide * own.range(1.05, 1.45);
+                        let middle = pad.at + way * (pad.wide * 0.55 + size * 0.36);
+                        facing(&mut leaves, middle, size, bouquet(&TWIG, &mut own), false, &|p| ((p - centre).normalize_or(Vec3::Y), 0.92), &mut own);
+                    }
+                }
             }
             Grown { wood, leaves, dead, height }
         }
@@ -316,91 +366,45 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
             let r = height * if bare { 0.020 } else { 0.023 };
             let roots: Vec<f32> = (0..6).map(|k| (k as f32 + rng.f() * 0.7) / 6.0 * TAU).collect();
             // Pushed aside when it was young, it found the vertical again: the foot bends, the top is straight
-            let side = Vec3::new(rng.centered(), 0.0, rng.centered()).normalize_or(Vec3::X) * height * if bare { rng.range(0.01, 0.045) } else { rng.range(0.03, 0.085) };
+            let side = Vec3::new(rng.centered(), 0.0, rng.centered()).normalize_or(Vec3::X) * height * rng.range(0.004, 0.014);
             let swing = Vec3::new(-side.z, 0.0, side.x) * 0.5;
             let stem = |f: f32| side * (f * PI * 0.85).sin() + swing * (f * TAU * 0.8).sin() * f + Vec3::Y * height * 0.97 * f;
-            trunk(&mut wood, &(0..=8).map(|k| stem(k as f32 / 8.0 * 0.90)).collect::<Vec<_>>(), r, r * 0.10, 1.2, &roots, [11, 6, 4][detail], seed as i32);
+            let model = [0, 2, 1, 0, 2, 1, 0][seed as usize / 17 % 7];
+            // How much of its picture each tree fills, and how far its lowest boughs reach
+            let (fills, wide) = [(1.03 / 0.90, 0.27), (1.03 / 0.98, 0.20), (0.86 / 0.53, 0.36)][model];
+            if detail > 0 {
+                // From here on a picture of the whole tree, and the foot of its trunk
+                limb(&mut wood, &[stem(0.0) - Vec3::Y * 0.3, stem(0.04), stem(0.08)], r, r * 0.8, 4, (0.0, 0.3), 0.0);
+                painted_fir(&mut leaves, Vec3::Y * -height * 0.01, height * fills, whole_fir(model, seed % 2 == 0), !distant, rng.f() * TAU, rng.f());
+                return Grown { wood, leaves, dead: Shape::default(), height };
+            }
+            trunk(&mut wood, &(0..=8).map(|k| stem(k as f32 / 8.0 * 0.94)).collect::<Vec<_>>(), r, r * 0.10, 1.2, &roots, 11, seed as i32);
+            // The picture of the whole tree is its heart, real boughs come out of it on every side
+            painted_fir(&mut leaves, Vec3::Y * -height * 0.01, height * fills, whole_fir(model, seed % 2 == 0), true, 0.0, rng.f());
             let mut close = Rng::new(seed + 7);
-            if detail == 0 && !bare {
+            if !bare {
                 for a in &roots {
                     root(&mut wood, *a, r, &mut close);
                 }
             }
             // One side has less light than the other
-            let (poor, loss) = (rng.f() * TAU, rng.range(0.1, 0.36));
-            // Broad tiers with dark gaps between them, where the trunk shows
-            let whorls = if bare { [11, 10, 9] } else { [17, 14, 11] }[detail] - if thin { 3 } else { 0 };
+            let (poor, loss) = (rng.f() * TAU, rng.range(0.05, 0.34));
+            // Tiers of great boughs with dark gaps between them, where the trunk shows; no two trees are built alike
+            let whorls = rng.range(8.0, 10.5) as usize;
             for w in 0..whorls {
-                let f = ((w as f32 + rng.centered() * 0.45) / whorls as f32).max(0.0);
-                let y = height * (0.10 + 0.87 * f.powf(0.94));
-                let reach = height * if bare && !distant { 0.285 } else if bare { 0.30 } else { 0.275 } * (1.0 - f).powf(if bare { 1.08 } else { 0.92 }) + if distant { 0.42 } else { 0.24 };
-                let count = ([8, 7, 5, 4][detail + thin as usize] as f32 * (1.0 - f * 0.42)) as usize;
+                let f = ((w as f32 + rng.centered() * 0.35) / whorls as f32).max(0.0);
+                let y = height * (0.17 + 0.72 * f.powf(0.92));
+                let reach = height * wide * (1.0 - f).powf(0.95) + 0.30;
+                let count = (6.5 * (1.0 - f * 0.35)) as usize;
                 let turn = rng.f() * TAU;
                 for k in 0..count {
-                    let a = turn + k as f32 / count as f32 * TAU + rng.centered() * 0.45;
+                    let a = turn + k as f32 / count as f32 * TAU + rng.centered() * 0.5;
                     // No two boughs of a tier have the same length, and some are missing
-                    let whole = if f < 0.85 && rng.chance(0.10) { 0.45 } else { 1.0 };
-                    let len = reach * rng.range(0.66, 1.22) * (1.0 - loss * (0.5 + 0.5 * (a - poor).cos())) * whole;
-                    // They sag under their weight and lift their points; the young ones at the top still climb
-                    let fall = if bare { -0.50 } else { -0.36 } + f * 0.80 + rng.centered() * 0.16;
-                    let out = Vec3::new(a.cos(), 0.0, a.sin());
-                    let across = Vec3::new(-a.sin(), 0.0, a.cos());
-                    let dir = (out + Vec3::Y * fall).normalize();
-                    // Born a little behind the trunk, so that the tiers hide it from every side
-                    let from = stem(y / (height * 0.97)) - out * len * 0.12;
-                    let lift = len * if bare { 0.10 } else { 0.16 };
-                    let spine = |g: f32| from + dir * len * g + Vec3::Y * (len * 0.16 * (g * PI).sin() * 0.5 + lift * g * g * g);
-                    let (shade, phase) = (0.34 + f * 0.34, rng.f());
-                    let droop = rng.range(0.55, 0.95) * (1.0 - f * 0.45);
-                    let half = len * if bare { 0.50 } else { 0.44 } * if thin { 1.25 } else { 1.0 };
-                    if !distant {
-                        // Tufts along the bough, the largest near the trunk, and two beside it that give the tier its body
-                        let cells: &[(u8, u8)] = if bare { &FIR_WHITE } else { &FIR };
-                        let mut own = Rng::new(seed * 53 + (w * 16 + k) as u32);
-                        let along = if bare { [3, 2, 2] } else { [4, 3, 2] }[detail];
-                        let beside = if len > 1.1 && !(bare && k % 2 == 0) { [2, 1, 0][detail] } else { 0 };
-                        for i in 0..along + beside {
-                            let (g, off, part) = if i < along {
-                                let g = (i as f32 + 0.5 + own.centered() * 0.5) / along as f32;
-                                (0.16 + 0.84 * g, own.centered() * 0.16, if bare { 0.98 - 0.36 * g } else { 0.74 - 0.30 * g })
-                            } else {
-                                (own.range(0.42, 0.66), if (i - along) % 2 == 0 { 0.30 } else { -0.30 }, 0.46)
-                            };
-                            let size = (len * part * [1.0, 1.22, 1.6][detail] * own.range(0.85, 1.15)).max(if bare { 0.85 } else { 0.55 });
-                            // The palms hang from the bough
-                            let middle = spine(g) + across * off * len - Vec3::Y * size * (0.06 + 0.10 * droop + off.abs() * 0.5);
-                            let n = (out * (0.4 + 0.6 * g) + across * off * 2.0 + Vec3::Y * 0.55).normalize();
-                            let bright = (shade * 0.75 + g * if bare { 0.75 } else { 0.55 } - off.abs() * 0.3).clamp(0.0, 1.0);
-                            facing(&mut leaves, middle, size, bouquet(cells, &mut own), true, &|p| ((n + (p - middle) / size * 0.9).normalize_or(Vec3::Y), bright), &mut own);
-                        }
-                    }
-                    let uv = bouquet(if bare { &FIR_WHITE } else { &FIR }, &mut rng);
-                    // A branch is a folded card: its two halves hang on each side like a roof
-                    let steps: &[f32] = if thin { &[0.0, 1.0] } else { &[0.0, 0.55, 1.0] };
-                    let card = |leaves: &mut Shape, at: &dyn Fn(f32) -> Vec3, across: Vec3, half: f32, droop: f32, shade: f32| {
-                        let mut ids = vec![];
-                        for &g in steps {
-                            for side in [-1.0f32, 0.0, 1.0] {
-                                let q = at(g) + across * side * half * (1.0 - g * 0.15) - Vec3::Y * side.abs() * half * droop;
-                                let n = (out + Vec3::Y * 0.75 + across * side * 0.6).normalize();
-                                let uv = Vec2::new(uv.min.x + (side * 0.5 + 0.5) * uv.width(), uv.max.y - g * uv.height());
-                                let free = 0.25 + 0.75 * g;
-                                ids.push(leaves.vertex(q, n, uv, Vec4::new(free * 0.7, shade + g * 0.45, phase, 1.0)));
-                            }
-                        }
-                        for j in 0..ids.len() / 3 - 1 {
-                            for i in 0..2 {
-                                let q = j * 3 + i;
-                                leaves.quad(ids[q], ids[q + 1], ids[q + 4], ids[q + 3]);
-                            }
-                        }
-                    };
-                    if distant {
-                        card(&mut leaves, &spine, across, half, droop, shade);
-                    }
-                    if detail == 0 && f < 0.72 {
-                        limb(&mut wood, &[stem(y / (height * 0.97)), spine(0.4) - Vec3::Y * 0.03, spine(0.72) - Vec3::Y * 0.03], r * 0.24 * (1.0 - f * 0.5), r * 0.06, 4, (0.0, 0.3), 0.0);
-                    }
+                    let whole = if f < 0.8 && rng.chance(0.12) { 0.5 } else { 1.0 };
+                    let len = reach * rng.range(0.80, 1.20) * (1.0 - loss * (0.5 + 0.5 * (a - poor).cos())) * whole;
+                    let way = Vec3::new(a.cos(), 0.0, a.sin());
+                    let root = stem((y + rng.centered() * height * 0.03) / (height * 0.97)) - way * len * 0.06 - Vec3::Y * len * 0.05;
+                    bough(&mut leaves, root, way, len * 1.08, [0, 1, 0, 3, 1, 3, 1][rng.below(7) as usize], rng.range(0.62, 0.84) + f * 0.16, &mut rng);
                 }
             }
             Grown { wood, leaves, dead: Shape::default(), height }
@@ -844,7 +848,7 @@ pub fn plan(race: &Race, site: &super::site::Site, sight: &super::sight::Sight) 
             _ => 0..0,
         };
         if !share.is_empty() {
-            placed.extend(giants.iter().enumerate().filter(|(i, _)| share.contains(&(i % 3))).map(|(_, p)| {
+            placed.extend(giants.iter().enumerate().filter(|(i, _)| share.contains(&(i % 3))).filter_map(|(_, p)| {
                 let mut at = p.at;
                 if species == Species::Fir {
                     let (t, lateral) = track.locate(at.translation.x, at.translation.z);
@@ -853,9 +857,13 @@ pub fn plan(race: &Race, site: &super::site::Site, sight: &super::sight::Sight) 
                         let f = track.frame(t);
                         let q = f.pos + f.left * lateral.signum() * room;
                         at.translation = Vec3::new(q.x, terrain.ground(track, q.x, q.z) - 0.06, q.z);
+                        // Moved away from the road, it may now stand in front of a billboard
+                        if site.clear.iter().any(|c| c.0.distance(at.translation.xz()) < c.1) {
+                            return None;
+                        }
                     }
                 }
-                Placed { at }
+                Some(Placed { at })
             }));
         }
         let (reach, shade) = match species {
@@ -1055,8 +1063,10 @@ pub fn spawn(
     let warm_country = track.land.is_some() || country == super::season::Country::Provence;
 
     let base = StandardMaterial { double_sided: true, cull_mode: None, alpha_mode: AlphaMode::Mask(0.5), ..default() };
-    let leaf = |tint: Vec3, needles: bool, south: bool, foliage: &mut Assets<FoliageMaterial>| {
-        let (color, surface) = if winter {
+    let leaf = |tint: Vec3, needles: bool, south: bool, fir: bool, foliage: &mut Assets<FoliageMaterial>| {
+        let (color, surface) = if fir {
+            if winter { (&library.white_firs, &library.white_firs_surface) } else { (&library.firs, &library.firs_surface) }
+        } else if winter {
             (&library.frosted, &library.frosted_surface)
         } else if south {
             (&library.south, &library.south_surface)
@@ -1072,7 +1082,7 @@ pub fn spawn(
             extension: Foliage {
                 color: color.clone(),
                 surface: surface.clone(),
-                settings: FoliageSettings { climate: default(), tint: tint.extend(if winter { -1.0 } else if needles { 0.25 } else { 0.0 }) },
+                settings: FoliageSettings { climate: default(), tint: tint.extend(if winter && fir { -2.0 } else if winter { -1.0 } else if needles { 0.25 } else { 0.0 }) },
                 mossy: library.mossy.clone(),
             },
         })
@@ -1108,7 +1118,7 @@ pub fn spawn(
     // Ferns at the foot of the trees along the road
     let mut nursery = Nursery::new(96.0);
     let mut settled: Vec<(Transform, usize)> = vec![];
-    let fronds = leaf(Vec3::new(0.95, 1.0, 0.9), false, false, foliage);
+    let fronds = leaf(Vec3::new(0.95, 1.0, 0.9), false, false, false, foliage);
     let tufts: Vec<usize> = (0..4)
         .map(|k| {
             let tuft = meshes.add(fern(300 + k, foliage_cell(Vec2::new(2.0, 0.0))).textured());
@@ -1343,18 +1353,18 @@ pub fn spawn(
         let bark_tint = if winter { bark_tint * if species == Species::Fir { Vec3::new(0.95, 1.02, 1.16) } else { Vec3::new(0.58, 0.62, 0.72) } } else { bark_tint };
         // In autumn no two trees have the same colour: gold, orange, red, and some still green
         let shades: &[Vec3] = if country == super::season::Country::Autumn && matches!(species, Species::Oak | Species::Birch | Species::Bush) {
-            &[Vec3::new(1.55, 1.75, 1.10), Vec3::new(1.45, 1.30, 0.90), Vec3::new(1.35, 2.10, 1.0), Vec3::new(1.60, 1.10, 1.0)]
+            &[Vec3::new(1.34, 1.60, 1.42), Vec3::new(1.26, 1.22, 1.22), Vec3::new(1.16, 1.88, 1.30), Vec3::new(1.36, 1.02, 1.18)]
         } else {
             &[Vec3::ONE]
         };
         let coats: Vec<_> = shades
             .iter()
-            .map(|s| leaf(leaf_tint * *s, matches!(species, Species::Pine | Species::Cypress), warm_country && matches!(species, Species::Cypress | Species::Oleander | Species::Bush), foliage))
+            .map(|s| leaf(leaf_tint * *s, matches!(species, Species::Pine | Species::Cypress | Species::Fir), warm_country && matches!(species, Species::Cypress | Species::Oleander | Species::Bush), species == Species::Fir, foliage))
             .collect();
         let plain = wood(bark_tint, species, false, foliage);
         let smooth = wood(bark_tint * Vec3::new(0.66, 0.68, 0.56), species, true, foliage);
         let low = matches!(species, Species::Bush | Species::Oleander);
-        let far = if low { [20.0, 60.0, 240.0] } else { [31.0, 96.0, 4000.0] };
+        let far = if low { [20.0, 60.0, 240.0] } else if species == Species::Fir { [26.0, 96.0, 4000.0] } else { [31.0, 96.0, 4000.0] };
         let mut crowns = vec![];
         // Those seen most have more shapes
         let sorts = if matches!(species, Species::Fir | Species::Oak | Species::Birch) { 7 } else { 4 };

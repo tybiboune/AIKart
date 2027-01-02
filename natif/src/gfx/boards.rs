@@ -65,7 +65,7 @@ pub fn plan(track: &Track, terrain: &Terrain, site: &mut Site) {
     }
     for b in &site.billboards {
         // Neither trees through it nor in front of it
-        for (x, z, r) in [(-3.0, 0.0, 3.0), (3.0, 0.0, 3.0), (0.0, 6.0, 5.0), (0.0, 14.0, 5.0), (0.0, 23.0, 4.0)] {
+        for (x, z, r) in [(-3.0, 0.0, 4.4), (3.0, 0.0, 4.4), (0.0, 6.0, 8.0), (0.0, 14.0, 8.0), (0.0, 23.0, 6.5), (-6.0, 28.0, 6.0), (6.0, 28.0, 6.0), (0.0, 33.0, 6.0)] {
             site.clear.push((b.transform_point(Vec3::new(x, 0.0, z)).xz(), r));
         }
     }

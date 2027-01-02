@@ -185,10 +185,11 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let l = length(q) * (1.0 + 0.07 * sin(a * 2.0 + t.y * 50.0) + 0.05 * sin(a * 3.0 + t.y * 90.0));
         let water = smoothstep(0.25, 1.0, t.z);
         if t.z < 1.0 {
-            // A flake: its star first, then grains of ice in their own water
-            let star = crystal((p - head) / r, t.y);
-            let fluff = smoothstep(1.0, 0.15, length((p - head) / r) + (hash21(floor((p - head) / r * 9.0)) - 0.5) * 0.35);
-            ice = max(ice, max(star * 0.95, fluff * 0.42) * (1.0 - t.z * t.z));
+            // A flake is a clump of crystals with a ragged outline: its star is only guessed at its heart
+            let at = (p - head) / r;
+            let ragged = (crust(at * 3.1 + t.y * 71.0) - 0.5) * 0.85 + (crust(at * 7.3 + t.y * 37.0) - 0.5) * 0.40;
+            let fluff = smoothstep(0.95, 0.20, length(at) + ragged);
+            ice = max(ice, fluff * (0.50 + 0.16 * crystal(at, t.y)) * (1.0 - t.z * t.z));
         }
         if l < 1.0 && water > 0.0 { cap = vec4(q, smoothstep(1.0, 0.68, l) * water, r); }
     }

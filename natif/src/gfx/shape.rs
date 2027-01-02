@@ -15,6 +15,19 @@ pub struct Vertex {
     pub card: Vec2,
 }
 
+/// How a picture turns to the eye
+#[derive(Clone, Copy, PartialEq)]
+pub enum Turning {
+    /// Its top leans away from the trunk
+    Leaning,
+    /// Its top stays above
+    Upright,
+    /// Twice as wide as high, from the trunk to the tip of a bough
+    Bough,
+    /// A whole tree, half as wide as high, that stays plumb
+    Tree,
+}
+
 #[derive(Default, Clone)]
 pub struct Shape {
     pub vertices: Vec<Vertex>,
@@ -47,15 +60,15 @@ impl Shape {
         }
     }
     /// The corner of a square picture that the shader turns to the eye around `middle`; for the sun it stays as it is.
-    /// `right`: on that side of the picture; `upright`: its top stays above, it does not lean away from the trunk
-    pub fn turning(&mut self, corner: u32, middle: Vec3, size: f32, right: bool, upright: bool) {
+    /// `right`: on that side of the picture
+    pub fn turning(&mut self, corner: u32, middle: Vec3, size: f32, right: bool, kind: Turning) {
         let v = &mut self.vertices[corner as usize];
         let d = (middle - v.pos).normalize_or(Vec3::Y);
         let d = d / (d.x.abs() + d.y.abs() + d.z.abs());
         let flat = if d.y >= 0.0 { d.xz() } else { (1.0 - d.zx().abs()) * Vec2::new(1f32.copysign(d.x), 1f32.copysign(d.z)) };
         // Two numbers of 12 bits fit exactly in one
         let n = ((flat * 0.5 + 0.5) * 4095.0).round();
-        v.card = Vec2::new(n.x + n.y * 4096.0, (size + if upright { 32.0 } else { 0.0 }) * if right { 1.0 } else { -1.0 });
+        v.card = Vec2::new(n.x + n.y * 4096.0, (size + kind as u32 as f32 * 32.0) * if right { 1.0 } else { -1.0 });
     }
     pub fn triangle(&mut self, a: u32, b: u32, c: u32) {
         self.indices.extend([a, b, c]);

@@ -731,6 +731,11 @@ pub struct TextureSet {
     /// Bare crooked boughs, the last four under moss and lichen
     pub dead_wood: Image,
     pub dead_wood_surface: Image,
+    /// Whole firs above, their boughs seen from the side below; the same under the snow
+    pub firs: Image,
+    pub firs_surface: Image,
+    pub white_firs: Image,
+    pub white_firs_surface: Image,
 }
 
 pub fn build_all() -> TextureSet {
@@ -761,6 +766,8 @@ pub fn build_all() -> TextureSet {
         &|| bark_maps(include_bytes!("../../art/textures/ecorce-bouleau.jpg"), Some((include_bytes!("../../art/textures/ecorce-bouleau-relief.jpg"), 0.5)), 0.9),
         &|| bark_maps(include_bytes!("../../art/textures/ecorce-hetre.jpg"), Some((include_bytes!("../../art/textures/ecorce-hetre-relief.jpg"), 0.2)), 0.9),
         &|| plate(include_bytes!("../../art/textures/planche-bois-mort.png")),
+        &|| plate(include_bytes!("../../art/textures/sapins.png")),
+        &|| plate(include_bytes!("../../art/textures/sapins-neige.png")),
     ])
     .into_iter();
     let mut next = || made.next().expect("one pair for each job");
@@ -789,6 +796,8 @@ pub fn build_all() -> TextureSet {
     let (birch, birch_surface) = next();
     let (beech, beech_surface) = next();
     let (dead_wood, dead_wood_surface) = next();
+    let (firs, firs_surface) = next();
+    let (white_firs, white_firs_surface) = next();
     TextureSet {
         albedo,
         surface,
@@ -844,6 +853,10 @@ pub fn build_all() -> TextureSet {
         beech_surface,
         dead_wood,
         dead_wood_surface,
+        firs,
+        firs_surface,
+        white_firs,
+        white_firs_surface,
     }
 }
 
@@ -1034,14 +1047,23 @@ pub const OAK: [(u8, u8); 3] = [(0, 0), (3, 0), (3, 1)];
 pub const BEECH: [(u8, u8); 3] = [(2, 1), (3, 2), (3, 3)];
 pub const BIRCH: [(u8, u8); 2] = [(1, 0), (0, 3)];
 pub const PINE: [(u8, u8); 2] = [(1, 2), (2, 3)];
-pub const FIR: [(u8, u8); 2] = [(0, 1), (1, 3)];
-/// In winter: fir boughs under their load of snow
-pub const FIR_WHITE: [(u8, u8); 3] = [(0, 1), (2, 2), (1, 3)];
+/// Sparse twigs for the outline of the oaks; in the south a branch of cypress
+pub const TWIG: [(u8, u8); 2] = [(0, 1), (1, 3)];
 /// One of the bouquets of a tree, as painted or seen in a mirror
 pub fn bouquet(cells: &[(u8, u8)], rng: &mut Rng) -> Rect {
     let c = *rng.pick(cells);
     let r = foliage_cell(Vec2::new(c.0 as f32, c.1 as f32));
     if rng.chance(0.5) { r } else { Rect { min: Vec2::new(r.max.x, r.min.y), max: Vec2::new(r.min.x, r.max.y) } }
+}
+/// A whole fir on the plate of the firs, and one of their boughs; `turned`: seen in a mirror
+pub fn whole_fir(k: usize, turned: bool) -> Rect {
+    let (a, b) = ((k % 4) as f32 * 0.25 + 0.001, (k % 4) as f32 * 0.25 + 0.249);
+    let (a, b) = if turned { (b, a) } else { (a, b) };
+    Rect { min: Vec2::new(a, 0.001), max: Vec2::new(b, 0.499) }
+}
+pub fn fir_bough(k: usize) -> Rect {
+    let corner = Vec2::new((k % 2) as f32 * 0.5, 0.5 + (k / 2 % 2) as f32 * 0.25);
+    Rect::from_corners(corner + 0.002, corner + Vec2::new(0.498, 0.248))
 }
 /// Where a cell lies in the atlas
 pub fn foliage_cell(cell: Vec2) -> Rect {
@@ -1265,9 +1287,6 @@ fn foliage_atlas(kind: Leafage) -> (Image, Image) {
         for cell in [(0, 0), (3, 0), (3, 1), (1, 0), (0, 3), (2, 1), (3, 2), (3, 3)] {
             l.branch(cell, art!("branche-givree"), 0.95);
         }
-        l.branch((0, 1), art!("bouquet-sapin-neige-1"), 1.0);
-        l.branch((2, 2), art!("bouquet-sapin-neige-2"), 1.0);
-        l.branch((1, 3), art!("bouquet-sapin-neige-3"), 1.0);
         l.branch((2, 0), art!("fougere-neige"), 0.95);
         l.branch((0, 2), art!("lierre-neige"), 1.0);
     } else {
@@ -1275,18 +1294,18 @@ fn foliage_atlas(kind: Leafage) -> (Image, Image) {
         type Two = [&'static [u8]; 2];
         let oaks: Three = [art!("bouquet-chene-1"), art!("bouquet-chene-2"), art!("bouquet-chene-3")];
         let beeches: Three = [art!("bouquet-hetre-1"), art!("bouquet-hetre-2"), art!("bouquet-hetre-3")];
-        let firs: Two = [art!("bouquet-sapin-1"), art!("bouquet-sapin-2")];
-        let (oak, beech, birch, bush, fir): (Three, Three, Two, &[u8], Two) = match kind {
+        let twigs: Two = [art!("rameau-contour-1"), art!("rameau-contour-2")];
+        let (oak, beech, birch, bush, twig): (Three, Three, Two, &[u8], Two) = match kind {
             Leafage::South => (oaks, beeches, [art!("branche-bougainvillier"); 2], art!("branche-olivier"), [art!("branche-cypres"); 2]),
             Leafage::Autumn => (
                 [art!("bouquet-chene-automne-1"), art!("bouquet-chene-automne-2"), art!("bouquet-chene-automne-3")],
                 [art!("bouquet-hetre-automne-1"), art!("bouquet-hetre-automne-2"), art!("bouquet-hetre-automne-3")],
                 [art!("branche-bouleau-automne"); 2],
                 art!("branche-hetre-automne"),
-                firs,
+                [art!("rameau-contour-automne-1"), art!("rameau-contour-automne-2")],
             ),
-            Leafage::Provence => ([art!("branche-platane"); 3], [art!("branche-olivier"); 3], [art!("branche-olivier"); 2], art!("branche-noisetier"), firs),
-            _ => (oaks, beeches, [art!("bouquet-bouleau-1"), art!("bouquet-bouleau-2")], art!("branche-noisetier"), firs),
+            Leafage::Provence => ([art!("branche-platane"); 3], [art!("branche-olivier"); 3], [art!("branche-olivier"); 2], art!("branche-noisetier"), twigs),
+            _ => (oaks, beeches, [art!("bouquet-bouleau-1"), art!("bouquet-bouleau-2")], art!("branche-noisetier"), twigs),
         };
         let south = kind == Leafage::South;
         let at = |c: (u8, u8)| (c.0 as usize, c.1 as usize);
@@ -1299,8 +1318,8 @@ fn foliage_atlas(kind: Leafage) -> (Image, Image) {
         for (k, c) in BIRCH.into_iter().enumerate() {
             l.branch(at(c), birch[k], if south { 0.95 } else { 1.08 });
         }
-        for (k, c) in FIR.into_iter().enumerate() {
-            l.branch(at(c), fir[k], if south { 0.92 } else { 1.0 });
+        for (k, c) in TWIG.into_iter().enumerate() {
+            l.branch(at(c), twig[k], if south { 0.92 } else { 0.86 });
         }
         l.branch((1, 1), bush, if south { 0.92 } else { 0.85 });
         l.branch((2, 0), art!("fougere"), 0.9);

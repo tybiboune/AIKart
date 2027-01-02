@@ -195,7 +195,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         var powder = saturate(((1.0 - clean) * 1.4 * max(held, thrown) + 0.66 * smoothstep(0.55, 0.95, n.y) + 0.42 * smoothstep(0.66, 0.22, place.y) * step(0.03, place.y) * smoothstep(0.12, 0.30, max(tint.r, max(tint.g, tint.b)))) * smoothstep(0.35, 0.8, climate.ground.y));
         // in crusts with clean lacquer between them, never a veil that would turn red to pink
         let crust = textureSampleLevel(noise_map, noise_sampler, place * 1.7 + n.xz * 0.21, 0.0);
-        powder = smoothstep(0.30, 0.42, powder * (0.45 + crust.x * 0.9)) * 0.92;
+        powder = smoothstep(0.37, 0.40, powder * (0.45 + crust.x * 0.9)) * 0.92;
+        // The snow thrown by the others sticks everywhere in small crusts
+        let thrown_ = textureSampleLevel(noise_map, noise_sampler, place * 5.3 + n.xz * 0.37, 0.0);
+        powder = max(powder, smoothstep(0.62, 0.67, thrown_.y * 0.7 + thrown_.x * 0.3) * 0.85 * step(-5.0, place.y) * smoothstep(0.35, 0.8, climate.ground.y));
         pbr_input.material.base_color = vec4(mix(rich * mix(0.24, 0.76, smoothstep(-0.5, 0.8, n.y)), vec3(0.78, 0.83, 0.90), powder), 1.0);
         pbr_input.material.metallic = 0.0;
         // Rough enough for the reflections of the screen to leave it alone: they would tear on its edges

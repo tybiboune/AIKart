@@ -82,10 +82,30 @@ fn faced(still: vec3<f32>, world_from_local: mat4x4<f32>, data: vec4<f32>, card:
     let flat = vec2(f32(code & 4095u), f32(code >> 12u)) / 4095.0 * 2.0 - 1.0;
     var d = vec3(flat.x, 1.0 - abs(flat.x) - abs(flat.y), flat.y);
     if d.y < 0.0 { d = vec3((1.0 - abs(flat.y)) * select(-1.0, 1.0, flat.x >= 0.0), d.y, (1.0 - abs(flat.x)) * select(-1.0, 1.0, flat.y >= 0.0)); }
-    let upright = abs(card.y) > 16.0;
-    let size = abs(card.y) - select(0.0, 32.0, upright);
+    let kind = u32(abs(card.y) / 32.0);
+    let upright = kind == 1u;
+    let size = abs(card.y) - f32(kind) * 32.0;
     let m = mat3x3(world_from_local[0].xyz, world_from_local[1].xyz, world_from_local[2].xyz);
-    let middle = still + m * (normalize(d) * size * 0.70711);
+    let middle = still + m * (normalize(d) * size * select(0.70711, 0.55902, kind > 1u));
+    let high_ = select(-0.5, 0.5, data.r > 0.5) * size * length(m[1]);
+    if kind == 3u {
+        let level_ = normalize(vec3(view.world_position.x - middle.x, 0.0, view.world_position.z - middle.z) + vec3(0.0001, 0.0, 0.0));
+        return middle + cross(vec3(0.0, 1.0, 0.0), level_) * sign(card.y) * 0.25 * size * length(m[0]) + normalize(m[1]) * high_;
+    }
+    if kind == 2u {
+        // From the trunk to its tip: shorter when it comes towards the eye, but never a splinter
+        let to = normalize(view.world_position - middle);
+        let out_ = normalize(vec3(middle.x - world_from_local[3].x, 0.0, middle.z - world_from_local[3].z) + vec3(0.0001, 0.0, 0.0));
+        let flat_ = out_ - to * dot(out_, to);
+        let seen = length(flat_);
+        let along = normalize(flat_ + cross(vec3(0.0, 1.0, 0.0), to) * 0.02);
+        var above = cross(to, along);
+        above *= select(-1.0, 1.0, above.y >= 0.0);
+        // It sags under its weight, each in its own measure (see `bough`)
+        let fall = vec2(cos(0.05 + 0.5 * data.b), sin(0.05 + 0.5 * data.b));
+        let reach = along * fall.x - above * fall.y * max(seen, 0.55);
+        return middle + reach * sign(card.y) * 0.5 * size * length(m[0]) * max(seen, 0.55) + (above * fall.x + along * fall.y) * high_ * 0.5;
+    }
     // No two of them are quite parallel, or the crown would be a stack of sheets
     let turn = data.b * 31.4;
     let eye = normalize(normalize(view.world_position - middle) + vec3(sin(turn), 0.4 * sin(turn * 1.7), cos(turn)) * 0.26);
@@ -95,6 +115,14 @@ fn faced(still: vec3<f32>, world_from_local: mat4x4<f32>, data: vec4<f32>, card:
     let up = normalize(high - eye * dot(high, eye) + vec3(0.001, 0.0, 0.0007));
     let side = cross(up, eye);
     return middle + (side * sign(card.y) + up * select(-1.0, 1.0, data.r > 0.5)) * 0.5 * size * length(m[1]);
+}
+
+/// A whole tree painted on one card is lit as the round thing it stands for
+@if(VERTEX_UVS_B)
+fn rounded(normal: vec3<f32>, world: vec3<f32>, origin: vec3<f32>, data: vec4<f32>, card: vec2<f32>) -> vec3<f32> {
+    if abs(card.y) < 96.0 || abs(data.a) > 1.5 || view.clip_from_view[3][3] > 0.5 { return normal; }
+    let level_ = normalize(vec3(view.world_position.x - origin.x, 0.0, view.world_position.z - origin.z) + vec3(0.0001, 0.0, 0.0));
+    return normalize(level_ * 0.55 + cross(vec3(0.0, 1.0, 0.0), level_) * sign(card.y) * 0.8 + vec3(0.0, 0.45, 0.0));
 }
 
 @vertex
@@ -123,6 +151,8 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
     out.world_normal = mesh_functions::mesh_normal_local_to_world(v.normal, vertex_in.instance_index);
 @if(PREPASS_PIPELINE && NORMAL_PREPASS_OR_DEFERRED_PREPASS)
     out.world_normal = mesh_functions::mesh_normal_local_to_world(v.normal, vertex_in.instance_index);
+@if(VERTEX_UVS_B && (!PREPASS_PIPELINE || NORMAL_PREPASS_OR_DEFERRED_PREPASS))
+    out.world_normal = rounded(out.world_normal, world, origin, v.color, v.uv_b);
 @if(PREPASS_PIPELINE && UNCLIPPED_DEPTH_ORTHO_EMULATION) {
     out.unclipped_depth = out.position.z;
     out.position.z = min(out.position.z, 1.0);
@@ -256,7 +286,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         n = normalize(mix(normalize(n + face * 0.6), normalize(n * 0.5 - face * 0.8 + sun * 0.7), behind));
     }
     // Winter leaves already carry their snow: neither the hour of autumn nor the shade of the crown may soil it
-    let white = select(0.0, smoothstep(0.35, 0.75, min(texel.r, texel.b)), settings.tint.w < -0.5);
+    let fir = settings.tint.w < -1.5;
+    // On the painted firs the snow in the shade is snow too: what tells it from the needles is that it is not green
+    let white = select(select(0.0, smoothstep(0.35, 0.75, min(texel.r, texel.b)), settings.tint.w < -0.5), smoothstep(0.10, 0.34, min(texel.r, texel.b)), fir);
     if settings.tint.w < 0.5 {
         color *= mix(mix(vec3(1.0), vec3(1.18, 1.03, 0.72), warm * warm * 0.7), vec3(1.0), white);
         // The heart of the crown is deep and cool, the leaves of its edge take the light
@@ -300,7 +332,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     if settings.tint.w < -0.5 {
         // Dark green needles under white pads: the one makes the other
-        color = mix(color * vec3(0.44, 0.64, 0.72), texel.rgb * mix(vec3(0.62, 0.71, 0.86), vec3(1.06, 1.05, 1.04), smoothstep(0.05, 0.62, in.color.g)), white);
+        color = mix(color * select(vec3(0.44, 0.64, 0.72), vec3(0.86, 0.98, 0.92), fir), select(texel.rgb, pow(texel.rgb, vec3(0.72)), fir) * mix(vec3(0.62, 0.71, 0.86), vec3(1.06, 1.05, 1.04), smoothstep(0.05, 0.62, in.color.g)), white);
     }
     if solid {
         // Grains and small lumps, bright above, blue where it turns under
@@ -313,14 +345,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     // By night the eye sees hardly any colour in the leaves
     color = mix(color, vec3(dot(color, vec3(0.3, 0.6, 0.1))) * vec3(0.62, 0.70, 0.82), climate.wind.w * mix(0.62, 0.22, climate.season.x));
-    let snow = select(1.0, 0.30, settings.tint.w < -0.5) * climate.ground.y * smoothstep(0.25, 0.75, n.y + tn.x * 0.15) * mix(0.55, 1.0, in.color.g);
+    // The firs carry theirs in the picture: their needles stay dark and green under it
+    let snow = select(select(1.0, 0.30, settings.tint.w < -0.5), 0.0, fir) * climate.ground.y * smoothstep(0.25, 0.75, n.y + tn.x * 0.15) * mix(0.55, 1.0, in.color.g);
     color = mix(color, vec3(0.78, 0.82, 0.88), snow);
     if climate.ground.y > 0.01 {
         // Limbs carry a crest of snow, trunks are plastered on the side of the wind, twigs are white with rime
         let blown = dot(mix(normalize(in.world_normal), n, 0.30).xz, normalize(vec2(0.77, 0.64))) + (value2(vec2(in.world_position.x + in.world_position.z, in.world_position.y) * 4.3) - 0.5) * 0.7 + (value2(vec2(in.world_position.x - in.world_position.z, in.world_position.y * 0.55) * 1.3 + 4.7) - 0.62) * 1.5;
         let rime = select(select(0.38, 0.06, settings.tint.w < -0.5), max(smoothstep(-0.05, 0.40, n.y) * 0.95, smoothstep(0.55, 1.05, blown) * 0.72 * smoothstep(0.75, 0.35, abs(n.y))), settings.tint.w > 0.5) * climate.ground.y;
         // Lumps wider than the furrows of the bark, which only fray their border
-        color = mix(color, vec3(0.76, 0.81, 0.88), select(rime, 0.0, painted || abs(settings.tint.w - 0.25) < 0.02));
+        color = mix(color, vec3(0.76, 0.81, 0.88), select(rime, 0.0, fir || painted || abs(settings.tint.w - 0.25) < 0.02));
     }
     let wet = climate.ground.x;
     pbr_input.world_normal = normalize(in.world_normal);
