@@ -108,7 +108,7 @@ pub fn hour(race: &Race, passages: &[(f32, f32)]) -> Daylight {
     if let Some((_, sea, back)) = race.world.track.land.as_ref().and_then(|l| l.harbour()) {
         if daylight.night < 0.5 {
             let from = sea * 0.85 + back * 0.5;
-            let hour = crate::game::daylight(43.0, 0.0, false);
+            let hour = crate::game::daylight(34.0, 0.0, false);
             return Daylight { azimuth: from.x.atan2(from.y), ..hour };
         }
     }
@@ -118,9 +118,16 @@ pub fn hour(race: &Race, passages: &[(f32, f32)]) -> Daylight {
         let heading = track.frame(start + long * 0.4 / track.length).heading;
         daylight.azimuth = heading.x.atan2(heading.z) + 1.0;
         if daylight.night < 0.5 {
-            let hour = crate::game::daylight(daylight.elevation.to_degrees().clamp(42.0, 50.0), 0.0, false);
+            let hour = crate::game::daylight(daylight.elevation.to_degrees().clamp(38.0, 46.0), 0.0, false);
             daylight = Daylight { azimuth: daylight.azimuth, ..hour };
         }
+    }
+    // In a village it comes from beside the street, low enough for the trees and the roofs to throw their shade
+    // across the road, and lights one row of fronts in full
+    if let (None, true, Some(street)) = (passages.first(), daylight.night < 0.5, race.world.track.streets.first()) {
+        let heading = race.world.track.frame(aikart_sim::track::wrap(street.start + street.len * 0.5)).heading;
+        let hour = crate::game::daylight(daylight.elevation.to_degrees().clamp(25.0, 31.0), 0.0, false);
+        daylight = Daylight { azimuth: heading.x.atan2(heading.z) + 1.25, ..hour };
     }
     // The moon hangs low at the end of the village street, just beside the road
     if daylight.night > 0.5 {

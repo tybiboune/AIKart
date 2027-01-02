@@ -276,10 +276,11 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
                 }
                 // Here and there a hole, through which the sky shows
                 let edge = smoothstep(0.55, 0.95, pad.at.distance(centre) / radius);
-                if !distant && own.chance(0.10) {
+                if !distant && own.chance(0.17) {
                     continue;
                 }
-                cushion(&mut leaves, pad, if beech { 0.40 } else { 0.50 }, each, cards, scale, &cells, (centre, radius), &mut own);
+                // Flat storeys with air between them, where the boughs show
+                cushion(&mut leaves, pad, if beech { 0.27 } else { 0.34 }, each, cards, scale, &cells, (centre, radius), &mut own);
                 // Loose twigs run ahead of the leaves: the outline of a crown is never the edge of a cushion
                 if !beech && !bare && detail < 2 {
                     for _ in 0..[3, 2][detail] {

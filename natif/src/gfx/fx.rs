@@ -378,12 +378,12 @@ impl Effects {
                         self.smoke(beside + up * 0.08, thrown + left * s * 1.3, Vec4::new(1.84, 1.90, 2.0, 0.22 + 0.22 * pace + b.slide * 0.12), 0.26 + 0.30 * pace, 1.2);
                         // Torn sheets of powder, drawn, that give the plume its body right behind the tyre
                         let force = (0.45 + 0.55 * pace + b.slide * 0.3).min(1.3);
-                        for _ in 0..2 {
+                        for _ in 0..3 {
                             let cell = *self.rng.pick(&[2usize, 7, 9, 11, 12, 1, 15]);
-                            let (seed, k, carried) = (self.rng.f(), self.rng.range(0.7, 1.3), self.rng.range(0.66, 0.88));
-                            self.emit(Puff { pos: beside + up * (0.05 + 0.12 * k), vel: b.vel * carried + up * (1.5 + 2.0 * k) * force + left * s * (0.7 + 1.5 * k), color: Vec4::new(1.86, 1.92, 2.0, 0.88 * force.min(1.0)), size: 0.20 + 0.20 * k * force, grow: 1.7, age: 0.0, life: 0.38 + 0.20 * k, gravity: 6.5, drag: 0.9, seed: 2.0 + cell as f32 + seed * 0.98, glow: false, stretch: 0.0 });
+                            let (seed, k, carried) = (self.rng.f(), self.rng.range(0.7, 1.3), self.rng.range(0.62, 0.90));
+                            self.emit(Puff { pos: beside + up * (0.05 + 0.12 * k), vel: b.vel * carried + up * (1.5 + 2.0 * k) * force + left * s * (0.7 + 1.5 * k), color: Vec4::new(1.86, 1.92, 2.0, 0.88 * force.min(1.0)), size: 0.26 + 0.24 * k * force, grow: 1.9, age: 0.0, life: 0.44 + 0.22 * k, gravity: 6.5, drag: 0.9, seed: 2.0 + cell as f32 + seed * 0.98, glow: false, stretch: 0.0 });
                         }
-                        for _ in 0..18 {
+                        for _ in 0..26 {
                             let d = self.dir();
                             let (seed, k, carried) = (self.rng.f(), self.rng.range(0.6, 1.4), self.rng.range(0.40, 0.85));
                             self.emit(Puff { pos: contact + up * 0.06 + d * 0.10, vel: b.vel * carried + up * (1.4 + 1.8 * k) * pace.max(0.3) + left * s * (0.8 * k) + d * 0.9, color: Vec4::new(1.88, 1.92, 2.0, 0.95), size: 0.014 + 0.030 * k * seed * seed, grow: 0.0, age: 0.0, life: 0.55 * k, gravity: 9.0, drag: 0.4, seed, glow: false, stretch: 0.016 });

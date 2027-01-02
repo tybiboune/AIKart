@@ -119,7 +119,8 @@ pub fn summits(commands: &mut Commands, race: &Race, meshes: &mut Assets<Mesh>, 
         Summits::Snowy
     } else if track.land.is_some() || super::season::country(race) == super::season::Country::Provence {
         Summits::Limestone
-    } else if track.style == Style::Mountain {
+    } else if track.style == Style::Mountain || super::season::country(race) != super::season::Country::Autumn {
+        // The great snowy range above the villages
         Summits::High
     } else {
         Summits::Wooded
@@ -139,7 +140,7 @@ pub fn summits(commands: &mut Commands, race: &Race, meshes: &mut Assets<Mesh>, 
     const PARTS: usize = 24;
     let spin = (track.spec.look() % 360) as f32 / 360.0;
     // In winter they stand higher and steeper: they are the whole view above the white country
-    let high = TAU * SUMMITS / TILES as f32 / 4.0 * if which == Summits::Snowy { 1.55 } else { 1.0 };
+    let high = TAU * SUMMITS / TILES as f32 / 4.0 * match which { Summits::Snowy => 1.55, Summits::High => 1.45, _ => 1.0 };
     for tile in 0..TILES {
         let mut s = Shape::default();
         for k in 0..=PARTS {
@@ -157,19 +158,27 @@ pub fn summits(commands: &mut Commands, race: &Race, meshes: &mut Assets<Mesh>, 
             let a = k * 2;
             s.quad(a, a + 2, a + 3, a + 1);
         }
-        commands.spawn((Level, Mesh3d(meshes.add(s.textured())), MeshMaterial3d(material.clone()), bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+        commands.spawn((Level, Mesh3d(meshes.add(s.textured())), MeshMaterial3d(material.clone()), bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver, Range));
     }
     commands.insert_resource(Painted(material));
 }
+/// A stretch of the painted ranges
+#[derive(Component)]
+pub struct Range;
 #[derive(Resource)]
 pub struct Painted(Handle<StandardMaterial>);
 
 /// The haze in front of the painted summits follows the weather
-pub fn veil_summits(painted: Option<Res<Painted>>, haze: Res<super::Haze>, camera: Query<&bevy::camera::Exposure, With<Camera3d>>, mut materials: ResMut<Assets<StandardMaterial>>) {
+pub fn veil_summits(painted: Option<Res<Painted>>, haze: Res<super::Haze>, camera: Query<&bevy::camera::Exposure, With<Camera3d>>, mut materials: ResMut<Assets<StandardMaterial>>, mut ranges: Query<&mut Visibility, With<Range>>) {
     let Some(mut m) = painted.and_then(|p| materials.get_mut(&p.0)) else { return };
     // The picture holds the blue of a fine day already
     // (even then some air is added: seen pure, its blue would pass for glass)
     let share = 1.0 - 0.74 * (-(haze.1 - 0.00027).max(0.0) * 7_000.0).exp();
+    // Behind thick snow or rain they are gone, rather than a flat shape cut out of the sky
+    let seen = if share > 0.94 { Visibility::Hidden } else { Visibility::Inherited };
+    for mut v in &mut ranges {
+        v.set_if_neq(seen);
+    }
     // Deferred rendering leaves the exposure out of what a material emits
     let air = haze.0 * share * camera.iter().next().map_or(0.0, |e| e.exposure());
     (m.base_color, m.emissive) = (Color::linear_rgb(1.0 - share, 1.0 - share, 1.0 - share), LinearRgba::rgb(air.x, air.y, air.z));

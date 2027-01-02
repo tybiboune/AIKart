@@ -1270,9 +1270,10 @@ pub fn pose(
         // In a tunnel the same lamp would burn white
         let eased = if race.world.track.in_tunnel(karts[lamp.0].body.t) { 0.7 } else { 1.0 };
         if let Some(m) = materials.get_mut(&material.0) {
-            let glow = eased * if on { 4.2 } else { 1.25 } * if daylight.night > 0.5 { 0.6 } else { 1.0 };
-            // Pure red: any more of the others and the glass turns pink where it is brightest
-            let wanted = LinearRgba::rgb(glow, glow * 0.006, glow * 0.002);
+            let glow = eased * if on { 5.2 } else { 2.6 } * if daylight.night > 0.5 { 0.3 } else { 1.0 };
+            // Red at its rim, and a heart that burns paler by day
+            let heart = if daylight.night > 0.5 { 0.006 } else { 0.075 };
+            let wanted = LinearRgba::rgb(glow, glow * heart, glow * heart * 0.6);
             if m.emissive != wanted {
                 m.into_inner().emissive = wanted;
             }

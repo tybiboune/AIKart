@@ -460,13 +460,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var crystal = vec4(n, 0.0);
     if settle > 0.001 {
         // Bare stone in the cold: dark and grey, it sets off the white of its ledges
-        albedo *= mix(vec3(1.0), vec3(0.72, 0.77, 0.86), raw.w * settle);
+        albedo = mix(albedo, mix(vec3(dot(albedo, vec3(0.3, 0.6, 0.1))), albedo, 0.42) * vec3(0.80, 0.84, 0.92), raw.w * settle);
         // Grass on the slopes too steep to hold snow is dry and pale with frost
         let straw = dot(albedo, vec3(0.3, 0.6, 0.1)) * vec3(1.22, 1.10, 0.92) + vec3(0.05, 0.06, 0.075);
         albedo = mix(albedo, straw, vegetation * settle * 0.85);
         let gusts = textureSample(noise_map, noise_sampler, p.xz / 13.0);
         let grit = textureSample(noise_map, noise_sampler, vec2(p.x + p.y * 0.4, p.z - p.y * 0.3) / 2.6);
-        let holds = smoothstep(mix(0.72, 0.50, settle), mix(0.95, 0.74, settle), n.y + (color.a - 0.5) * 0.22 + (gusts.x - 0.5) * 0.18 + raw.w * ((grit.x + grit.z * 0.5 - 0.75) * 1.2 + (fine.y - 0.5) * 0.5 - 0.62) + (1.0 - raw.w) * 0.24);
+        let holds = smoothstep(mix(0.72, 0.50, settle), mix(0.95, 0.74, settle), n.y + (color.a - 0.5) * 0.22 + (gusts.x - 0.5) * 0.18 + raw.w * ((grit.x + grit.z * 0.5 - 0.75) * 1.0 + (fine.y - 0.5) * 0.5 + hewn.y * 0.55 + 0.10) + (1.0 - raw.w) * 0.24);
         snow = smoothstep(0.0, 0.25, settle * 1.7 - (1.0 - holds) * 1.7 - (color.a * 0.35 + fine.x * 0.25) * (1.3 - settle));
         let s = sample_layer(7u, p.xz * 0.36, dx.xz * 0.36, dy.xz * 0.36, pick);
         // Waves left by the wind

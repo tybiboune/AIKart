@@ -278,7 +278,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Needles let little light through
         behind = smoothstep(0.12, -0.30, dot(face, sun)) * day * (1.0 - settings.tint.w * 2.6);
         let towards = saturate(dot(-pbr_input.V, sun));
-        let glow = mix(0.80, 1.80, towards * towards) * mix(0.75, 1.15, surface.a);
+        let glow = mix(0.66, 1.70, towards * towards) * mix(0.75, 1.15, surface.a);
         let crossed = pow(color, vec3(0.92)) * vec3(0.55, 0.72, 0.37) * glow;
         let front = color * mix(vec3(1.0), vec3(0.88, 0.97, 0.66), day);
         color = min(mix(front, crossed * mix(vec3(1.0), vec3(1.22, 1.0, 0.86), climate.season.x), behind), vec3(0.88));
@@ -292,11 +292,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if settings.tint.w < 0.5 {
         color *= mix(mix(vec3(1.0), vec3(1.18, 1.03, 0.72), warm * warm * 0.7), vec3(1.0), white);
         // The heart of the crown is deep and cool, the leaves of its edge take the light
-        color *= mix(vec3(0.58, 0.68, 0.58), vec3(1.10), smoothstep(0.12, 0.86, in.color.g));
+        color *= mix(mix(vec3(0.58, 0.68, 0.58), vec3(0.40, 0.50, 0.42), climate.sun.w * (1.0 - white)), vec3(1.10), smoothstep(0.12, 0.86, in.color.g));
         // The boughs form masses: some take the light, others keep the shade between them, each with its own green
         let q = in.world_position.xyz;
         let mass = value2(vec2(q.x + q.y * 0.6, q.z - q.y * 0.8) / 1.15) * 0.65 + value2(vec2(q.x - q.z * 0.7, q.y * 1.3) / 0.52) * 0.35;
-        color *= mix(vec3(0.70, 0.77, 0.76), vec3(1.18, 1.12, 0.94), smoothstep(0.26, 0.70, mass) * (1.0 - white) + white);
+        color *= mix(vec3(0.56, 0.66, 0.64), vec3(1.18, 1.12, 0.94), smoothstep(0.26, 0.70, mass) * (1.0 - white) + white);
         // Close to the eye a spray shows more than its picture holds: needles, veins, grains of snow
         let close_ = smoothstep(8.0, 2.5, distance(view.world_position, in.world_position.xyz));
         color *= 1.0 + (value2(in.uv * 760.0) * 0.6 + value2(in.uv * 1710.0) * 0.4 - 0.5) * 0.62 * close_;
@@ -311,7 +311,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     // The greens of a real wood lean towards olive
     if settings.tint.w < 0.35 && settings.tint.w > -0.5 {
-        color = mix(vec3(dot(color, vec3(0.25, 0.65, 0.10))), color, 0.74) * vec3(1.02, 0.94, 1.0);
+        color = mix(vec3(dot(color, vec3(0.25, 0.65, 0.10))), color, 0.92) * vec3(0.94, 0.90, 0.88);
     }
     // Mushrooms, moss and flowers from the painted plates: as they are
     let painted = abs(settings.tint.w - 0.4) < 0.02;
