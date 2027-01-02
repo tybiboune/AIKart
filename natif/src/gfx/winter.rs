@@ -193,6 +193,10 @@ pub fn caps(track: &Track, terrain: &aikart_sim::terrain::Terrain) -> Vec<Shape>
                         _ => break,
                     }
                 }
+                // A single point of rock holds no snow: alone it would look glued to the wall
+                if path.len() < 5 {
+                    continue;
+                }
                 let f = track.frame(wrap(c.start + k as f32 * STEP / track.length));
                 let along = f.heading * rng.range(0.5, 1.0);
                 path.insert(0, path[0] - along - Vec3::Y * 0.12);

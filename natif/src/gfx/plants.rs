@@ -80,6 +80,31 @@ fn tuft(out: &mut Shape, at: Vec3, dir: Vec3, size: f32, uv: Rect, (crown, radiu
     }
 }
 
+/// A spray that turns to the eye: one picture is enough, and its leaves are never stretched.
+/// `light`: the normal at a point and its share of light
+fn facing(out: &mut Shape, middle: Vec3, size: f32, uv: Rect, upright: bool, light: &dyn Fn(Vec3) -> (Vec3, f32), rng: &mut Rng) {
+    let (a, phase) = (rng.f() * TAU, rng.f());
+    let side = Vec3::new(a.cos(), 0.0, a.sin()) * size * 0.5;
+    let up = if upright { Vec3::Y } else { (Vec3::Y + Vec3::new(rng.centered(), 0.0, rng.centered()) * 1.6).normalize() };
+    let up = (up - side * up.dot(side) / side.length_squared()).normalize() * size * 0.5;
+    let corners = [(-side - up, uv.min.x, uv.max.y, 0.25, false), (side - up, uv.max.x, uv.max.y, 0.25, true), (side + up, uv.max.x, uv.min.y, 0.75, true), (up - side, uv.min.x, uv.min.y, 0.75, false)];
+    let ids = corners.map(|(d, u, v, free, right)| {
+        let (n, shade) = light(middle + d);
+        let id = out.vertex(middle + d, n, Vec2::new(u, v), Vec4::new(free, shade, phase, 1.0));
+        out.turning(id, middle, size, right, upright);
+        id
+    });
+    out.quad(ids[0], ids[1], ids[2], ids[3]);
+}
+
+/// How a spray takes the light within its cushion and its crown
+fn lit(middle: Vec3, (crown, radius): (Vec3, f32), (heart, wide): (Vec3, f32)) -> impl Fn(Vec3) -> (Vec3, f32) {
+    let whole = (middle - crown).normalize_or(Vec3::Y);
+    let up = (middle - heart).dot((Vec3::Y + whole * 0.7).normalize()) / wide;
+    let shade = smoothstep(0.25, 1.05, middle.distance(crown) / radius) * (0.22 + 0.78 * smoothstep(-0.75, 0.55, up));
+    move |p| ((((p - crown).normalize_or(Vec3::Y) + Vec3::Y * 0.25) * 0.55 + (p - heart) / wide * 0.85).normalize_or(Vec3::Y), shade)
+}
+
 /// The leaves of a cushion: a shell of sprays, lit on its top and dark below. `flat`: its height for its width
 #[allow(clippy::too_many_arguments)]
 fn cushion(out: &mut Shape, pad: &Pad, flat: f32, count: usize, cards: usize, scale: f32, cells: &[(u8, u8)], crown: (Vec3, f32), rng: &mut Rng) {
@@ -95,48 +120,23 @@ fn cushion(out: &mut Shape, pad: &Pad, flat: f32, count: usize, cards: usize, sc
         let dir = (way * Vec3::new(1.0, 0.75, 1.0) + pad.dir * 0.35 + Vec3::new(rng.centered(), rng.centered() * 0.6, rng.centered()) * 0.7).normalize_or(Vec3::Y);
         let size = pad.wide * 0.92 * scale * rng.range(0.82, 1.18);
         let uv = bouquet(cells, rng);
+        if cards == 0 {
+            let size = size * 0.84;
+            facing(out, at + dir * size * 0.06, size, uv, false, &lit(at, crown, (pad.at, pad.wide)), rng);
+            continue;
+        }
         tuft(out, at - dir * size * 0.42, dir, size, uv, crown, Some((pad.at, pad.wide)), rng, cards);
     }
 }
 
-/// How many sprays a cushion holds at each distance, how many cards each, and their size
+/// How many sprays a cushion holds at each distance, how many cards each (0: one that turns to the eye), and their size
 fn filling(detail: usize, distant: bool, thin: bool, full: [usize; 3]) -> (usize, usize, f32) {
     if thin {
         (1, 1, 2.1)
     } else if distant {
         (1, 2, 1.9)
     } else {
-        (full[detail], 2, [1.0, 1.36, 1.72][detail])
-    }
-}
-
-/// A roll of snow along `line`: thick, rounded, lumpy, its rim tucked under the needles
-#[allow(clippy::too_many_arguments)]
-fn roll(out: &mut Shape, line: &dyn Fn(f32) -> Vec3, across: Vec3, wide: f32, thick: f32, rows: usize, sides: usize, tint: (f32, f32), rng: &mut Rng) {
-    let mut ids: Vec<Vec<u32>> = vec![];
-    for j in 0..rows {
-        let g = j as f32 / (rows - 1) as f32;
-        // Full in its first half, drawn to a blunt point, never cut square
-        let body = (PI * (0.05 + 0.94 * g.powf(0.85))).sin().max(0.0).powf(0.6);
-        let w = wide * body * rng.range(0.84, 1.18);
-        let high = thick * body * rng.range(0.80, 1.22);
-        let off = across * rng.centered() * wide * 0.16;
-        ids.push(
-            (0..sides)
-                .map(|i| {
-                    let x = i as f32 / (sides - 1) as f32 * 2.0 - 1.0;
-                    let dome = (1.0 - x * x).max(0.0).sqrt();
-                    let p = line(g) + off + across * x * w + Vec3::Y * (high * dome - thick * 0.10 - x.abs() * w * 0.34);
-                    let n = (Vec3::Y * (0.15 + 1.1 * dome) + across * x * 1.1).normalize();
-                    out.vertex(p, n, Vec2::new(3.0 + x * w, g * 2.0), Vec4::new(0.35 * g, tint.0, tint.1, 1.0))
-                })
-                .collect(),
-        );
-    }
-    for w in ids.windows(2) {
-        for i in 0..sides - 1 {
-            out.quad(w[0][i], w[0][i + 1], w[1][i + 1], w[1][i]);
-        }
+        (full[detail], 0, [1.0, 1.36, 1.80][detail])
     }
 }
 
@@ -152,7 +152,6 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
     let distant = detail > 2;
     let thin = detail > 3;
     let detail = detail.min(2);
-    let sides = [9, 6, 4][detail];
     match species {
         Species::Oak => {
             // One tree in four is a beech: smoother, taller, its boughs rise then bow
@@ -235,7 +234,7 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
                 }
             }
             // Without its leaves the crown lets the sky through
-            let (each, cards, scale) = filling(detail, distant, thin, if bare { [7, 3, 1] } else { [15, 6, 2] });
+            let (each, cards, scale) = filling(detail, distant, thin, if bare { [8, 4, 2] } else { [16, 8, 3] });
             let cells = if beech { BEECH } else { OAK };
             for (k, pad) in pads.iter().enumerate() {
                 let mut own = Rng::new(seed * 131 + k as u32);
@@ -301,7 +300,12 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
                         let dir = (Vec3::Y * 1.0 - out * own.range(0.0, 0.30) + Vec3::new(own.centered(), 0.0, own.centered()) * 0.25).normalize();
                         let pad = (at - Vec3::Y * size * 0.35, size * 0.62);
                         let uv = bouquet(&BIRCH, &mut own);
-                        tuft(&mut leaves, at - dir * size * 0.88, dir, size, uv, (crown, crown_radius), Some(pad), &mut own, cards);
+                        if distant {
+                            tuft(&mut leaves, at - dir * size * 0.88, dir, size, uv, (crown, crown_radius), Some(pad), &mut own, cards);
+                        } else {
+                            let middle = at - Vec3::Y * size * 0.42;
+                            facing(&mut leaves, middle, size, uv, true, &lit(middle, (crown, crown_radius), pad), &mut own);
+                        }
                     }
                 }
             }
@@ -325,11 +329,11 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
             // One side has less light than the other
             let (poor, loss) = (rng.f() * TAU, rng.range(0.1, 0.36));
             // Broad tiers with dark gaps between them, where the trunk shows
-            let whorls = if bare { [13, 11, 9] } else { [17, 14, 11] }[detail] - if thin { 3 } else { 0 };
+            let whorls = if bare { [11, 10, 9] } else { [17, 14, 11] }[detail] - if thin { 3 } else { 0 };
             for w in 0..whorls {
                 let f = ((w as f32 + rng.centered() * 0.45) / whorls as f32).max(0.0);
                 let y = height * (0.10 + 0.87 * f.powf(0.94));
-                let reach = height * if bare { 0.30 } else { 0.275 } * (1.0 - f).powf(0.86) + 0.42;
+                let reach = height * if bare && !distant { 0.285 } else if bare { 0.30 } else { 0.275 } * (1.0 - f).powf(if bare { 1.08 } else { 0.92 }) + if distant { 0.42 } else { 0.24 };
                 let count = ([8, 7, 5, 4][detail + thin as usize] as f32 * (1.0 - f * 0.42)) as usize;
                 let turn = rng.f() * TAU;
                 for k in 0..count {
@@ -349,12 +353,31 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
                     let (shade, phase) = (0.34 + f * 0.34, rng.f());
                     let droop = rng.range(0.55, 0.95) * (1.0 - f * 0.45);
                     let half = len * if bare { 0.50 } else { 0.44 } * if thin { 1.25 } else { 1.0 };
-                    // Near the eye the snow on the bough itself has a body, the pads of its twigs are painted
-                    let loaded = bare && detail < 2;
+                    if !distant {
+                        // Tufts along the bough, the largest near the trunk, and two beside it that give the tier its body
+                        let cells: &[(u8, u8)] = if bare { &FIR_WHITE } else { &FIR };
+                        let mut own = Rng::new(seed * 53 + (w * 16 + k) as u32);
+                        let along = if bare { [3, 2, 2] } else { [4, 3, 2] }[detail];
+                        let beside = if len > 1.1 && !(bare && k % 2 == 0) { [2, 1, 0][detail] } else { 0 };
+                        for i in 0..along + beside {
+                            let (g, off, part) = if i < along {
+                                let g = (i as f32 + 0.5 + own.centered() * 0.5) / along as f32;
+                                (0.16 + 0.84 * g, own.centered() * 0.16, if bare { 0.98 - 0.36 * g } else { 0.74 - 0.30 * g })
+                            } else {
+                                (own.range(0.42, 0.66), if (i - along) % 2 == 0 { 0.30 } else { -0.30 }, 0.46)
+                            };
+                            let size = (len * part * [1.0, 1.22, 1.6][detail] * own.range(0.85, 1.15)).max(if bare { 0.85 } else { 0.55 });
+                            // The palms hang from the bough
+                            let middle = spine(g) + across * off * len - Vec3::Y * size * (0.06 + 0.10 * droop + off.abs() * 0.5);
+                            let n = (out * (0.4 + 0.6 * g) + across * off * 2.0 + Vec3::Y * 0.55).normalize();
+                            let bright = (shade * 0.75 + g * if bare { 0.75 } else { 0.55 } - off.abs() * 0.3).clamp(0.0, 1.0);
+                            facing(&mut leaves, middle, size, bouquet(cells, &mut own), true, &|p| ((n + (p - middle) / size * 0.9).normalize_or(Vec3::Y), bright), &mut own);
+                        }
+                    }
                     let uv = bouquet(if bare { &FIR_WHITE } else { &FIR }, &mut rng);
                     // A branch is a folded card: its two halves hang on each side like a roof
-                    let steps: &[f32] = if thin { &[0.0, 1.0] } else if detail == 0 { &[0.0, 0.36, 0.70, 1.0] } else { &[0.0, 0.55, 1.0] };
-                    let mut card = |leaves: &mut Shape, at: &dyn Fn(f32) -> Vec3, across: Vec3, half: f32, droop: f32, shade: f32| {
+                    let steps: &[f32] = if thin { &[0.0, 1.0] } else { &[0.0, 0.55, 1.0] };
+                    let card = |leaves: &mut Shape, at: &dyn Fn(f32) -> Vec3, across: Vec3, half: f32, droop: f32, shade: f32| {
                         let mut ids = vec![];
                         for &g in steps {
                             for side in [-1.0f32, 0.0, 1.0] {
@@ -372,30 +395,11 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
                             }
                         }
                     };
-                    card(&mut leaves, &spine, across, half, droop, shade);
-                    // Smaller boughs leave on each side and hang lower: they give the tier its thickness
-                    if detail < 2 && len > 1.0 {
-                        for s in [-1.0f32, 1.0] {
-                            if detail == 1 && s > 0.0 {
-                                continue;
-                            }
-                            let start = spine(0.30 + 0.08 * s) - Vec3::Y * len * 0.05;
-                            let way = (out * 0.75 + across * s * 0.66 + Vec3::Y * (fall - 0.22)).normalize();
-                            let long = len * 0.62;
-                            let line = move |g: f32| start + way * long * g + Vec3::Y * long * 0.14 * g * g * g;
-                            card(&mut leaves, &line, way.cross(Vec3::Y).normalize_or(across), half * 0.62, droop * 1.15, shade * 0.72);
-                        }
+                    if distant {
+                        card(&mut leaves, &spine, across, half, droop, shade);
                     }
                     if detail == 0 && f < 0.72 {
                         limb(&mut wood, &[stem(y / (height * 0.97)), spine(0.4) - Vec3::Y * 0.03, spine(0.72) - Vec3::Y * 0.03], r * 0.24 * (1.0 - f * 0.5), r * 0.06, 4, (0.0, 0.3), 0.0);
-                    }
-                    if loaded {
-                        let thick = (len * 0.085).clamp(0.07, 0.22) * rng.range(0.8, 1.25);
-                        let tint = ((shade + 0.35).min(1.0), phase);
-                        let mut own = Rng::new(seed * 53 + (w * 16 + k) as u32);
-                        let along = |g: f32| spine(0.06 + 0.80 * g);
-                        let (rows, sides) = if detail == 0 { (7, 5) } else { (5, 3) };
-                        roll(&mut leaves, &along, across, (half * 0.24).min(0.34), thick, rows + 2, sides, tint, &mut own);
                     }
                 }
             }
@@ -410,7 +414,13 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
                 let up = rng.range(0.1, 1.0);
                 let dir = Vec3::new(a.cos() * (1.1 - up * 0.7), up, a.sin() * (1.1 - up * 0.7)).normalize();
                 let at = dir * height * rng.range(0.1, 0.55);
-                spray(&mut leaves, at, dir, height * rng.range(0.42, 0.62) * [1.0, 1.25, 1.7][detail], foliage_cell(Vec2::ONE), crown, height * 0.75, &mut rng, 2);
+                let size = height * rng.range(0.42, 0.62) * [1.0, 1.25, 1.7][detail];
+                if distant {
+                    spray(&mut leaves, at, dir, size, foliage_cell(Vec2::ONE), crown, height * 0.75, &mut rng, 2);
+                } else {
+                    let middle = at + dir * size * 0.45;
+                    facing(&mut leaves, middle, size, foliage_cell(Vec2::ONE), false, &lit(middle, (crown, height * 0.95), (crown, height * 0.95)), &mut rng);
+                }
             }
             limb(&mut wood, &[Vec3::Y * -0.3, Vec3::Y * height * 0.4], 0.04, 0.02, 4, (0.0, 0.0), 0.0);
             Grown { wood, leaves, dead: Shape::default(), height }
@@ -451,7 +461,7 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
                 }
             }
             let middle = on(1.0) - Vec3::Y * height * 0.10;
-            let (each, cards, scale) = filling(detail, distant, thin, [13, 6, 2]);
+            let (each, cards, scale) = filling(detail, distant, thin, [14, 7, 3]);
             for (k, pad) in pads.iter().enumerate() {
                 let mut own = Rng::new(seed * 131 + k as u32);
                 if thin && k % 2 == 1 {
@@ -529,10 +539,10 @@ fn rounded(seed: u32, moss: f32, segments: usize) -> Shape {
         for (n, d) in &cuts {
             let over = p.dot(*n) - d;
             if over > 0.0 {
-                p -= *n * over * 0.92;
+                p -= *n * over * 0.80;
             }
         }
-        let bump = fbm(p.x * 2.1 + p.y, p.z * 2.1 - p.y, s, 4) * 0.12;
+        let bump = fbm(p.x * 2.1 + p.y, p.z * 2.1 - p.y, s, 4) * 0.19;
         *v = Vertex { pos: (p * (1.0 + bump)) * stretch, color: Vec4::new(0.0, 0.0, 0.0, 1.0), ..*v };
     }
     let mut shape = shape.smooth(0.55);
@@ -771,7 +781,7 @@ pub fn plan(race: &Race, site: &super::site::Site, sight: &super::sight::Sight) 
             Species::Oleander => (1.1, 0.5),
         };
         let mut placed = scatter(&mut rng, anywhere(room), // Under the snow each fir must show its shape, not a wall of them
-            (tries as f32 * wide * if winter && species == Species::Fir { 0.62 } else { 1.35 }) as usize, if winter && species == Species::Fir { 2.9 } else { spacing }, &mut taken, |x, z, rng| {
+            (tries as f32 * wide * if winter && species == Species::Fir { 0.62 } else { 1.35 }) as usize, if winter && species == Species::Fir { 3.6 } else { spacing }, &mut taken, |x, z, rng| {
             let h = terrain.height(x, z);
             let n = terrain.normal(x, z);
             if h < WATER_LEVEL + 0.8 || n.y < if species == Species::Bush { 0.60 } else { 0.72 } || track.closest(x, z).1 < half + SHOULDER_WIDTH + BANK_REACH * 0.55 + margin - 1.5 * through(track, &passages, x, z) {
@@ -1342,7 +1352,7 @@ pub fn spawn(
             .map(|s| leaf(leaf_tint * *s, matches!(species, Species::Pine | Species::Cypress), warm_country && matches!(species, Species::Cypress | Species::Oleander | Species::Bush), foliage))
             .collect();
         let plain = wood(bark_tint, species, false, foliage);
-        let smooth = wood(bark_tint * Vec3::new(0.80, 0.80, 0.78), species, true, foliage);
+        let smooth = wood(bark_tint * Vec3::new(0.66, 0.68, 0.56), species, true, foliage);
         let low = matches!(species, Species::Bush | Species::Oleander);
         let far = if low { [20.0, 60.0, 240.0] } else { [31.0, 96.0, 4000.0] };
         let mut crowns = vec![];
@@ -1497,14 +1507,33 @@ pub fn spawn(
         let rows: Vec<Handle<Mesh>> = (0..7)
             .map(|k| {
                 let mut rng = Rng::new(930 + k);
-                let mut s = Shape::default();
-                for j in 0..34u32 {
-                    // Many crumbs, a few blocks
-                    let size = 0.07 + 0.30 * rng.f().powi(2);
-                    let at = Vec3::new(rng.centered() * (1.15 - size), size * 0.34, rng.centered() * 5.8);
-                    let turn = Quat::from_rotation_y(rng.f() * TAU) * Quat::from_rotation_x(rng.centered() * 0.7);
-                    s.add(&rounded(k * 40 + j, 0.0, if size > 0.16 { 10 } else { 6 }), Transform::from_translation(at).with_rotation(turn).with_scale(Vec3::new(size * 1.25, size * 0.8, size)));
-                }
+                // Soft clods half sunk in a low bank: (place, radius, height)
+                let clods: Vec<(Vec2, f32, f32)> = (0..46)
+                    .map(|_| {
+                        let size = 0.08 + 0.30 * rng.f().powi(2);
+                        (Vec2::new(rng.centered() * 0.95, rng.centered() * 5.5), size, size * rng.range(0.55, 1.05))
+                    })
+                    .collect();
+                let (across, along) = (16, 72);
+                let high = |x: f32, z: f32| {
+                    let bank = (1.0 - (x / 0.70).powi(2)).max(0.0) * smoothstep(3.0, 2.2, z.abs());
+                    let mut h = bank * (0.13 + 0.16 * fbm(x * 1.6, z * 0.9, 50 + k as i32, 3)).max(0.0);
+                    for (at, r, top) in &clods {
+                        let d = (Vec2::new(x, z) - *at) / *r;
+                        // Each has a shape of its own, and melts into the bank at its foot
+                        let worn = 1.0 + 0.5 * fbm(x * 5.0 + at.y, z * 5.0, 70 + k as i32, 2);
+                        let dome = (1.0 - d.length_squared() * worn).max(0.0).powf(0.7);
+                        h = h.max(bank * 0.05 + top * dome + h * 0.35 * dome);
+                    }
+                    h + 0.02 * fbm(x * 9.0, z * 9.0, 90, 2) - 0.05 * (1.0 - bank)
+                };
+                let lines: Vec<Vec<Vec3>> = (0..=along)
+                    .map(|j| {
+                        let z = (j as f32 / along as f32 - 0.5) * 6.0;
+                        (0..=across).map(|i| (0.5 - i as f32 / across as f32) * 1.5).map(|x| Vec3::new(x, high(x, z), z)).collect()
+                    })
+                    .collect();
+                let s = Shape::grid(&lines, false).smooth(2.0).tinted(Vec4::new(0.0, 0.0, 0.0, 1.0));
                 meshes.add(s.mesh())
             })
             .collect();

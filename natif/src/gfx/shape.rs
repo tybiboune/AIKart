@@ -11,6 +11,8 @@ pub struct Vertex {
     pub normal: Vec3,
     pub uv: Vec2,
     pub color: Vec4,
+    /// For a picture that turns to the eye: the way to its middle, and its size (see `Shape::turning`)
+    pub card: Vec2,
 }
 
 #[derive(Default, Clone)]
@@ -21,7 +23,7 @@ pub struct Shape {
 
 impl Shape {
     pub fn vertex(&mut self, pos: Vec3, normal: Vec3, uv: Vec2, color: Vec4) -> u32 {
-        self.vertices.push(Vertex { pos, normal, uv, color });
+        self.vertices.push(Vertex { pos, normal, uv, color, card: Vec2::ZERO });
         self.vertices.len() as u32 - 1
     }
     /// Cuts every triangle that crosses the plane of this x, so that a colour can stop exactly there
@@ -43,6 +45,17 @@ impl Shape {
             let ac = between(a, c, side[k] / (side[k] - side[(k + 2) % 3]));
             self.indices.extend([a, ab, ac, ab, b, c, ab, c, ac]);
         }
+    }
+    /// The corner of a square picture that the shader turns to the eye around `middle`; for the sun it stays as it is.
+    /// `right`: on that side of the picture; `upright`: its top stays above, it does not lean away from the trunk
+    pub fn turning(&mut self, corner: u32, middle: Vec3, size: f32, right: bool, upright: bool) {
+        let v = &mut self.vertices[corner as usize];
+        let d = (middle - v.pos).normalize_or(Vec3::Y);
+        let d = d / (d.x.abs() + d.y.abs() + d.z.abs());
+        let flat = if d.y >= 0.0 { d.xz() } else { (1.0 - d.zx().abs()) * Vec2::new(1f32.copysign(d.x), 1f32.copysign(d.z)) };
+        // Two numbers of 12 bits fit exactly in one
+        let n = ((flat * 0.5 + 0.5) * 4095.0).round();
+        v.card = Vec2::new(n.x + n.y * 4096.0, (size + if upright { 32.0 } else { 0.0 }) * if right { 1.0 } else { -1.0 });
     }
     pub fn triangle(&mut self, a: u32, b: u32, c: u32) {
         self.indices.extend([a, b, c]);
@@ -161,6 +174,9 @@ impl Shape {
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, self.vertices.iter().map(|v| v.normal.to_array()).collect::<Vec<_>>());
         if uv {
             mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, self.vertices.iter().map(|v| v.uv.to_array()).collect::<Vec<_>>());
+        }
+        if self.vertices.iter().any(|v| v.card.y != 0.0) {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, self.vertices.iter().map(|v| v.card.to_array()).collect::<Vec<_>>());
         }
         if color {
             mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, self.vertices.iter().map(|v| v.color.to_array()).collect::<Vec<_>>());

@@ -73,13 +73,39 @@ fn sway(world: vec3<f32>, origin: vec3<f32>, data: vec4<f32>, time: f32) -> vec3
     return world + vec3(along.x * trunk + flutter, branch - trunk * 0.08, along.y * trunk + flutter * 0.7);
 }
 
+/// Where a corner of a picture goes when the picture faces the eye: a spray seen from its side is a smear of leaves.
+/// `card`: see `Shape::turning`; the free corners (colour.r) are those of its top
+@if(VERTEX_UVS_B)
+fn faced(still: vec3<f32>, world_from_local: mat4x4<f32>, data: vec4<f32>, card: vec2<f32>) -> vec3<f32> {
+    if card.y == 0.0 || abs(data.a) > 1.5 || view.clip_from_view[3][3] > 0.5 { return still; }
+    let code = u32(card.x + 0.5);
+    let flat = vec2(f32(code & 4095u), f32(code >> 12u)) / 4095.0 * 2.0 - 1.0;
+    var d = vec3(flat.x, 1.0 - abs(flat.x) - abs(flat.y), flat.y);
+    if d.y < 0.0 { d = vec3((1.0 - abs(flat.y)) * select(-1.0, 1.0, flat.x >= 0.0), d.y, (1.0 - abs(flat.x)) * select(-1.0, 1.0, flat.y >= 0.0)); }
+    let upright = abs(card.y) > 16.0;
+    let size = abs(card.y) - select(0.0, 32.0, upright);
+    let m = mat3x3(world_from_local[0].xyz, world_from_local[1].xyz, world_from_local[2].xyz);
+    let middle = still + m * (normalize(d) * size * 0.70711);
+    // No two of them are quite parallel, or the crown would be a stack of sheets
+    let turn = data.b * 31.4;
+    let eye = normalize(normalize(view.world_position - middle) + vec3(sin(turn), 0.4 * sin(turn * 1.7), cos(turn)) * 0.26);
+    let away = normalize(middle.xz - world_from_local[3].xz + vec2(0.001, 0.0));
+    let roll = (fract(data.b * 91.7) - 0.5) * select(1.5, 0.30, upright);
+    let high = vec3(0.0, 1.0, 0.0) + vec3(away.x, 0.0, away.y) * select(0.75, select(0.10, 0.62, settings.tint.w < -0.5 || settings.tint.w > 0.2), upright) + vec3(-away.y, 0.0, away.x) * roll;
+    let up = normalize(high - eye * dot(high, eye) + vec3(0.001, 0.0, 0.0007));
+    let side = cross(up, eye);
+    return middle + (side * sign(card.y) + up * select(-1.0, 1.0, data.r > 0.5)) * 0.5 * size * length(m[1]);
+}
+
 @vertex
 fn vertex(vertex_in: Vertex) -> VertexOutput {
     let v = decompress_vertex(vertex_in, vertex_in.instance_index);
     var out: VertexOutput;
     let world_from_local = mesh_functions::get_world_from_local(vertex_in.instance_index);
     let origin = world_from_local[3].xyz;
-    let still = mesh_functions::mesh_position_local_to_world(world_from_local, vec4(v.position, 1.0)).xyz;
+    var still = mesh_functions::mesh_position_local_to_world(world_from_local, vec4(v.position, 1.0)).xyz;
+@if(VERTEX_UVS_B)
+    still = faced(still, world_from_local, v.color, v.uv_b);
     var world = sway(still, origin, v.color, globals.time);
 @if(PREPASS_PIPELINE && !PREPASS_FRAGMENT)
     if settings.tint.w > 0.5 && settings.climate.ground.y < 0.5 && abs(v.color.a) < 1.5 {
@@ -253,7 +279,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     // The greens of a real wood lean towards olive
     if settings.tint.w < 0.35 && settings.tint.w > -0.5 {
-        color = mix(vec3(dot(color, vec3(0.25, 0.65, 0.10))), color, 0.82) * vec3(1.03, 0.97, 1.0);
+        color = mix(vec3(dot(color, vec3(0.25, 0.65, 0.10))), color, 0.74) * vec3(1.02, 0.94, 1.0);
     }
     // Mushrooms, moss and flowers from the painted plates: as they are
     let painted = abs(settings.tint.w - 0.4) < 0.02;
@@ -274,7 +300,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     if settings.tint.w < -0.5 {
         // Dark green needles under white pads: the one makes the other
-        color = mix(color * vec3(0.44, 0.64, 0.72), texel.rgb * mix(vec3(0.58, 0.66, 0.80), vec3(1.02), in.color.g), white);
+        color = mix(color * vec3(0.44, 0.64, 0.72), texel.rgb * mix(vec3(0.62, 0.71, 0.86), vec3(1.06, 1.05, 1.04), smoothstep(0.05, 0.62, in.color.g)), white);
     }
     if solid {
         // Grains and small lumps, bright above, blue where it turns under
@@ -309,6 +335,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // and under the moon the crowns stay blue masses, never black ones
         let inner = (climate.sun.w * (1.0 - climate.wind.w) * 2500.0 + climate.wind.w * 1.1) * mix(0.55, 1.0, in.color.g);
         pbr_input.material.emissive = vec4(color * vec3(1.02, 1.08, 0.62) * inner * view.exposure, 0.0);
+    }
+    if settings.tint.w < -0.5 {
+        // Snow sends the light from grain to grain: its own shade is pale blue, never grey
+        pbr_input.material.emissive = vec4(color * white * vec3(0.66, 0.84, 1.10) * mix(700.0, 2300.0, climate.sun.w) * (1.0 - climate.wind.w) * (0.35 + 0.65 * in.color.g) * view.exposure, 0.0);
     }
     if painted {
         // People and flowers by night: the lit windows leave them more than a silhouette
