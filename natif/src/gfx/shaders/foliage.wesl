@@ -122,18 +122,6 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
     return out;
 }
 
-/// The cushion of snow that lies along the ridge of a fir bough, 0..1: lumps of its own on each one, none at its edges
-fn cushion(uv: vec2<f32>, bough: f32) -> f32 {
-    let c = uv * 3.0 - vec2(0.0, 1.0);
-    if c.x < 0.0 || c.x > 1.0 || c.y < 0.0 || c.y > 1.0 { return 0.0; }
-    let ridge = 1.0 - abs(c.x * 2.0 - 1.0);
-    let along = 1.0 - c.y;
-    let lumps = value2(vec2(c.x * 5.0, c.y * 6.0) + bough * 91.0) * 0.65 + value2(vec2(c.x * 13.0, c.y * 15.0) + bough * 37.0) * 0.35;
-    // Broad at the middle of the bough, drawn in towards its point
-    let broad = smoothstep(0.02, 0.22, along) * smoothstep(1.0, 0.72, along);
-    return smoothstep(0.50, 0.66, ridge * 0.72 + (lumps - 0.5) * 0.85) * step(0.12, broad) * smoothstep(0.0, 0.5, broad);
-}
-
 @if(!PREPASS_PIPELINE || PREPASS_FRAGMENT)
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
@@ -163,11 +151,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let across = normalize(cross(dpdx(in.world_position.xyz), dpdy(in.world_position.xyz)));
         if abs(dot(across, normalize(view.world_position - in.world_position.xyz))) < 0.24 { discard; }
     }
-    var pad = 0.0;
     if solid { texel = vec4(0.86, 0.89, 0.93, 1.0); }
-    if settings.tint.w < -0.5 && !solid { pad = cushion(in.uv, in.color.b) * settings.climate.ground.y; }
     // The smaller versions of the picture lose the tips of the leaves: the crown would turn to lace with the distance
-    if settings.tint.w < 0.5 && texel.a < mix(0.5, 0.30, smoothstep(12.0, 60.0, off) * step(settings.tint.w, 0.35)) && pad < 0.5 { discard; }
+    if settings.tint.w < 0.5 && texel.a < mix(0.5, 0.30, smoothstep(12.0, 60.0, off) * step(settings.tint.w, 0.35)) { discard; }
 
 @if(PREPASS_PIPELINE && !DEFERRED_PREPASS) {
     var out: FragmentOutput;
@@ -244,11 +230,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         n = normalize(mix(normalize(n + face * 0.6), normalize(n * 0.5 - face * 0.8 + sun * 0.7), behind));
     }
     // Winter leaves already carry their snow: neither the hour of autumn nor the shade of the crown may soil it
-    let white = select(0.0, smoothstep(0.35, 0.75, min(texel.r, texel.b)), settings.tint.w < -0.5) * select(1.0, 0.42, in.uv.x < 0.3333 && in.uv.y > 0.3333 && in.uv.y < 0.6667);
+    let white = select(0.0, smoothstep(0.35, 0.75, min(texel.r, texel.b)), settings.tint.w < -0.5);
     if settings.tint.w < 0.5 {
         color *= mix(mix(vec3(1.0), vec3(1.18, 1.03, 0.72), warm * warm * 0.7), vec3(1.0), white);
         // The heart of the crown is deep and cool, the leaves of its edge take the light
-        color *= mix(vec3(0.56, 0.65, 0.56), vec3(1.10), smoothstep(0.10, 0.92, in.color.g));
+        color *= mix(vec3(0.48, 0.58, 0.52), vec3(1.10), smoothstep(0.12, 0.86, in.color.g));
         // The boughs form masses: some take the light, others keep the shade between them, each with its own green
         let q = in.world_position.xyz;
         let mass = value2(vec2(q.x + q.y * 0.6, q.z - q.y * 0.8) / 1.15) * 0.65 + value2(vec2(q.x - q.z * 0.7, q.y * 1.3) / 0.52) * 0.35;
@@ -259,7 +245,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Under a closed sky the light comes from everywhere and goes through the crown: it is never a black mass
         color *= 1.0 + mix(0.75, 0.95, climate.wind.z) * (1.0 - climate.sun.w) * (1.0 - climate.wind.w) * (1.0 - climate.ground.y) * (1.0 - 0.55 * climate.season.x);
         // Young leaves are fresh green, not lime: what leans to yellow is brought back
-        let lime = smoothstep(0.62, 0.86, color.r / max(color.g, 0.01)) * step(color.r, color.g * 1.02) * (1.0 - climate.season.x) * (1.0 - climate.wind.w);
+        let lime = smoothstep(0.50, 0.76, color.r / max(color.g, 0.01)) * step(color.r, color.g * 1.02) * (1.0 - climate.season.x) * (1.0 - climate.wind.w);
         color *= mix(vec3(1.0), vec3(0.74, 0.90, 0.98), lime * (0.75 + 0.25 * (1.0 - climate.sun.w)));
         // The yellow of the birches is old gold, never lemon
         let lemon = smoothstep(0.80, 1.02, color.g / max(color.r, 0.01)) * climate.season.x;
@@ -288,10 +274,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     if settings.tint.w < -0.5 {
         // Dark green needles under white pads: the one makes the other
-        color = mix(color * vec3(0.27, 0.45, 0.39), texel.rgb * mix(0.58, 1.10, in.color.g), white);
-        // The cushions are round: bright on their crown, blue where they turn down
-        let crest = 1.0 - abs(in.uv.x * 6.0 - 1.0);
-        color = mix(color, mix(vec3(0.42, 0.52, 0.66), vec3(0.86, 0.89, 0.93), smoothstep(0.05, 0.75, crest * 0.7 + pad * 0.3)) * mix(0.72, 1.0, in.color.g), pad);
+        color = mix(color * vec3(0.44, 0.64, 0.72), texel.rgb * mix(vec3(0.58, 0.66, 0.80), vec3(1.02), in.color.g), white);
     }
     if solid {
         // Grains and small lumps, bright above, blue where it turns under

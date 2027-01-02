@@ -69,11 +69,11 @@ pub fn trunk(out: &mut Shape, path: &[Vec3], r0: f32, r1: f32, flare: f32, roots
             (0..sides)
                 .map(|k| {
                     let a = k as f32 / sides as f32 * TAU;
-                    let lobe = roots.iter().map(|b| (a - b).cos().max(0.0).powi(7)).fold(0.0, f32::max);
-                    let knot = fbm(a.cos() * 1.4 + y * 0.45, a.sin() * 1.4, seed, 3) * 0.24;
+                    let lobe = roots.iter().map(|b| (a - b).cos().max(0.0).powi(if sides > 12 { 22 } else { 7 })).fold(0.0, f32::max);
+                    let knot = fbm(a.cos() * 1.4 + y * 0.45, a.sin() * 1.4, seed, 3) * 0.20 + fbm(a.cos() * 2.6, y * 1.9 + a.sin() * 2.6, seed + 9, 2) * 0.16;
                     // Each root goes on up the trunk as a rib that melts away under the crown
                     let rib = (lobe - 0.35) * 0.16 * (1.0 - f).powi(2);
-                    let r = r0.lerp(r1, f.powf(0.85)) * (1.0 + knot + rib) + r0 * open * (0.22 + 1.05 * lobe);
+                    let r = r0.lerp(r1, f.powf(0.85)) * (1.0 + knot + rib) + r0 * open * (0.08 + 1.20 * lobe);
                     centre(y) + Vec3::new(a.cos(), 0.0, a.sin()) * r
                 })
                 .collect()
@@ -103,16 +103,16 @@ pub fn limb(out: &mut Shape, path: &[Vec3], r0: f32, r1: f32, sides: usize, free
 
 /// Roots that run over the ground before they dive into it
 pub fn root(out: &mut Shape, a: f32, r: f32, rng: &mut Rng) {
-    let long = r * rng.range(4.2, 6.4);
+    let long = r * rng.range(4.8, 7.4);
     let bend = rng.centered() * 1.5;
-    let path: Vec<Vec3> = [(0.7f32, 1.15f32, 0.0f32), (1.4, 0.52, 0.2), (2.2, 0.20, 0.45), (3.1, 0.02, 0.5), (long / r, -1.2, 1.0)]
+    let path: Vec<Vec3> = [(0.6f32, 1.35f32, 0.0f32), (1.3, 0.72, 0.2), (2.2, 0.38, 0.45), (3.3, 0.16, 0.5), (long / r, -1.0, 1.0)]
         .iter()
         .map(|&(d, y, f)| {
             let b = a + bend * f * 0.5;
             Vec3::new(b.cos() * d * r, y * r - if f == 1.0 { 0.35 } else { 0.0 }, b.sin() * d * r)
         })
         .collect();
-    limb(out, &flowing(&path, 2), r * 0.42, r * 0.10, 7, (0.0, 0.0), 0.9);
+    limb(out, &flowing(&path, 2), r * 0.36, r * 0.09, 7, (0.0, 0.0), 0.9);
 }
 
 pub struct Bough {

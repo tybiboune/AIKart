@@ -71,8 +71,8 @@ pub(super) fn broken(p: Vec3, seed: u32) -> (f32, f32) {
     (big * 1.75 - wide * 1.15 + small * 0.46 - thin * 0.30, (wide * 0.85).max(thin * 0.45))
 }
 
-/// Pieces of cliff: their mesh, in world coordinates. In winter the snow swells and rounds the ledges.
-pub fn cliffs(track: &Track, terrain: &Terrain, winter: bool) -> Vec<Shape> {
+/// Pieces of cliff: their mesh, in world coordinates
+pub fn cliffs(track: &Track, terrain: &Terrain) -> Vec<Shape> {
     let row = terrain.segments + 1;
     let half = track.width() / 2.0;
     let side = terrain.size / 2.0;
@@ -107,7 +107,7 @@ pub fn cliffs(track: &Track, terrain: &Terrain, winter: bool) -> Vec<Shape> {
             let fine = PIECE * FINE;
             let mut s = Shape::default();
             // More rings of points around, so that the normals of neighbouring pieces agree
-            let ring = if winter { 3 } else { 1 };
+            let ring = 1;
             let wide = fine + 1 + 2 * ring;
             let point = |a: f32, b: f32| -> (Vec3, f32, f32) {
                 let (u, v) = (a / FINE as f32, b / FINE as f32);
@@ -128,26 +128,7 @@ pub fn cliffs(track: &Track, terrain: &Terrain, winter: bool) -> Vec<Shape> {
                 (p + n * out, w, dark * smoothstep(0.1, 0.5, w))
             };
             let r = ring as i32;
-            let mut grid: Vec<(Vec3, f32, f32)> = (-r..=fine as i32 + r).flat_map(|b| (-r..=fine as i32 + r).map(move |a| (a, b))).map(|(a, b)| point(a as f32, b as f32)).collect();
-            if winter {
-                let lift: Vec<f32> = (0..wide * wide)
-                    .map(|k| {
-                        let (a, b) = (k % wide, k / wide);
-                        if a == 0 || b == 0 || a == wide - 1 || b == wide - 1 {
-                            return 0.0;
-                        }
-                        let n = (grid[k + wide].0 - grid[k - wide].0).cross(grid[k + 1].0 - grid[k - 1].0).normalize_or(Vec3::Y);
-                        smoothstep(0.42, 0.78, n.y) * smoothstep(0.02, 0.3, grid[k].1) * (1.0 + 0.5 * fbm(grid[k].0.x / 2.3, grid[k].0.z / 2.3, 17, 2))
-                    })
-                    .collect();
-                for b in 1..wide - 1 {
-                    for a in 1..wide - 1 {
-                        let k = b * wide + a;
-                        let around = (lift[k - 1] + lift[k + 1] + lift[k - wide] + lift[k + wide]) * 0.25;
-                        grid[k].0.y += 0.34 * (lift[k] * 0.45 + around * 0.55);
-                    }
-                }
-            }
+            let grid: Vec<(Vec3, f32, f32)> = (-r..=fine as i32 + r).flat_map(|b| (-r..=fine as i32 + r).map(move |a| (a, b))).map(|(a, b)| point(a as f32, b as f32)).collect();
             let g = |a: usize, b: usize| grid[(b + ring - 1) * wide + a + ring - 1];
             let dress = |s: &mut Shape, p: Vec3, n: Vec3, dark: f32| -> u32 {
                     // Earth and grass on the ledges
@@ -177,7 +158,7 @@ pub fn cliffs(track: &Track, terrain: &Terrain, winter: bool) -> Vec<Shape> {
                     return None;
                 }
                 let id = *middles.entry(at).or_insert_with(|| {
-                    if winter || s.vertices[i.1 as usize].pos.distance_squared(s.vertices[j.1 as usize].pos) < LONG * LONG {
+                    if s.vertices[i.1 as usize].pos.distance_squared(s.vertices[j.1 as usize].pos) < LONG * LONG {
                         return None;
                     }
                     let (a, b) = (at.0 as f32 * 0.25, at.1 as f32 * 0.25);
@@ -292,7 +273,7 @@ pub fn barriers(track: &Track) -> Vec<Shape> {
 }
 
 /// A point of the broken face of a cliff, above a place of the land
-fn face(track: &Track, terrain: &Terrain, x: f32, z: f32) -> Vec3 {
+pub(super) fn face(track: &Track, terrain: &Terrain, x: f32, z: f32) -> Vec3 {
     let (p, n) = (Vec3::new(x, terrain.height(x, z), z), terrain.normal(x, z));
     let relief = broken(p, terrain.seed as u32).0 * smoothstep(0.14, 0.3, 1.0 - n.y);
     let room = track.closest(x, z).1 - (track.width() / 2.0 + SHOULDER_WIDTH + 0.45);

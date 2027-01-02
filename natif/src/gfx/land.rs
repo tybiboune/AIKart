@@ -69,7 +69,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, canopy: &Canopy, library: &Li
             commands.spawn((Level, Mesh3d(meshes.add(tile(terrain, canopy, tx * TILE, tz * TILE))), MeshMaterial3d(land.clone())));
         }
     }
-    let rocks = super::rock::cliffs(track, terrain, race.world.weather.winter());
+    let rocks = super::rock::cliffs(track, terrain);
     info!("rock: {} pieces, {} points", rocks.len(), rocks.iter().map(|s| s.vertices.len()).sum::<usize>());
     for s in rocks {
         // From afar the land beneath is enough

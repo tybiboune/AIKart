@@ -346,11 +346,11 @@ pub fn follow_weather(
     *haze = Haze(
         veil.lerp(clear * 1.25, fair),
         fair * 0.00034 + mist * 0.0070 * (1.0 - overcast) + overcast * (s.fog * lerp(0.0026, 0.00020, thunder) + s.rain * lerp(0.0014, 0.00014, thunder) + s.storm * 0.00006 + s.snow * (0.0022 + 0.0110 * s.storm)),
-        (spread + Vec3::new(1.0, 0.74, 0.46) * 3_200.0 * fair * height.powf(0.35)) / (lux::RAW_SUNLIGHT * through),
+        (spread + Vec3::new(1.0, 0.74, 0.46).lerp(Vec3::new(0.62, 0.76, 1.0) * 0.55, w.snow_cover) * 3_200.0 * fair * height.powf(0.35)) / (lux::RAW_SUNLIGHT * through),
     );
     // Only a trace of it in the mist: over hundreds of metres this volume takes away more light than it gives
     let thick = (s.fog * 0.0009 + s.rain * 0.0015 + s.snow * s.snow * 0.006) * (1.0 - smoothstep(0.3, 0.7, overcast));
-    let low = smoothstep(0.35, 0.12, daylight.elevation) * (1.0 - daylight.night) * (1.0 - overcast) * 0.0035;
+    let low = smoothstep(0.35, 0.12, daylight.elevation) * (1.0 - daylight.night) * (1.0 - overcast) * 0.0035 * (1.0 - 0.82 * w.snow_cover);
     // Under the crowns the air is damp: the sun draws shafts in it
     let (eye, chase) = *camera;
     let eye = eye.translation();
@@ -363,7 +363,7 @@ pub fn follow_weather(
     let c = ambient.color.to_linear();
     let green = under * (1.0 - daylight.night) * (1.0 - overcast) * (1.0 - w.snow_cover);
     ambient.color = Color::linear_rgb(c.red * lerp(1.0, 0.95, green), c.green, c.blue * lerp(1.0, 0.78, green));
-    fog.density_factor = thick + low + under * 0.0026 * (1.0 - overcast) * (1.0 - s.snow * 0.6);
+    fog.density_factor = thick + low + under * 0.0026 * (1.0 - 0.93 * w.snow_cover) * (1.0 - overcast) * (1.0 - s.snow * 0.6);
     // Spots of sun keep their edges, though the leaves that draw them are high above the road
     // A wide sun drowns the shadow of a kart in the penumbra of the houses, and blurs the play of the leaves
     // The moon keeps a wide one: on a wet road its shadows would cut black holes in the reflections
@@ -373,7 +373,7 @@ pub fn follow_weather(
     ambient.brightness *= 1.0 - 0.55 * mist * chase.tunnel;
     fog.scattering_asymmetry = lerp(0.8, 0.42, under);
     // Milk-white in the open, gold under the leaves
-    let tint = Vec3::new(6.6, 6.2, 5.2).lerp(Vec3::new(3.0, 3.0, 3.1), w.snow_cover);
+    let tint = Vec3::new(6.6, 6.2, 5.2).lerp(Vec3::new(3.0, 3.0, 3.9), w.snow_cover);
     let tint = Vec3::ONE.lerp(tint, under);
     fog.light_tint = Color::linear_rgb(tint.x, tint.y, tint.z);
     // Only the air below the crowns: above them it is all in the sun, and would veil the shafts

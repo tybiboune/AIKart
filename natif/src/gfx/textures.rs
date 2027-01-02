@@ -726,6 +726,11 @@ pub struct TextureSet {
     pub mossy: Image,
     pub birch: Image,
     pub birch_surface: Image,
+    pub beech: Image,
+    pub beech_surface: Image,
+    /// Bare crooked boughs, the last four under moss and lichen
+    pub dead_wood: Image,
+    pub dead_wood_surface: Image,
 }
 
 pub fn build_all() -> TextureSet {
@@ -747,13 +752,15 @@ pub fn build_all() -> TextureSet {
         &|| plate(include_bytes!("../../art/textures/planche-portes.png")),
         &|| plate(include_bytes!("../../art/textures/planche-marche.png")),
         &|| plate(include_bytes!("../../art/textures/planche-linge.png")),
-        &|| bark_maps(include_bytes!("../../art/textures/ecorce-pin.jpg"), 0.9),
-        &|| bark_maps(include_bytes!("../../art/textures/ecorce-sapin.jpg"), 0.9),
-        &|| bark_maps(include_bytes!("../../art/textures/ecorce-chene.jpg"), 0.9),
-        &|| bark_maps(include_bytes!("../../art/textures/ecorce-platane.jpg"), 0.9),
+        &|| bark_maps(include_bytes!("../../art/textures/ecorce-pin.jpg"), Some((include_bytes!("../../art/textures/ecorce-pin-relief.jpg"), 0.7)), 0.9),
+        &|| bark_maps(include_bytes!("../../art/textures/ecorce-sapin.jpg"), Some((include_bytes!("../../art/textures/ecorce-sapin-relief.jpg"), 0.7)), 0.9),
+        &|| bark_maps(include_bytes!("../../art/textures/ecorce-chene.jpg"), Some((include_bytes!("../../art/textures/ecorce-chene-relief.jpg"), 0.7)), 0.9),
+        &|| bark_maps(include_bytes!("../../art/textures/ecorce-platane.jpg"), None, 0.9),
         &|| plate(include_bytes!("../../art/textures/planche-enseignes.png")),
-        &|| bark_maps(include_bytes!("../../art/textures/ecorce-moussue.jpg"), 0.8),
-        &|| bark_maps(include_bytes!("../../art/textures/ecorce-bouleau.jpg"), 0.9),
+        &|| bark_maps(include_bytes!("../../art/textures/ecorce-moussue.jpg"), None, 0.8),
+        &|| bark_maps(include_bytes!("../../art/textures/ecorce-bouleau.jpg"), Some((include_bytes!("../../art/textures/ecorce-bouleau-relief.jpg"), 0.5)), 0.9),
+        &|| bark_maps(include_bytes!("../../art/textures/ecorce-hetre.jpg"), Some((include_bytes!("../../art/textures/ecorce-hetre-relief.jpg"), 0.2)), 0.9),
+        &|| plate(include_bytes!("../../art/textures/planche-bois-mort.png")),
     ])
     .into_iter();
     let mut next = || made.next().expect("one pair for each job");
@@ -780,6 +787,8 @@ pub fn build_all() -> TextureSet {
     let (signs, signs_surface) = next();
     let (mossy, _) = next();
     let (birch, birch_surface) = next();
+    let (beech, beech_surface) = next();
+    let (dead_wood, dead_wood_surface) = next();
     TextureSet {
         albedo,
         surface,
@@ -831,6 +840,10 @@ pub fn build_all() -> TextureSet {
         mossy,
         birch,
         birch_surface,
+        beech,
+        beech_surface,
+        dead_wood,
+        dead_wood_surface,
     }
 }
 
@@ -1014,8 +1027,22 @@ fn cloud_detail() -> Image {
     volume(32, |p| billow(p * 3.0, 3, 21) * 0.6 + billow(p * 6.0, 6, 22) * 0.3 + billow(p * 12.0, 12, 23) * 0.1)
 }
 
-/// Cells of the foliage atlas (3 x 3): oak, birch, fern / fir branch, bush, beech / ivy, pine, four wild flowers
-pub const FOLIAGE_CELLS: usize = 3;
+/// Cells of the foliage atlas (4 x 4): oak, birch, fern / fir branch, bush, beech / ivy, pine, four wild flowers;
+/// the last column and the last row hold other bouquets of the same trees
+pub const FOLIAGE_CELLS: usize = 4;
+pub const OAK: [(u8, u8); 3] = [(0, 0), (3, 0), (3, 1)];
+pub const BEECH: [(u8, u8); 3] = [(2, 1), (3, 2), (3, 3)];
+pub const BIRCH: [(u8, u8); 2] = [(1, 0), (0, 3)];
+pub const PINE: [(u8, u8); 2] = [(1, 2), (2, 3)];
+pub const FIR: [(u8, u8); 2] = [(0, 1), (1, 3)];
+/// In winter: fir boughs under their load of snow
+pub const FIR_WHITE: [(u8, u8); 3] = [(0, 1), (2, 2), (1, 3)];
+/// One of the bouquets of a tree, as painted or seen in a mirror
+pub fn bouquet(cells: &[(u8, u8)], rng: &mut Rng) -> Rect {
+    let c = *rng.pick(cells);
+    let r = foliage_cell(Vec2::new(c.0 as f32, c.1 as f32));
+    if rng.chance(0.5) { r } else { Rect { min: Vec2::new(r.max.x, r.min.y), max: Vec2::new(r.min.x, r.max.y) } }
+}
 /// Where a cell lies in the atlas
 pub fn foliage_cell(cell: Vec2) -> Rect {
     let n = FOLIAGE_CELLS as f32;
@@ -1083,6 +1110,9 @@ struct Leaves {
 impl Leaves {
     /// A branch painted from the front, on a transparent ground: its relief is read from its light and shade
     fn branch(&mut self, cell: (usize, usize), bytes: &[u8], light: f32) {
+        self.tinted(cell, bytes, Vec3::splat(light));
+    }
+    fn tinted(&mut self, cell: (usize, usize), bytes: &[u8], light: Vec3) {
         let picture = picture(bytes, "png");
         let half = self.size / FOLIAGE_CELLS;
         assert_eq!(picture.width() as usize, half, "a branch fills its cell");
@@ -1189,7 +1219,7 @@ enum Leafage {
 }
 fn foliage_atlas(kind: Leafage) -> (Image, Image) {
     let frosted = kind == Leafage::Frost;
-    const N: usize = 1536;
+    const N: usize = 2048;
     let half = (N / FOLIAGE_CELLS) as f32;
     let mut l = Leaves { size: N, color: vec![Vec4::ZERO; N * N], normal: vec![Vec3::Z; N * N], height: vec![0.0; N * N] };
     let mut rng = Rng::new(7);
@@ -1232,27 +1262,47 @@ fn foliage_atlas(kind: Leafage) -> (Image, Image) {
     // Branches drawn by hand, one to a cell
     macro_rules! art { ($name:literal) => { include_bytes!(concat!("../../art/textures/", $name, ".png")) }; }
     if frosted {
-        for cell in [(0, 0), (1, 0), (2, 1)] {
+        for cell in [(0, 0), (3, 0), (3, 1), (1, 0), (0, 3), (2, 1), (3, 2), (3, 3)] {
             l.branch(cell, art!("branche-givree"), 0.95);
         }
-        l.branch((0, 1), art!("branche-sapin-neige"), 1.0);
-        // Under a load of modelled snow the needles are bare and dark
-        l.branch((2, 2), art!("branche-sapin"), 0.9);
+        l.branch((0, 1), art!("bouquet-sapin-neige-1"), 1.0);
+        l.branch((2, 2), art!("bouquet-sapin-neige-2"), 1.0);
+        l.branch((1, 3), art!("bouquet-sapin-neige-3"), 1.0);
         l.branch((2, 0), art!("fougere-neige"), 0.95);
         l.branch((0, 2), art!("lierre-neige"), 1.0);
     } else {
-        let [oak, beech, birch, bush, fir]: [&[u8]; 5] = match kind {
-            Leafage::South => [art!("branche-chene"), art!("branche-hetre"), art!("branche-bougainvillier"), art!("branche-olivier"), art!("branche-cypres")],
-            Leafage::Autumn => [art!("branche-chene-automne"), art!("branche-hetre-automne"), art!("branche-bouleau-automne"), art!("branche-hetre-automne"), art!("branche-sapin")],
-            Leafage::Provence => [art!("branche-platane"), art!("branche-olivier"), art!("branche-olivier"), art!("branche-noisetier"), art!("branche-sapin")],
-            _ => [art!("branche-chene"), art!("branche-hetre"), art!("branche-bouleau"), art!("branche-noisetier"), art!("branche-sapin")],
+        type Three = [&'static [u8]; 3];
+        type Two = [&'static [u8]; 2];
+        let oaks: Three = [art!("bouquet-chene-1"), art!("bouquet-chene-2"), art!("bouquet-chene-3")];
+        let beeches: Three = [art!("bouquet-hetre-1"), art!("bouquet-hetre-2"), art!("bouquet-hetre-3")];
+        let firs: Two = [art!("bouquet-sapin-1"), art!("bouquet-sapin-2")];
+        let (oak, beech, birch, bush, fir): (Three, Three, Two, &[u8], Two) = match kind {
+            Leafage::South => (oaks, beeches, [art!("branche-bougainvillier"); 2], art!("branche-olivier"), [art!("branche-cypres"); 2]),
+            Leafage::Autumn => (
+                [art!("bouquet-chene-automne-1"), art!("bouquet-chene-automne-2"), art!("bouquet-chene-automne-3")],
+                [art!("bouquet-hetre-automne-1"), art!("bouquet-hetre-automne-2"), art!("bouquet-hetre-automne-3")],
+                [art!("branche-bouleau-automne"); 2],
+                art!("branche-hetre-automne"),
+                firs,
+            ),
+            Leafage::Provence => ([art!("branche-platane"); 3], [art!("branche-olivier"); 3], [art!("branche-olivier"); 2], art!("branche-noisetier"), firs),
+            _ => (oaks, beeches, [art!("bouquet-bouleau-1"), art!("bouquet-bouleau-2")], art!("branche-noisetier"), firs),
         };
         let south = kind == Leafage::South;
-        l.branch((0, 0), oak, 0.92);
-        l.branch((2, 1), beech, 0.88);
-        l.branch((1, 0), birch, if south { 0.95 } else { 0.9 });
+        let at = |c: (u8, u8)| (c.0 as usize, c.1 as usize);
+        for (k, c) in OAK.into_iter().enumerate() {
+            l.tinted(at(c), oak[k], if matches!(kind, Leafage::Provence | Leafage::Autumn) { Vec3::splat(0.92) } else { Vec3::new(1.20, 1.36, 1.36) });
+        }
+        for (k, c) in BEECH.into_iter().enumerate() {
+            l.tinted(at(c), beech[k], if matches!(kind, Leafage::Provence | Leafage::Autumn) { Vec3::splat(0.88) } else { Vec3::new(1.00, 0.98, 1.35) });
+        }
+        for (k, c) in BIRCH.into_iter().enumerate() {
+            l.branch(at(c), birch[k], if south { 0.95 } else { 1.08 });
+        }
+        for (k, c) in FIR.into_iter().enumerate() {
+            l.branch(at(c), fir[k], if south { 0.92 } else { 1.0 });
+        }
         l.branch((1, 1), bush, if south { 0.92 } else { 0.85 });
-        l.branch((0, 1), fir, if south { 0.92 } else { 0.86 });
         l.branch((2, 0), art!("fougere"), 0.9);
         l.branch((0, 2), if kind == Leafage::Provence { art!("branche-vigne") } else { art!("lierre") }, 0.9);
         l.branch((2, 2), art!("fleurs"), 0.95);
@@ -1268,7 +1318,8 @@ fn foliage_atlas(kind: Leafage) -> (Image, Image) {
             }
         }
     }
-    l.branch((1, 2), art!("branche-pin"), 0.95);
+    l.branch((1, 2), art!("bouquet-pin-1"), 0.95);
+    l.branch((2, 3), art!("bouquet-pin-2"), 0.95);
     // Colour bleeds under the transparent texels so that the edges do not darken
     for _ in 0..12 {
         let before = l.color.clone();
@@ -1350,8 +1401,12 @@ fn encode_cutout(mut level: Vec<Shaded>, size: usize) -> (Image, Image) {
     (a, b)
 }
 
-fn bark_maps(bytes: &[u8], light: f32) -> (Image, Image) {
+fn bark_maps(bytes: &[u8], relief: Option<(&[u8], f32)>, light: f32) -> (Image, Image) {
     let canvas = painted(bytes, light);
+    let canvas = match relief {
+        Some((relief, trust)) => carved(canvas, relief, trust),
+        None => canvas,
+    };
     let n = canvas.size;
     let (color, surface, mips) = encode(shade(&canvas, 30.0), n);
     let size = Extent3d { width: n as u32, height: n as u32, depth_or_array_layers: 1 };

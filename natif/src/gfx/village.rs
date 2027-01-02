@@ -625,12 +625,23 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, meshes: &mut Ass
             ));
         }
     }
+    if race.world.weather.winter() {
+        let caps = super::winter::caps(&race.world.track, &race.world.terrain);
+        info!("snow on the cliffs: {} points", caps.iter().map(|s| s.vertices.len()).sum::<usize>());
+        for s in caps {
+            commands.spawn((Level, Mesh3d(meshes.add(s.textured())), MeshMaterial3d(material.clone())));
+        }
+    }
     for s in super::rock::barriers(&race.world.track) {
         commands.spawn((Level, Mesh3d(meshes.add(s.textured())), MeshMaterial3d(material.clone())));
     }
     let (models, places) = {
         let mut spots = super::rock::ledges(&race.world.track, &race.world.terrain, race.world.track.spec.look());
         spots.extend(site.gorge.iter().flat_map(|(_, built)| built.bushes.iter().copied()));
+        // Nothing is in flower on the cliffs in winter
+        if race.world.weather.winter() {
+            spots.clear();
+        }
         street::tufts(&spots)
     };
     info!("cliffs: {} plants on their ledges", places.len());
