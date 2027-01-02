@@ -4,8 +4,8 @@ use super::life;
 use crate::game::Race;
 use aikart_sim::noise::smoothstep;
 use aikart_sim::rng::Rng;
-use aikart_sim::terrain::WATER_LEVEL;
-use aikart_sim::track::{Style, BANK_REACH, SHOULDER_WIDTH};
+use aikart_sim::terrain::{Terrain, WATER_LEVEL};
+use aikart_sim::track::{Style, Track, BANK_REACH, SHOULDER_WIDTH};
 use bevy::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -205,6 +205,8 @@ impl Site {
             site.plots.push(Plot { kind, at: turned(p, front.with_y(0.0).normalize_or(Vec3::Z)), seed: rng.next_u32(), size: Vec3::ZERO });
         }
 
+        close_views(track, terrain, &mut rng, edge, &mut site, &fits, &turned);
+
         // Lamps along the road of the hamlet, on alternate sides, and a low wall in front of the gardens
         let street = |site: &Site, p: Vec3| site.plots.iter().filter(|o| o.at.translation.distance(p) < 32.0 && o.kind != Building::Mill).count() >= 3;
         let steps = (track.length / 22.0) as usize;
@@ -322,4 +324,97 @@ impl Site {
         super::boards::plan(track, terrain, &mut site);
         site
     }
+}
+
+/// A bell tower and a few roofs where the road leads the eye: at the end of each street, then on the best heights
+fn close_views(
+    track: &Track,
+    terrain: &Terrain,
+    rng: &mut Rng,
+    edge: f32,
+    site: &mut Site,
+    fits: &impl Fn(&Site, Vec3, f32, f32, f32) -> bool,
+    turned: &impl Fn(Vec3, Vec3) -> Transform,
+) {
+    const MOST: usize = 4;
+    let metre = 1.0 / track.length;
+    let wrap = aikart_sim::track::wrap;
+    // The best place seen from `t`: how well it shows, and where
+    let best = |site: &Site, t: f32| -> Option<(f32, Vec3, Vec3)> {
+        let eye = track.frame(t).pos + Vec3::Y * 1.9;
+        let way = (track.frame(wrap(t + 55.0 * metre)).pos - track.frame(t).pos).with_y(0.0).normalize_or_zero();
+        let mut found: Option<(f32, Vec3, Vec3)> = None;
+        for far in 0..17 {
+            let far = 105.0 + far as f32 * 13.0;
+            for k in -6..=6 {
+                let angle = k as f32 * 0.045;
+                let p = eye + Quat::from_rotation_y(angle) * way * far;
+                let p = p.with_y(terrain.height(p.x, p.z));
+                if !fits(site, p, 12.0, 6.0, edge + 4.0) {
+                    continue;
+                }
+                // The land must leave the tower in sight
+                let head = p + Vec3::Y * 15.0;
+                let hidden = (1..20).map(|i| eye.lerp(head, i as f32 / 20.0)).any(|q| terrain.height(q.x, q.z) > q.y - 1.0);
+                if hidden {
+                    continue;
+                }
+                let high = (p.y - eye.y) / far;
+                let score = 1.0 + high.clamp(-0.1, 0.22) * 3.0 - angle.abs() * 1.6 - (far - 170.0).abs() / 260.0;
+                if found.is_none_or(|f| score > f.0) {
+                    found = Some((score, p, eye));
+                }
+            }
+        }
+        found
+    };
+    let mut place = |site: &mut Site, p: Vec3, eye: Vec3| {
+        let front = (eye - p).with_y(0.0).normalize_or(Vec3::Z);
+        // Turned a little: two sides of the tower tell its shape
+        let front = Quat::from_rotation_y(if rng.chance(0.5) { 0.45 } else { -0.45 }) * front;
+        site.plots.push(Plot { kind: Building::Church, at: turned(p, front), seed: rng.next_u32(), size: Vec3::ZERO });
+        for k in 0..26 {
+            let q = p + Quat::from_rotation_y(rng.f() * std::f32::consts::TAU) * Vec3::X * rng.range(19.0, 42.0);
+            if site.plots.len() > 64 || k > 8 && rng.chance(0.5) || !fits(site, q, 6.5, 4.5, edge + 4.0) {
+                continue;
+            }
+            let front = Quat::from_rotation_y(rng.centered() * 1.2) * (eye - q).with_y(0.0).normalize_or(Vec3::Z);
+            site.plots.push(Plot { kind: Building::House, at: turned(q, front), seed: rng.next_u32(), size: Vec3::ZERO });
+        }
+        // No tree right before it
+        let way = (eye - p).with_y(0.0).normalize_or(Vec3::Z);
+        site.clear.extend((2..8).map(|k| ((p + way * k as f32 * 9.0).xz(), 8.0)));
+    };
+    let seen = |site: &Site, eye: Vec3, p: Vec3| site.plots.iter().any(|o| o.kind == Building::Church && (o.at.translation.distance(p) < 240.0 || o.at.translation.distance(eye) < 90.0));
+    let mut count = 0;
+    for street in &track.streets {
+        for share in [0.15, 0.4, 0.65] {
+            if let Some((_, p, eye)) = best(site, wrap(street.start + street.len * share)) {
+                if alone(site, p) {
+                    place(site, p, eye);
+                    count += 1;
+                    break;
+                }
+            }
+        }
+    }
+    let steps = (track.length / 45.0) as usize;
+    let mut views: Vec<(f32, Vec3, Vec3)> = (0..steps).map(|k| k as f32 / steps as f32).filter(|t| !track.in_tunnel(*t) && !track.walled(*t)).filter_map(|t| best(site, t)).collect();
+    views.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for (_, p, eye) in views {
+        if count >= MOST {
+            break;
+        }
+        if seen(site, eye, p) || !fits(site, p, 12.0, 6.0, edge + 4.0) {
+            continue;
+        }
+        place(site, p, eye);
+        count += 1;
+    }
+    info!("landmarks: {count}");
+}
+
+/// Two bell towers never stand side by side
+fn alone(site: &Site, p: Vec3) -> bool {
+    site.plots.iter().all(|o| o.kind != Building::Church || o.at.translation.distance(p) > 120.0)
 }

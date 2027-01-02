@@ -348,8 +348,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
 
     // Under the trees: dead leaves, moss, twigs. Its share is what the colours have beyond one.
-    let shade = saturate(in.color.r + in.color.g + in.color.b + in.color.a - 1.0) * settings.options.x * (1.0 - settings.options.z);
     let autumn = settings.climate.season.x;
+    // In autumn the wind carries the leaves over the meadows too
+    let blown = 0.42 * autumn * saturate(raw.x + raw.y) * smoothstep(150.0, 60.0, distance);
+    let shade = saturate(in.color.r + in.color.g + in.color.b + in.color.a - 1.0 + blown) * settings.options.x * (1.0 - settings.options.z);
     if shade > 0.02 {
         let dead = select(14u, 20u, autumn > 0.5);
         let s = sample_layer(dead, uv * 0.5, gx * 0.5, gy * 0.5, pick);

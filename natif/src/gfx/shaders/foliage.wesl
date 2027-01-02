@@ -278,7 +278,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Needles let little light through
         behind = smoothstep(0.12, -0.30, dot(face, sun)) * day * (1.0 - settings.tint.w * 2.6);
         let towards = saturate(dot(-pbr_input.V, sun));
-        let glow = mix(0.66, 1.70, towards * towards) * mix(0.75, 1.15, surface.a);
+        let glow = mix(0.62, 1.50, towards * towards) * mix(0.75, 1.15, surface.a);
         let crossed = pow(color, vec3(0.92)) * vec3(0.55, 0.72, 0.37) * glow;
         let front = color * mix(vec3(1.0), vec3(0.88, 0.97, 0.66), day);
         color = min(mix(front, crossed * mix(vec3(1.0), vec3(1.22, 1.0, 0.86), climate.season.x), behind), vec3(0.88));
@@ -311,7 +311,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     // The greens of a real wood lean towards olive
     if settings.tint.w < 0.35 && settings.tint.w > -0.5 {
-        color = mix(vec3(dot(color, vec3(0.25, 0.65, 0.10))), color, 0.92) * vec3(0.94, 0.90, 0.88);
+        color = mix(vec3(dot(color, vec3(0.25, 0.65, 0.10))), color, 0.84) * vec3(0.92, 0.87, 0.91);
     }
     // Mushrooms, moss and flowers from the painted plates: as they are
     let painted = abs(settings.tint.w - 0.4) < 0.02;

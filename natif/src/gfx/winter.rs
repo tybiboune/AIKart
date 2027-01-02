@@ -489,7 +489,7 @@ fn banks(track: &Track) -> Vec<Shape> {
     let mut out = vec![];
     let closed = |t: f32| track.in_tunnel(t) || track.on_bridge(t);
     let ground = |x: f32| -SHOULDER_DROP * (x / SHOULDER_WIDTH).clamp(0.0, 1.0);
-    let open: Vec<(f32, f32, f32)> = [(-0.10, 0.0), (-0.02, 0.14), (0.06, 0.3), (0.2, 0.62), (0.45, 1.0), (0.8, 0.92), (1.2, 0.62), (1.7, 0.46), (2.3, 0.3), (2.9, 0.0)]
+    let open: Vec<(f32, f32, f32)> = [(-0.10, 0.0), (-0.02, 0.14), (0.06, 0.3), (0.2, 0.62), (0.45, 1.0), (0.8, 0.92), (1.2, 0.74), (1.6, 0.70), (2.0, 0.62), (2.4, 0.50), (2.9, 0.30), (3.5, 0.0)]
         .iter()
         .map(|(x, share)| (*x, if *share == 0.0 && *x > 1.0 { -SHOULDER_DROP - 0.35 } else if *x < 0.0 { 0.022 } else { ground(*x) }, *share))
         .collect();
@@ -500,7 +500,7 @@ fn banks(track: &Track) -> Vec<Shape> {
             let metres = len * track.length;
             follow(&mut out, track, start, len, side, 0.34, &open, |_| 0.0, |q, s| {
                 let ends = smoothstep(0.0, 5.0, s) * smoothstep(0.0, 5.0, metres - s);
-                (0.21 + 0.12 * lump(q, 7.0, seed) + 0.13 * lump(q, 0.8, seed + 7)).max(0.04) * ends
+                (0.22 + 0.16 * lump(q, 7.0, seed) + 0.16 * lump(q, 1.9, seed + 3) + 0.12 * lump(q, 0.7, seed + 7) + 0.05 * lump(q, 0.3, seed + 8)).max(0.04) * ends
             });
         }
         for (start, len) in stretches(track, |t| !closed(t) && track.on_street(t)) {

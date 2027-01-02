@@ -74,7 +74,7 @@ pub(super) fn broken(p: Vec3, seed: u32) -> (f32, f32) {
     let level = ((p.y + fbm(p.x / 13.0, p.z / 13.0, 9, 2) * 3.2) / 3.7).rem_euclid(1.0);
     let held = 0.42 + 0.58 * smoothstep(-0.22, 0.16, fbm(p.x / 19.0, p.z / 19.0 + p.y / 23.0, 10, 2));
     let bed = (level * smoothstep(1.0, 0.88, level) * 2.15 - 0.70) * held;
-    (big * 1.15 - wide * 1.0 + small * 0.46 - thin * 0.30 + worn + bed, (wide * 0.85).max(thin * 0.45))
+    (big * 1.0 - wide * 0.9 + small * 0.66 - thin * 0.36 + worn + bed, (wide * 0.85).max(thin * 0.45))
 }
 
 /// Pieces of cliff: their mesh, in world coordinates

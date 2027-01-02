@@ -275,13 +275,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // On the kerb the snow thins out to a dust that lets the red through
         let held = mix(smoothstep(0.34, 0.54, lies), max(smoothstep(0.22, 0.62, lies), 0.16 * snow_level * grain.y), on_kerb);
 
-        let packed = textureSample(albedo_maps, albedo_sampler, p.xz * 0.34, 13u);
+        let trodden = textureSample(albedo_maps, albedo_sampler, p.xz * 0.34, 13u);
+        // Its picture is a little yellow: snow mixed with bitumen is a cold grey, or it would pass for sand in the sun
+        let packed = vec4(mix(vec3(dot(trodden.rgb, vec3(0.3, 0.6, 0.1))), trodden.rgb, 0.25) * vec3(0.95, 1.0, 1.07), trodden.a);
         let packed_s = textureSample(surface_maps, albedo_sampler, p.xz * 0.34, 13u);
         let fresh = textureSample(albedo_maps, albedo_sampler, p.xz * 0.36, 7u);
         let fresh_s = textureSample(surface_maps, albedo_sampler, p.xz * 0.36, 7u);
         // Thin rolled snow lets the grey of the road through
         let clean = max(side, on_kerb);
-        let rolled = packed.rgb * mix(vec3(0.585, 0.595, 0.625), vec3(1.02), smoothstep(0.42, 0.95, depth));
+        let rolled = packed.rgb * mix(vec3(0.54, 0.585, 0.65), vec3(1.02), smoothstep(0.42, 0.95, depth));
         // The wind has combed the fresh snow: low ridges, blue in their hollows
         let ridge = textureSample(noise_map, noise_sampler, vec2(across * 0.16 + along * 0.05, along * 0.021 - across * 0.03)).x * 0.65 + textureSample(noise_map, noise_sampler, vec2(across * 0.52, along * 0.09)).y * 0.35;
         let white = mix(rolled, fresh.rgb * mix(vec3(0.66, 0.74, 0.87), vec3(0.96), smoothstep(0.34, 0.62, ridge)), clean);

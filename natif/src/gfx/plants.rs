@@ -283,13 +283,14 @@ fn grow(species: Species, seed: u32, detail: usize, bare: bool) -> Grown {
                 cushion(&mut leaves, pad, if beech { 0.27 } else { 0.34 }, each, cards, scale, &cells, (centre, radius), &mut own);
                 // Loose twigs run ahead of the leaves: the outline of a crown is never the edge of a cushion
                 if !beech && !bare && detail < 2 {
-                    for _ in 0..[3, 2][detail] {
-                        if !own.chance(edge) {
+                    for _ in 0..[2, 1][detail] {
+                        if !own.chance(edge * 0.7) {
                             continue;
                         }
                         let way = ((pad.at - centre).normalize_or(Vec3::Y) + Vec3::new(own.centered(), own.centered() * 0.7 + 0.25, own.centered()) * 0.9).normalize_or(Vec3::Y);
-                        let size = pad.wide * own.range(1.05, 1.45);
-                        let middle = pad.at + way * (pad.wide * 0.55 + size * 0.36);
+                        // Most of it stays within the leaves: only its tips stand out
+                        let size = pad.wide * own.range(0.80, 1.10);
+                        let middle = pad.at + way * (pad.wide * 0.46 + size * 0.20);
                         facing(&mut leaves, middle, size, bouquet(&TWIG, &mut own), false, &|p| ((p - centre).normalize_or(Vec3::Y), 0.92), &mut own);
                     }
                 }
@@ -1523,22 +1524,26 @@ pub fn spawn(
         let rows: Vec<Handle<Mesh>> = (0..7)
             .map(|k| {
                 let mut rng = Rng::new(930 + k);
-                // Soft clods half sunk in a low bank: (place, radius, height)
-                let clods: Vec<(Vec2, f32, f32)> = (0..46)
+                // Broken blocks half sunk in a low bank: (place, radius, height, way they are turned, lean of their top)
+                let clods: Vec<(Vec2, f32, f32, f32, Vec2)> = (0..64)
                     .map(|_| {
-                        let size = 0.08 + 0.30 * rng.f().powi(2);
-                        (Vec2::new(rng.centered() * 0.95, rng.centered() * 5.5), size, size * rng.range(0.55, 1.05))
+                        let size = 0.07 + 0.30 * rng.f().powi(3);
+                        (Vec2::new(rng.centered() * 1.05, rng.centered() * 5.5), size, size * rng.range(0.45, 1.15), rng.f() * TAU, Vec2::new(rng.centered(), rng.centered()) * 1.1)
                     })
                     .collect();
-                let (across, along) = (16, 72);
+                let (across, along) = (24, 96);
                 let high = |x: f32, z: f32| {
                     let bank = (1.0 - (x / 0.70).powi(2)).max(0.0) * smoothstep(3.0, 2.2, z.abs());
                     let mut h = bank * (0.13 + 0.16 * fbm(x * 1.6, z * 0.9, 50 + k as i32, 3)).max(0.0);
-                    for (at, r, top) in &clods {
+                    for (at, r, top, turn, lean) in &clods {
                         let d = (Vec2::new(x, z) - *at) / *r;
-                        // Each has a shape of its own, and melts into the bank at its foot
-                        let worn = 1.0 + 0.5 * fbm(x * 5.0 + at.y, z * 5.0, 70 + k as i32, 2);
-                        let dome = (1.0 - d.length_squared() * worn).max(0.0).powf(0.7);
+                        if d.length_squared() > 2.2 {
+                            continue;
+                        }
+                        // Snow breaks along planes: five uneven sides, a tilted top, edges worn by the wind
+                        let wall = (0..5).map(|e| d.dot(Vec2::from_angle(turn + e as f32 * TAU / 5.0 + (e as f32 * 2.3 + turn).sin() * 0.35)) * (1.0 + 0.3 * (e as f32 * 1.7 + turn * 3.0).sin())).fold(0.0, f32::max);
+                        let worn = 0.16 * fbm(x * 6.0 + at.y, z * 6.0, 70 + k as i32, 2);
+                        let dome = smoothstep(1.0, 0.62, wall + worn) * (1.0 + d.dot(*lean) * 0.55).max(0.15);
                         h = h.max(bank * 0.05 + top * dome + h * 0.35 * dome);
                     }
                     h + 0.02 * fbm(x * 9.0, z * 9.0, 90, 2) - 0.05 * (1.0 - bank)
@@ -1549,7 +1554,7 @@ pub fn spawn(
                         (0..=across).map(|i| (0.5 - i as f32 / across as f32) * 1.5).map(|x| Vec3::new(x, high(x, z), z)).collect()
                     })
                     .collect();
-                let s = Shape::grid(&lines, false).smooth(2.0).tinted(Vec4::new(0.0, 0.0, 0.0, 1.0));
+                let s = Shape::grid(&lines, false).smooth(0.9).tinted(Vec4::new(0.0, 0.0, 0.0, 1.0));
                 meshes.add(s.mesh())
             })
             .collect();
