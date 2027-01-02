@@ -653,7 +653,9 @@ pub fn spawn(
     falls: &mut Assets<FallMaterial>,
     masonry: &Handle<super::materials::BuildingMaterial>,
 ) {
-    let stone = grounds.add(super::land::country_material(race, library));
+    let mut stone = super::land::country_material(race, library);
+    stone.extension.settings.options.w = super::land::ALOFT;
+    let stone = grounds.add(stone);
     info!("gorge: {} points, {} plants", built.rock.iter().map(|s| s.vertices.len()).sum::<usize>(), built.plants.len() + built.bushes.len());
     for s in &built.rock {
         commands.spawn((Level, Mesh3d(meshes.add(s.clone().mesh())), MeshMaterial3d(stone.clone())));

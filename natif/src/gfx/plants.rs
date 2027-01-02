@@ -1368,7 +1368,7 @@ pub fn spawn(
             .map(|s| leaf(leaf_tint * *s, matches!(species, Species::Pine | Species::Cypress | Species::Fir), warm_country && matches!(species, Species::Cypress | Species::Oleander | Species::Bush), species == Species::Fir, foliage))
             .collect();
         let plain = wood(bark_tint, species, false, foliage);
-        let smooth = wood(bark_tint * Vec3::new(0.84, 0.86, 0.78), species, true, foliage);
+        let smooth = wood(bark_tint * Vec3::new(0.94, 1.00, 1.02), species, true, foliage);
         let low = matches!(species, Species::Bush | Species::Oleander);
         let far = if low { [20.0, 60.0, 240.0] } else if species == Species::Fir { [26.0, 96.0, 4000.0] } else { [31.0, 96.0, 4000.0] };
         let mut crowns = vec![];

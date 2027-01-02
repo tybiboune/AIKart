@@ -764,7 +764,7 @@ pub fn build_all() -> TextureSet {
         &|| plate(include_bytes!("../../art/textures/planche-enseignes.png")),
         &|| bark_maps(include_bytes!("../../art/textures/ecorce-moussue.jpg"), None, 0.8),
         &|| bark_maps(include_bytes!("../../art/textures/ecorce-bouleau.jpg"), Some((include_bytes!("../../art/textures/ecorce-bouleau-relief.jpg"), 0.5)), 0.9),
-        &|| bark_maps(include_bytes!("../../art/textures/ecorce-hetre.jpg"), Some((include_bytes!("../../art/textures/ecorce-hetre-relief.jpg"), 0.07)), 0.9),
+        &|| bark_maps(include_bytes!("../../art/textures/ecorce-sapin.jpg"), Some((include_bytes!("../../art/textures/ecorce-sapin-relief.jpg"), 0.35)), 1.05),
         &|| plate(include_bytes!("../../art/textures/planche-bois-mort.png")),
         &|| plate(include_bytes!("../../art/textures/sapins.png")),
         &|| plate(include_bytes!("../../art/textures/sapins-neige.png")),
@@ -1427,9 +1427,7 @@ fn bark_maps(bytes: &[u8], relief: Option<(&[u8], f32)>, light: f32) -> (Image, 
         None => canvas,
     };
     let n = canvas.size;
-    // A smooth bark owes its look to its colour: carved as deep as the others, its spots would stand out as pimples
-    let depth = if relief.is_some_and(|r| r.1 < 0.1) { 6.0 } else { 30.0 };
-    let (color, surface, mips) = encode(shade(&canvas, depth), n);
+    let (color, surface, mips) = encode(shade(&canvas, 30.0), n);
     let size = Extent3d { width: n as u32, height: n as u32, depth_or_array_layers: 1 };
     let mut a = packed(size, true, mips, color, false);
     let mut b = image(size, TextureDimension::D2, TextureFormat::Rgba8Unorm, mips, surface);

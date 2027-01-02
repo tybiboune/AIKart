@@ -45,6 +45,9 @@ pub fn ground_material(library: &Library, layers: [Layer; 4], scale: [f32; 4], v
     }
 }
 
+/// Fourth option of a ground that stands high above the land: what lies on the land does not shade it
+pub const ALOFT: f32 = 0.5;
+
 /// Grass, meadow, earth and rock of the country the race is in
 pub fn country_material(race: &Race, library: &Library) -> GroundMaterial {
     let track = &race.world.track;
@@ -69,6 +72,9 @@ pub fn spawn(commands: &mut Commands, race: &Race, canopy: &Canopy, library: &Li
             commands.spawn((Level, Mesh3d(meshes.add(tile(terrain, canopy, tx * TILE, tz * TILE))), MeshMaterial3d(land.clone())));
         }
     }
+    let mut stone = country_material(race, library);
+    stone.extension.settings.options.w = ALOFT;
+    let stone = materials.add(stone);
     let rocks = super::rock::cliffs(track, terrain);
     info!("rock: {} pieces, {} points", rocks.len(), rocks.iter().map(|s| s.vertices.len()).sum::<usize>());
     for s in rocks {
@@ -76,7 +82,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, canopy: &Canopy, library: &Li
         commands.spawn((
             Level,
             Mesh3d(meshes.add(s.mesh())),
-            MeshMaterial3d(land.clone()),
+            MeshMaterial3d(stone.clone()),
             bevy::camera::visibility::VisibilityRange { start_margin: 0.0..0.0, end_margin: 150.0..172.0, use_aabb: true },
         ));
     }

@@ -287,8 +287,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let even = textureSampleLevel(albedo_maps, albedo_sampler, q, settings.layers[k], 7.0).rgb;
             let share = smoothstep(55.0, 18.0, distance);
             let more = clamp(dot(grain.color.rgb, vec3(0.3, 0.6, 0.1)) / max(dot(even, vec3(0.3, 0.6, 0.1)), 0.02), 0.45, 1.55);
-            layers[k].color = vec4(layers[k].color.rgb * mix(1.0, more, 0.26 * share), layers[k].color.a);
-            layers[k].surface = vec4(layers[k].surface.xy + (grain.surface.xy - 0.5) * 0.70 * share, layers[k].surface.zw);
+            layers[k].color = vec4(layers[k].color.rgb * mix(1.0, more, 0.46 * share), layers[k].color.a);
+            layers[k].surface = vec4(layers[k].surface.xy + (grain.surface.xy - 0.5) * 1.05 * share, layers[k].surface.zw);
         }
         // Far away, a larger version of the same material replaces the fine one
         let far = smoothstep(25.0, 120.0, distance) * 0.6;
@@ -401,7 +401,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         tint *= mix(0.86, 1.16, beds.y);
         tint *= 1.0 - 0.15 * smoothstep(0.56, 0.78, runs.z) * smoothstep(0.85, 0.5, n.y);
         // Cracks are deep and dark, and a pale stone never burns white in the sun
-        tint *= mix(0.50, 1.10, smoothstep(0.18, 0.56, color.a));
+        tint *= mix(0.60, 1.10, smoothstep(0.18, 0.56, color.a));
         // Close by, the grain of the stone itself
         let close_ = smoothstep(24.0, 8.0, distance);
         if close_ > 0.0 {
@@ -415,7 +415,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         albedo = mix(albedo, mix(vec3(dot(albedo, vec3(0.30, 0.59, 0.11))), albedo, settings.rock.w), raw.w);
         albedo *= mix(vec3(1.0), tint * settings.rock.rgb, raw.w);
         let pale = dot(albedo, vec3(0.3, 0.6, 0.1));
-        albedo /= 1.0 + max(pale - 0.30, 0.0) * 1.5 * raw.w;
+        albedo /= 1.0 + max(pale - 0.26, 0.0) * 2.2 * raw.w;
     }
     // The bank of a lake: dark soaked mud at the edge of the water, then a ragged beach of silt where the grass gives up
     let above = p.y - WATER + (fine.x - 0.5) * 0.55 + (color.a - 0.5) * 0.30;
@@ -466,7 +466,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         albedo = mix(albedo, straw, vegetation * settle * 0.85);
         let gusts = textureSample(noise_map, noise_sampler, p.xz / 13.0);
         let grit = textureSample(noise_map, noise_sampler, vec2(p.x + p.y * 0.4, p.z - p.y * 0.3) / 2.6);
-        let holds = smoothstep(mix(0.72, 0.50, settle), mix(0.95, 0.74, settle), n.y + (color.a - 0.5) * 0.22 + (gusts.x - 0.5) * 0.18 + raw.w * ((grit.x + grit.z * 0.5 - 0.75) * 1.0 + (fine.y - 0.5) * 0.5 + hewn.y * 0.55 + 0.10) + (1.0 - raw.w) * 0.24);
+        let holds = smoothstep(mix(0.72, 0.50, settle), mix(0.95, 0.74, settle), n.y + (color.a - 0.5) * 0.22 + (gusts.x - 0.5) * 0.18 + raw.w * ((grit.x + grit.z * 0.5 - 0.75) * 1.0 + (fine.y - 0.5) * 0.5 + hewn.y * 0.55 - 0.02) + (1.0 - raw.w) * 0.24);
         snow = smoothstep(0.0, 0.25, settle * 1.7 - (1.0 - holds) * 1.7 - (color.a * 0.35 + fine.x * 0.25) * (1.3 - settle));
         let s = sample_layer(7u, p.xz * 0.36, dx.xz * 0.36, dy.xz * 0.36, pick);
         // Waves left by the wind
@@ -509,8 +509,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     // Close to what stands on it the ground is dark. Steep faces read it a little before them: their foot only
     let closed = open_sky(contact_map, contact_sampler, p.xz + n.xz * 0.35, settings.climate.season.z);
-    // (the golden floor of a field lies among its own stalks: they are not its walls)
-    let shelter = mix(1.0, closed, step(0.25, settings.options.y) * smoothstep(0.35, 0.80, n.y) * (1.0 - smoothstep(60.0, 130.0, distance)));
+    // (the golden floor of a field lies among its own stalks: they are not its walls. Nor is a cliff in its own shade:
+    // the map tells what stands on the land, and its ledges are high above it)
+    let shelter = mix(1.0, closed, step(0.25, settings.options.y) * smoothstep(0.35, 0.80, n.y) * (1.0 - smoothstep(60.0, 130.0, distance)) * (1.0 - step(0.25, settings.options.w) * step(settings.options.w, 0.75)));
     albedo *= mix(0.40, 1.0, smoothstep(0.25, 1.0, shelter));
     ao *= shelter;
     pbr_input.material.base_color = vec4(albedo, 1.0);
