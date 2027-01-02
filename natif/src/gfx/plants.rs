@@ -1298,8 +1298,13 @@ pub fn spawn(
             let out = terrain.normal(p.x, p.z);
             let out = Vec3::new(out.x, 0.0, out.z).normalize_or(Vec3::X);
             // Most of the ledges are dry: their plants are on the plate of the cliffs
-            let sort = match k % 9 { 0 => Perch::Fern, 2 | 5 => Perch::Moss, 7 => Perch::Sun, _ => continue };
+            let sort = match k % 9 { _ if size > 0.6 => Perch::Sun, 0 => Perch::Fern, 2 | 5 => Perch::Moss, 3 | 7 => Perch::Sun, _ => continue };
             spots.push((p + out * 0.12, out, size * 1.7, if track.land.is_some() && sort == Perch::Fern { Perch::Sun } else { sort }));
+        }
+        for (p, size) in site.gorge.iter().flat_map(|(_, built)| built.bushes.iter().copied()) {
+            let out = terrain.normal(p.x, p.z);
+            let out = Vec3::new(out.x, 0.0, out.z).normalize_or(Vec3::X);
+            spots.push((p + out * 0.10, out, size * 1.6, if rng.chance(0.6) { Perch::Fern } else { Perch::Sun }));
         }
         for group in spots.chunks(24) {
             let origin = group[0].0;
@@ -1362,7 +1367,7 @@ pub fn spawn(
             .map(|s| leaf(leaf_tint * *s, matches!(species, Species::Pine | Species::Cypress | Species::Fir), warm_country && matches!(species, Species::Cypress | Species::Oleander | Species::Bush), species == Species::Fir, foliage))
             .collect();
         let plain = wood(bark_tint, species, false, foliage);
-        let smooth = wood(bark_tint * Vec3::new(0.66, 0.68, 0.56), species, true, foliage);
+        let smooth = wood(bark_tint * Vec3::new(0.84, 0.86, 0.78), species, true, foliage);
         let low = matches!(species, Species::Bush | Species::Oleander);
         let far = if low { [20.0, 60.0, 240.0] } else if species == Species::Fir { [26.0, 96.0, 4000.0] } else { [31.0, 96.0, 4000.0] };
         let mut crowns = vec![];

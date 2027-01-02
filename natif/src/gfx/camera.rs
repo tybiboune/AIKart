@@ -317,6 +317,9 @@ pub fn chase(
     let way = track.tunnels.iter().filter(|s| wrap(t - s.start) <= s.len).map(|s| (s.len - wrap(t - s.start)) * track.length).fold(1000.0f32, f32::min);
     let used = chase.tunnel * (1.0 - 0.52 * smoothstep(48.0, 8.0, way) * dim / 2.1 * (1.0 - daylight.night));
     exposure.ev100 = lerp(daylight.ev100 - dim * (1.0 - daylight.night), 13.2 - daylight.night * 9.5, used);
+    // and closes before a sunny one, which would be a white hole: all the more when the country is under snow
+    let glare = (1.0 - super::sky::overcast(&world.weather.sky)) * (1.0 - daylight.night) * (0.35 + 0.75 * world.weather.snow_cover);
+    exposure.ev100 += chase.tunnel * glare * smoothstep(95.0, 14.0, way);
     // The eye opens up in the shade of the trees
     exposure.ev100 -= woods.as_ref().map_or(0.0, |w| w.depth) * 0.22 * (1.0 - daylight.night) * (1.0 - chase.tunnel);
     // A storm is dark, never blind

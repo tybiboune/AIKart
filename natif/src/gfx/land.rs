@@ -138,7 +138,8 @@ pub fn summits(commands: &mut Commands, race: &Race, meshes: &mut Assets<Mesh>, 
     const TILES: usize = 8;
     const PARTS: usize = 24;
     let spin = (track.spec.look() % 360) as f32 / 360.0;
-    let high = TAU * SUMMITS / TILES as f32 / 4.0;
+    // In winter they stand higher and steeper: they are the whole view above the white country
+    let high = TAU * SUMMITS / TILES as f32 / 4.0 * if which == Summits::Snowy { 1.55 } else { 1.0 };
     for tile in 0..TILES {
         let mut s = Shape::default();
         for k in 0..=PARTS {

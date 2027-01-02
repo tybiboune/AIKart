@@ -111,6 +111,8 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, sight: &Sight, l
                 }
                 let family = ((fbm(u * 0.06, side * 5.0, 23, 2) + 0.5).clamp(0.0, 0.999) * 4.0) as usize;
                 let cell = if back > 0.62 { [[0, 3, 4, 8], [1, 5, 0, 9], [3, 4, 2, 11], [0, 1, 5, 10]][family][rng.below(4)] } else { [[12, 13, 2, 6], [13, 14, 7, 12], [14, 15, 6, 2], [12, 15, 7, 13]][family][rng.below(4)] };
+                // In an autumn wood nothing from the tropics: berries, yellowing leaves, a few ferns and creepers
+                let cell = match country(race) { Country::Autumn if back > 0.62 => [10, 8, 4, 9][cell % 4], Country::Autumn => [14, 15, 12][cell % 3], _ => cell };
                 let size = if back > 0.62 { rng.range(1.3, 2.5) } else { rng.range(0.55, 1.05) };
                 let (origin, s) = groups.at(p.with_y(y), 14.0, 40);
                 stand(s, p.with_y(y) - origin, size, plate_cell(cell), 0.25, &mut rng);

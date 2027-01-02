@@ -341,45 +341,6 @@ fn daisies(s: &mut Shape, rng: &mut Rng, t: Transform, r: f32, near: bool) {
     }
 }
 
-/// Wild cushions of the mountain, some in bloom, by groups that are close to each other
-pub fn tufts(spots: &[(Vec3, f32)]) -> (Vec<Shape>, Vec<(usize, Transform)>) {
-    const PINK: Bloom = Bloom { colors: [0xe88aa8, 0xd8709a, 0xf4a8c0], head: 0.045, petals: 9, density: 42.0 };
-    const WHITE: Bloom = Bloom { colors: [0xfaf6ea, 0xf0ecd8, 0xfffdf4], head: 0.04, petals: 9, density: 36.0 };
-    const GREENS: [u32; 4] = [0x6d7d42, 0x55683a, 0x7f8a50, 0x465630];
-    // A dozen of models, turned and scaled: thousands of plants all different would fill the memory of the card
-    const KINDS: usize = 6;
-    const SMALL: f32 = 0.40;
-    const LARGE: f32 = 0.85;
-    let models = (0..KINDS * 2)
-        .map(|k| {
-            let mut rng = Rng::new(k as u32 * 77 + 3);
-            let large = k >= KINDS;
-            let bloom = match k % KINDS { 0 | 1 => Some(PINK), 2 => Some(WHITE), _ => None };
-            // On a bush the flowers are larger and fewer
-            let bloom = bloom.map(|b| if large { Bloom { head: b.head * 1.6, density: b.density * 0.40, ..b } } else { b });
-            let (r, leaf) = if large { (LARGE, 0.075) } else { (SMALL, 0.05) };
-            let mut s = Shape::default();
-            cushion(&mut s, &mut rng, at(0.0, r * 0.25, 0.0), Vec3::new(r * 1.3, r * 0.75, r), &GREENS, leaf, bloom, true);
-            if large {
-                // It spills over its ledge
-                cushion(&mut s, &mut rng, at(r * 0.15, -r * 0.5, 0.0), Vec3::new(r, r * 0.95, r * 1.05), &GREENS, leaf, bloom, true);
-            }
-            s
-        })
-        .collect();
-    let mut rng = Rng::new(3);
-    let places = spots
-        .iter()
-        .map(|(p, r)| {
-            let large = *r > 0.6;
-            let size = r / if large { LARGE } else { SMALL };
-            let turn = Quat::from_rotation_y(rng.f() * TAU) * Quat::from_rotation_x(rng.centered() * 0.3);
-            (rng.below(KINDS) + if large { KINDS } else { 0 }, Transform::from_translation(*p).with_rotation(turn).with_scale(Vec3::new(size, size * rng.range(0.85, 1.15), size)))
-        })
-        .collect();
-    (models, places)
-}
-
 /// Climbing plant on a wall that looks along +z: stems that wander upwards, leaves all along them
 pub(super) fn ivy(s: &mut Shape, rng: &mut Rng, t: Transform, foot: f32, spread: f32, top: f32, holes: &[Opening], near: bool) {
     let greens = [0x62802e, 0x50702a, 0x3d5d22, 0x76923c, 0x31501e];

@@ -256,7 +256,7 @@ impl Model {
             put(self, Finish::Matt, block((0.1, 0.13, 0.24), 0.045).moved(Transform::from_xyz(s * 0.13, 0.03, 0.78).with_rotation(Quat::from_rotation_x(-0.5))), BLACK);
         }
         // Collar, and the padded shoulders
-        put(self, Finish::Matt, Shape::lathe_y(&[(0.0, 0.1), (0.05, 0.088), (0.09, 0.08), (0.1, 0.07)], 20).smooth(0.8).moved(Transform::from_xyz(0.0, 0.53, -0.245)), accent);
+        put(self, Finish::Matt, Shape::lathe_y(&[(-0.02, 0.150), (0.03, 0.142), (0.065, 0.124), (0.085, 0.100), (0.09, 0.07)], 24).smooth(0.8).moved(Transform::from_xyz(0.0, 0.53, -0.245)), grey(0.06));
         for s in [-1.0, 1.0] {
             // The strap of the shoulder, and the piping along the yoke
             put(self, Finish::Matt, pipe(&[v(s * 0.085, 0.545, -0.275), v(s * 0.15, 0.575, -0.262), v(s * 0.225, 0.560, -0.250)], 0.015), accent);
@@ -484,7 +484,7 @@ fn outward(s: f32) -> Quat {
 
 fn kart(color: Vec4) -> Model {
     use Finish::*;
-    let mut m = Model::new(v(0.0, 1.50, -0.42), (v(0.0, 0.98, 0.2), 1.0));
+    let mut m = Model::new(v(0.0, 1.44, -0.42), (v(0.0, 0.98, 0.2), 1.0));
     // Chassis: floor, side rails, bumpers
     m.body(Matt, block((1.18, 0.05, 2.6), 0.02).at(0.0, 0.17, 0.0), CARBON);
     m.pair(Metal, pipe(&[v(0.52, 0.22, -1.3), v(0.5, 0.22, -0.4), v(0.42, 0.22, 0.6), v(0.3, 0.22, 1.35)], 0.035), grey(0.25));
@@ -653,6 +653,9 @@ fn kart(color: Vec4) -> Model {
     m.lamp(Headlamp, (0.17, 0.075, 0.04), v(0.24, 0.4, 1.36));
     m.lamp(Brake, (0.2, 0.06, 0.03), v(0.5, 0.42, -1.5));
     m.driver(v(0.0, 0.62, -0.34), 1.12, SUIT, color);
+    // A hoop of polished steel behind the head, and its padding
+    m.put(Metal, Bone::Body, pipe(&[v(-0.34, 0.62, -0.80), v(-0.33, 1.02, -0.80), v(-0.25, 1.30, -0.79), v(-0.10, 1.425, -0.78), v(0.10, 1.425, -0.78), v(0.25, 1.30, -0.79), v(0.33, 1.02, -0.80), v(0.34, 0.62, -0.80)], 0.024), grey(0.9));
+    m.put(Matt, Bone::Body, block((0.30, 0.17, 0.07), 0.03).at(0.0, 1.27, -0.755), grey(0.035));
     m.stripes(0.2, 0.05, WHITE);
     m.wheel(0.84, 0.98, 0.33, 0.29, 0.0, false);
     m.wheel(0.90, -0.95, 0.375, 0.47, 0.0, false);
@@ -661,7 +664,7 @@ fn kart(color: Vec4) -> Model {
 
 fn buggy(color: Vec4) -> Model {
     use Finish::*;
-    let mut m = Model::new(v(0.0, 1.92, -0.28), (v(0.0, 1.42, 0.3), 1.0));
+    let mut m = Model::new(v(0.0, 1.87, -0.28), (v(0.0, 1.42, 0.3), 1.0));
     m.body(Matt, block((1.05, 0.07, 2.5), 0.03).at(0.0, 0.76, 0.0), CARBON);
     m.body(Metal, block((0.8, 0.04, 0.7), 0.015).moved(Transform::from_xyz(0.0, 0.82, 1.38).with_rotation(Quat::from_rotation_x(-0.42))), grey(0.5));
     m.body(Paint, Shape::loft(&[(0.45, 0.46, 0.8, 1.24, 4.0), (0.8, 0.44, 0.82, 1.22, 3.6), (1.15, 0.36, 0.86, 1.13, 3.2), (1.42, 0.25, 0.92, 1.05, 2.8)], 36), color);
@@ -723,7 +726,7 @@ fn buggy(color: Vec4) -> Model {
 
 fn truck(color: Vec4) -> Model {
     use Finish::*;
-    let mut m = Model::new(v(0.0, 1.78, 0.78), (v(0.0, 1.32, 1.2), 0.8));
+    let mut m = Model::new(v(0.0, 1.74, 0.78), (v(0.0, 1.32, 1.2), 0.8));
     m.pair(Matt, block((0.16, 0.2, 3.2), 0.03).at(0.38, 0.6, -0.1), CARBON);
     m.body(Matt, block((1.0, 0.1, 0.8), 0.03).at(0.0, 0.62, -0.7), CARBON);
     // Cab: lower shell, pillars, roof, deflector
@@ -826,7 +829,7 @@ fn quad_sheet(p: [Vec3; 4]) -> Shape {
 
 fn coupe(color: Vec4) -> Model {
     use Finish::*;
-    let mut m = Model::new(v(0.17, 1.03, -0.22), (v(0.17, 0.72, 0.28), 1.1));
+    let mut m = Model::new(v(0.17, 1.00, -0.22), (v(0.17, 0.72, 0.28), 1.1));
     // Lower body, from the splitter to the diffuser: pinched at the waist, wide at the axles
     m.body(
         Paint,

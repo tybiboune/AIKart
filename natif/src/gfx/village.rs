@@ -635,20 +635,6 @@ pub fn spawn(commands: &mut Commands, race: &Race, site: &Site, meshes: &mut Ass
     for s in super::rock::barriers(&race.world.track) {
         commands.spawn((Level, Mesh3d(meshes.add(s.textured())), MeshMaterial3d(material.clone())));
     }
-    let (models, places) = {
-        let mut spots = super::rock::ledges(&race.world.track, &race.world.terrain, race.world.track.spec.look());
-        spots.extend(site.gorge.iter().flat_map(|(_, built)| built.bushes.iter().copied()));
-        // Nothing is in flower on the cliffs in winter
-        if race.world.weather.winter() {
-            spots.clear();
-        }
-        street::tufts(&spots)
-    };
-    info!("cliffs: {} plants on their ledges", places.len());
-    let models: Vec<Handle<Mesh>> = models.into_iter().map(|s| meshes.add(s.textured())).collect();
-    for (k, at) in places {
-        commands.spawn((Level, at, Mesh3d(models[k].clone()), MeshMaterial3d(material.clone()), VisibilityRange::abrupt(0.0, if k < models.len() / 2 { 70.0 } else { 130.0 })));
-    }
     for s in street::pavement(&race.world.track) {
         commands.spawn((Level, Mesh3d(meshes.add(s.textured())), MeshMaterial3d(material.clone())));
     }

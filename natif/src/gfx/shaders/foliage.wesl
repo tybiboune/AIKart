@@ -278,7 +278,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Needles let little light through
         behind = smoothstep(0.12, -0.30, dot(face, sun)) * day * (1.0 - settings.tint.w * 2.6);
         let towards = saturate(dot(-pbr_input.V, sun));
-        let glow = mix(0.74, 1.62, towards * towards) * mix(0.75, 1.15, surface.a);
+        let glow = mix(0.80, 1.80, towards * towards) * mix(0.75, 1.15, surface.a);
         let crossed = pow(color, vec3(0.92)) * vec3(0.55, 0.72, 0.37) * glow;
         let front = color * mix(vec3(1.0), vec3(0.88, 0.97, 0.66), day);
         color = min(mix(front, crossed * mix(vec3(1.0), vec3(1.22, 1.0, 0.86), climate.season.x), behind), vec3(0.88));
@@ -292,7 +292,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if settings.tint.w < 0.5 {
         color *= mix(mix(vec3(1.0), vec3(1.18, 1.03, 0.72), warm * warm * 0.7), vec3(1.0), white);
         // The heart of the crown is deep and cool, the leaves of its edge take the light
-        color *= mix(vec3(0.48, 0.58, 0.52), vec3(1.10), smoothstep(0.12, 0.86, in.color.g));
+        color *= mix(vec3(0.58, 0.68, 0.58), vec3(1.10), smoothstep(0.12, 0.86, in.color.g));
         // The boughs form masses: some take the light, others keep the shade between them, each with its own green
         let q = in.world_position.xyz;
         let mass = value2(vec2(q.x + q.y * 0.6, q.z - q.y * 0.8) / 1.15) * 0.65 + value2(vec2(q.x - q.z * 0.7, q.y * 1.3) / 0.52) * 0.35;
@@ -351,7 +351,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if climate.ground.y > 0.01 {
         // Limbs carry a crest of snow, trunks are plastered on the side of the wind, twigs are white with rime
         let blown = dot(mix(normalize(in.world_normal), n, 0.30).xz, normalize(vec2(0.77, 0.64))) + (value2(vec2(in.world_position.x + in.world_position.z, in.world_position.y) * 4.3) - 0.5) * 0.7 + (value2(vec2(in.world_position.x - in.world_position.z, in.world_position.y * 0.55) * 1.3 + 4.7) - 0.62) * 1.5;
-        let rime = select(select(0.38, 0.06, settings.tint.w < -0.5), max(smoothstep(-0.05, 0.40, n.y) * 0.95, smoothstep(0.55, 1.05, blown) * 0.72 * smoothstep(0.75, 0.35, abs(n.y))), settings.tint.w > 0.5) * climate.ground.y;
+        let rime = select(select(0.38, 0.06, settings.tint.w < -0.5), max(smoothstep(0.02, 0.45, mix(normalize(in.world_normal), n, 0.22).y) * 0.95, smoothstep(0.55, 1.05, blown) * 0.72 * smoothstep(0.75, 0.35, abs(n.y))), settings.tint.w > 0.5) * climate.ground.y;
         // Lumps wider than the furrows of the bark, which only fray their border
         color = mix(color, vec3(0.76, 0.81, 0.88), select(rime, 0.0, fir || painted || abs(settings.tint.w - 0.25) < 0.02));
     }
@@ -397,6 +397,13 @@ fn fragment(in: VertexOutput) {
     pbr_functions::visibility_range_dither(in.position, in.visibility_range_dither);
     if settings.tint.w < 0.5 {
         if in.color.a > 0.5 { discard; }
+        if settings.tint.w > -0.5 {
+            // and between them, spots as wide as a hand-rail or a wheel: the dapple of a wood in summer
+            let sun = settings.climate.sun.xyz;
+            let across = normalize(vec3(sun.z + 0.0001, 0.0, -sun.x));
+            let p = vec2(dot(in.world_position.xyz, across), dot(in.world_position.xyz, cross(sun, across)));
+            if value2(p * 1.15 + 5.0) * 0.72 + value2(p * 2.7) * 0.28 > 0.59 { discard; }
+        }
         if textureSample(color_map, color_sampler, in.uv).a < 0.5 { discard; }
     }
 }

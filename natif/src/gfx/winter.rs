@@ -253,41 +253,54 @@ pub fn caps(track: &Track, terrain: &aikart_sim::terrain::Terrain) -> Vec<Shape>
 
 /// One cap along `path`; `front`: away from the rock
 fn cap(out: &mut Shape, path: &[Vec3], front: Vec3, rng: &mut Rng) {
-    let line = super::grove::flowing(path, 3);
+    // The lip of the rock is broken, the snow that lies on it is not: its line runs smooth from block to block
+    let mut even = path.to_vec();
+    for _ in 0..3 {
+        even = (0..even.len()).map(|i| if i == 0 || i + 1 == even.len() { even[i] } else { even[i] * 0.5 + (even[i - 1] + even[i + 1]) * 0.25 }).collect();
+    }
+    let line = super::grove::flowing(&even, 5);
     let (n, seed) = (line.len() - 1, rng.below(900) as i32);
     let (thick, back) = (rng.range(0.32, 0.58), rng.range(1.2, 2.1));
     let mut foot = vec![];
     let mut rows: Vec<Vec<Vec3>> = (0..=n)
         .map(|j| {
             let p = line[j];
-            let body = (PI * (0.03 + 0.94 * j as f32 / n as f32)).sin().powf(0.45);
-            let bump = lump(p, 0.9, seed);
+            let body = (PI * (0.03 + 0.94 * j as f32 / n as f32)).sin().powf(0.62);
+            let bump = lump(p, 0.9, seed) + 0.5 * lump(p, 0.38, seed + 9);
             let high = thick * body * (1.0 + 1.1 * bump);
             // Some lobes have slid and hang lower than others
-            let hang = body * (0.08 + 0.62 * smoothstep(-0.12, 0.34, lump(p, 1.15, seed + 3)));
+            let hang = body * (0.08 + 0.50 * smoothstep(-0.12, 0.34, lump(p, 1.15, seed + 3)) + 0.16 * smoothstep(-0.1, 0.3, lump(p, 0.42, seed + 4)));
             let over = body * (0.16 + 0.22 * hang + 0.12 * bump);
             let q = |away: f32, up: f32| p + front * away + Vec3::Y * up;
             foot.push((q(over * 0.72, -hang - 0.05), body));
-            vec![
-                q(-back, -0.10),
-                q(-back * 0.72, high * 0.75),
-                q(-back * 0.34, high * 1.08),
-                q(-0.02, high),
-                q(over * 0.72, high * 0.66),
-                q(over, high * 0.12 - hang * 0.25),
-                q(over * 0.98, -hang * 0.75),
-                q(over * 0.66, -hang - 0.06),
-                q(-0.12, -hang * 0.7),
-            ]
+            // A dome that thins out against the wall, a round lip, and the hollow under it
+            let deep = back * (1.0 + 0.35 * lump(p, 1.7, seed + 6));
+            let mut row: Vec<Vec3> = (0..8)
+                .map(|i| {
+                    let u = i as f32 / 8.0;
+                    q(-deep + (deep + over * 0.35) * u, high * (u * PI * 0.56).sin().powf(0.8) - 0.10 * (1.0 - u))
+                })
+                .collect();
+            row.extend((0..=7).map(|i| {
+                let a = i as f32 / 7.0 * PI * 0.94;
+                let (top, low) = (high * 0.98, -hang - 0.06);
+                q(over * (0.35 + 0.65 * a.sin()), (top + low) * 0.5 + (top - low) * 0.5 * a.cos())
+            }));
+            row.push(q(-0.12, -hang * 0.7));
+            row
         })
         .collect();
     // The skin is seen from above
-    let (u, v) = (rows[n / 2][3] - rows[n / 2][2], rows[n / 2 + 1][2] - rows[n / 2][2]);
+    let (u, v) = (rows[n / 2][5] - rows[n / 2][4], rows[n / 2 + 1][4] - rows[n / 2][4]);
     if u.cross(v).y < 0.0 {
         rows.iter_mut().for_each(|r| r.reverse());
     }
     skin(out, &rows, WHITE);
     for w in foot.windows(2) {
+        // Five short steps where there were three
+        if rng.chance(0.4) {
+            continue;
+        }
         let f = rng.f();
         let p = w[0].0.lerp(w[1].0, f);
         let group = smoothstep(-0.05, 0.3, lump(p, 1.3, seed + 5)) * w[0].1;

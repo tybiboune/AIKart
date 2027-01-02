@@ -65,6 +65,33 @@ fn bale(rng: &mut Rng) -> Shape {
     s
 }
 
+/// Snow that has settled on a thing: thickest in the middle, never quite even, its rim rounded over the edge.
+/// `square`: a box rather than a round
+fn powdered(mut s: Shape, half: Vec3, square: bool, seed: i32) -> Shape {
+    const TURN: usize = 28;
+    let edge = |a: f32| {
+        let (c, n) = (a.cos(), a.sin());
+        // Between an ellipse and a rectangle
+        let k = if square { (c.abs().powi(6) + n.abs().powi(6)).powf(-1.0 / 6.0) } else { 1.0 };
+        Vec3::new(c * k * half.x, 0.0, n * k * half.z)
+    };
+    let deep = half.y.min(0.2) * 0.42;
+    let rows: Vec<Vec<Vec3>> = [(0.0f32, 1.0f32), (0.35, 0.97), (0.65, 0.88), (0.86, 0.68), (0.98, 0.38), (1.03, 0.06), (1.01, -0.24), (0.96, -0.30)]
+        .iter()
+        .map(|(out, up)| {
+            (0..TURN)
+                .map(|k| {
+                    let p = edge(k as f32 / TURN as f32 * TAU) * *out;
+                    let uneven = aikart_sim::noise::fbm(p.x * 5.0, p.z * 5.0, seed, 2);
+                    Vec3::new(p.x * (1.0 - 0.10 * uneven.abs()), half.y - 0.01 + deep * up * (1.0 + 0.7 * uneven), p.z * (1.0 - 0.10 * uneven.abs()))
+                })
+                .collect()
+        })
+        .collect();
+    s.add(&Shape::grid(&rows, true).smooth(3.0).tinted(Vec4::new(1.0, 1.0, 1.0, super::winter::SNOW)), Transform::IDENTITY);
+    s
+}
+
 fn crate_(rng: &mut Rng) -> Shape {
     let h = Sort::Crate.half().x;
     let mut s = Shape::default();
@@ -123,6 +150,9 @@ pub fn spawn(commands: &mut Commands, race: &Race, meshes: &mut Assets<Mesh>, ma
                 Sort::Crate => vec![crate_(&mut rng), crate_(&mut rng)],
                 Sort::Tyre => vec![tyre(None), tyre(Some(0xeeeae2)), tyre(Some(0xc8201c))],
             };
+            let winter = race.world.weather.winter();
+            let snowed = |(k, s): (usize, Shape)| if winter && sort != Sort::Cone { powdered(s, sort.half(), sort != Sort::Tyre, k as i32 * 31 + 5) } else { s };
+            let shapes: Vec<Shape> = shapes.into_iter().enumerate().map(snowed).collect();
             (sort, shapes.into_iter().map(|s| meshes.add(s.textured())).collect())
         })
         .collect();
