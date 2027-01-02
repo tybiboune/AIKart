@@ -238,10 +238,12 @@ pub fn build(track: &Track, start: f32, long: f32, seed: u32) -> Tunnel {
                 f.pos + f.left * x * side + Vec3::Y * y
             };
             let far = foot() + 0.1;
+            // No snow falls in here, a little is blown in: the material reads how deep it lies, counted below -1000
+            let under = |d: f32| -1000.0 - d.min(long - d);
             facing(
                 &mut s,
                 [p(a, half - 0.03, 0.0), p(b, half - 0.03, 0.0), p(b, far, 0.16), p(a, far, 0.16)],
-                [Vec2::new(0.0, a), Vec2::new(0.0, b), Vec2::new(far - half, b), Vec2::new(far - half, a)],
+                [Vec2::new(0.0, under(a)), Vec2::new(0.0, under(b)), Vec2::new(far - half, under(b)), Vec2::new(far - half, under(a))],
                 earth,
                 Vec3::Y,
             );

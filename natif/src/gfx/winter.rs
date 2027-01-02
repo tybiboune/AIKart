@@ -156,17 +156,27 @@ pub fn caps(track: &Track, terrain: &aikart_sim::terrain::Terrain) -> Vec<Shape>
             let f = track.frame(wrap(c.start + k as f32 * STEP / track.length));
             let out = f.left * c.side;
             let near = track.width() / 2.0 + SHOULDER_WIDTH + 0.5;
-            let line: Vec<Vec3> = (0..52)
-                .map(|i| {
-                    let p = f.pos + out * (near + i as f32 * 0.32);
-                    super::rock::face(track, terrain, p.x, p.z)
-                })
-                .collect();
-            let slope = |a: Vec3, b: Vec3| (b.y - a.y) / (b - a).dot(out).max(0.05);
+            // Climbed hand over hand: on a steep wall a step to the side may be worth two metres of height
+            const HAND: f32 = 0.16;
+            let mut line: Vec<Vec3> = vec![];
+            for i in 0..330 {
+                let p = f.pos + out * (near + i as f32 * 0.05);
+                let p = super::rock::face(track, terrain, p.x, p.z);
+                match line.last().copied() {
+                    None => line.push(p),
+                    Some(last) => {
+                        let long = last.distance(p);
+                        let parts = (long / HAND) as usize;
+                        line.extend((1..=parts).map(|k| last.lerp(p, k as f32 * HAND / long)));
+                    }
+                }
+            }
             let mut found: Vec<Vec3> = vec![];
-            for i in 2..line.len() - 3 {
-                let high = line[i].y - f.pos.y;
-                if high > 0.7 && slope(line[i - 2], line[i]) > 1.15 && slope(line[i], line[i + 3]) < 1.35 && found.last().is_none_or(|l| line[i].y - l.y > 0.7) {
+            for i in 5..line.len().saturating_sub(6) {
+                let (under, over) = (line[i] - line[i - 5], line[i + 6] - line[i]);
+                // Steep below, and above it the rock steps back
+                let lip = under.y > 0.40 && over.dot(out) > 0.30 && over.y < over.dot(out) * 0.85;
+                if lip && line[i].y - f.pos.y > 0.9 && found.iter().all(|l| (line[i].y - l.y).abs() > 1.0) {
                     found.push(line[i]);
                 }
             }
@@ -208,12 +218,12 @@ pub fn caps(track: &Track, terrain: &aikart_sim::terrain::Terrain) -> Vec<Shape>
                 }
                 // The same ledge goes on at the next place, if it is near enough
                 let mut path = vec![lips[k][i]];
-                for m in k + 1..count.min(k + 9) {
+                for m in k + 1..count.min(k + 15) {
                     let last = path[path.len() - 1];
                     let next = (0..lips[m].len()).filter(|&n| free[m][n]).min_by(|&a, &b| lips[m][a].distance(last).total_cmp(&lips[m][b].distance(last)));
                     match next {
                         // A cap follows its ledge, it does not climb from one to the next
-                        Some(n) if lips[m][n].distance(last) < STEP * 1.7 && (lips[m][n].y - last.y).abs() < 0.48 => {
+                        Some(n) if lips[m][n].distance(last) < STEP * 2.0 && (lips[m][n].y - last.y).abs() < 0.60 => {
                             free[m][n] = false;
                             path.push(lips[m][n]);
                         }
@@ -245,7 +255,7 @@ pub fn caps(track: &Track, terrain: &aikart_sim::terrain::Terrain) -> Vec<Shape>
 fn cap(out: &mut Shape, path: &[Vec3], front: Vec3, rng: &mut Rng) {
     let line = super::grove::flowing(path, 3);
     let (n, seed) = (line.len() - 1, rng.below(900) as i32);
-    let (thick, back) = (rng.range(0.26, 0.46), rng.range(0.9, 1.5));
+    let (thick, back) = (rng.range(0.32, 0.58), rng.range(1.2, 2.1));
     let mut foot = vec![];
     let mut rows: Vec<Vec<Vec3>> = (0..=n)
         .map(|j| {
@@ -254,7 +264,7 @@ fn cap(out: &mut Shape, path: &[Vec3], front: Vec3, rng: &mut Rng) {
             let bump = lump(p, 0.9, seed);
             let high = thick * body * (1.0 + 1.1 * bump);
             // Some lobes have slid and hang lower than others
-            let hang = body * (0.05 + 0.42 * smoothstep(-0.12, 0.34, lump(p, 1.15, seed + 3)));
+            let hang = body * (0.08 + 0.62 * smoothstep(-0.12, 0.34, lump(p, 1.15, seed + 3)));
             let over = body * (0.16 + 0.22 * hang + 0.12 * bump);
             let q = |away: f32, up: f32| p + front * away + Vec3::Y * up;
             foot.push((q(over * 0.72, -hang - 0.05), body));
@@ -281,8 +291,8 @@ fn cap(out: &mut Shape, path: &[Vec3], front: Vec3, rng: &mut Rng) {
         let f = rng.f();
         let p = w[0].0.lerp(w[1].0, f);
         let group = smoothstep(-0.05, 0.3, lump(p, 1.3, seed + 5)) * w[0].1;
-        if rng.chance(0.25 + 0.7 * group) {
-            icicle(out, p, 0.10 + group * (0.14 + 0.6 * rng.f() * rng.f()), rng.f());
+        if rng.chance(0.45 + 0.55 * group) {
+            icicle(out, p, 0.20 + group * (0.25 + 1.1 * rng.f() * rng.f()), rng.f());
         }
     }
 }

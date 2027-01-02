@@ -440,7 +440,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     rough = mix(rough, rough * 0.55, wet * step(0.2, n.y) * porosity);
 
     // Snow on the roofs, the sills and the ledges
-    let settle = settings.climate.ground.y;
+    let settle = settings.climate.ground.y * select(1.0, smoothstep(6.5, 0.5, -1000.0 - in.uv.y + (fine.x - 0.5) * 7.0), in.uv.y < -900.0);
     var crystal = vec4(n, 0.0);
     if settle > 0.001 && kind != LAMP && kind != GLASS && kind != TAIL && (kind < PATCH_BLACK || kind == MATT || kind == PAVING || kind == DRESSED || kind == CLOTH || kind == STRAW) {
         var snow = smoothstep(0.0, 0.3, settle * 1.3 - (1.0 - smoothstep(0.30, 0.70, n.y)) * 1.35 - fine.x * 0.25);
