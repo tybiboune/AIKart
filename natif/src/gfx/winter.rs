@@ -6,6 +6,7 @@ use super::shape::Shape;
 use crate::game::{Level, Race};
 use aikart_sim::noise::{fbm, smoothstep};
 use aikart_sim::rng::Rng;
+use aikart_sim::terrain::Terrain;
 use aikart_sim::track::{wrap, Track, SHOULDER_DROP, SHOULDER_WIDTH, TUNNEL_CENTRE, TUNNEL_RADIUS};
 use bevy::camera::visibility::VisibilityRange;
 use bevy::prelude::*;
@@ -265,7 +266,7 @@ fn cap(out: &mut Shape, path: &[Vec3], front: Vec3, rng: &mut Rng) {
     let mut rows: Vec<Vec<Vec3>> = (0..=n)
         .map(|j| {
             let p = line[j];
-            let body = (PI * (0.03 + 0.94 * j as f32 / n as f32)).sin().powf(0.62);
+            let body = (PI * (0.03 + 0.94 * j as f32 / n as f32)).sin().powf(0.66);
             let bump = lump(p, 0.9, seed) + 0.5 * lump(p, 0.38, seed + 9);
             let high = thick * body * (1.0 + 1.1 * bump);
             // Some lobes have slid and hang lower than others
@@ -369,7 +370,7 @@ pub fn settle(s: &Shape, near: bool, seed: u32) -> Shape {
 /// A ridge of snow that follows the road. `profile`: (metres beyond the edge of the road, height of the
 /// ground there, share of the thickness)
 #[allow(clippy::too_many_arguments)]
-fn follow(out: &mut Vec<Shape>, track: &Track, start: f32, len: f32, side: f32, step: f32, profile: &[(f32, f32, f32)], sunk: impl Fn(f32) -> f32, thick: impl Fn(Vec3, f32) -> f32) {
+fn follow(out: &mut Vec<Shape>, track: &Track, start: f32, len: f32, side: f32, step: f32, profile: &[(f32, f32, f32)], land: Option<&Terrain>, sunk: impl Fn(f32) -> f32, thick: impl Fn(Vec3, f32) -> f32) {
     let half = track.width() / 2.0;
     let metres = len * track.length;
     let steps = (metres / step).ceil().max(1.0) as usize;
@@ -388,6 +389,14 @@ fn follow(out: &mut Vec<Shape>, track: &Track, start: f32, len: f32, side: f32, 
                         let q = track.road_point(t, half * side);
                         let x = if *x < 0.0 { x * (1.0 + 1.1 * lump(q, 1.3, 23)) } else { *x };
                         let q = track.road_point(t, (half + x) * side);
+                        // Away from the road it lies on the land, wherever that goes, and ends under it
+                        let y = match land {
+                            Some(land) if x > 1.1 => {
+                                let k = smoothstep(1.1, 2.0, x);
+                                y * (1.0 - k) + (land.ground(track, q.x, q.z) - q.y - if *share == 0.0 { 0.35 } else { 0.03 }) * k
+                            }
+                            _ => *y,
+                        };
                         q + Vec3::Y * (y - sunk(f * metres) + share * thick(q, f * metres))
                     })
                     .collect()
@@ -485,7 +494,7 @@ fn stretches(track: &Track, test: impl Fn(f32) -> bool) -> Vec<(f32, f32)> {
 }
 
 /// Snow pushed aside on both edges of the road, and on the crash barriers
-fn banks(track: &Track) -> Vec<Shape> {
+fn banks(track: &Track, terrain: &Terrain) -> Vec<Shape> {
     let mut out = vec![];
     let closed = |t: f32| track.in_tunnel(t) || track.on_bridge(t);
     let ground = |x: f32| -SHOULDER_DROP * (x / SHOULDER_WIDTH).clamp(0.0, 1.0);
@@ -498,13 +507,13 @@ fn banks(track: &Track) -> Vec<Shape> {
         let seed = if side > 0.0 { 611 } else { 612 };
         for (start, len) in stretches(track, |t| !closed(t) && !track.on_street(t)) {
             let metres = len * track.length;
-            follow(&mut out, track, start, len, side, 0.34, &open, |_| 0.0, |q, s| {
+            follow(&mut out, track, start, len, side, 0.34, &open, Some(terrain), |_| 0.0, |q, s| {
                 let ends = smoothstep(0.0, 5.0, s) * smoothstep(0.0, 5.0, metres - s);
                 (0.22 + 0.16 * lump(q, 7.0, seed) + 0.16 * lump(q, 1.9, seed + 3) + 0.12 * lump(q, 0.7, seed + 7) + 0.05 * lump(q, 0.3, seed + 8)).max(0.04) * ends
             });
         }
         for (start, len) in stretches(track, |t| !closed(t) && track.on_street(t)) {
-            follow(&mut out, track, start, len, side, 0.3, &paved, |_| 0.0, |q, _| (0.075 + 0.05 * lump(q, 3.0, seed) + 0.075 * lump(q, 0.55, seed + 7)).max(0.012));
+            follow(&mut out, track, start, len, side, 0.3, &paved, None, |_| 0.0, |q, _| (0.075 + 0.05 * lump(q, 3.0, seed) + 0.075 * lump(q, 0.55, seed + 7)).max(0.012));
         }
     }
     let x0 = SHOULDER_WIDTH + 0.12;
@@ -512,7 +521,7 @@ fn banks(track: &Track) -> Vec<Shape> {
     for c in &track.cliffs {
         let metres = c.len * track.length;
         let up = move |s: f32| 0.62 * (1.0 - smoothstep(0.0, 4.0, s.min(metres - s)));
-        follow(&mut out, track, c.start, c.len, -c.side, 0.45, &rail, up, |q, _| 0.13 + 0.07 * lump(q, 0.7, 631));
+        follow(&mut out, track, c.start, c.len, -c.side, 0.45, &rail, None, up, |q, _| 0.13 + 0.07 * lump(q, 0.7, 631));
     }
     out
 }
@@ -552,7 +561,7 @@ pub fn spawn(commands: &mut Commands, race: &Race, meshes: &mut Assets<Mesh>, ma
     if track.arena {
         return;
     }
-    let banks = banks(track);
+    let banks = banks(track, &race.world.terrain);
     info!("winter: {} pieces of bank, {} points", banks.len(), banks.iter().map(|s| s.vertices.len()).sum::<usize>());
     for s in banks {
         let range = VisibilityRange { start_margin: 0.0..0.0, end_margin: 130.0..150.0, use_aabb: true };

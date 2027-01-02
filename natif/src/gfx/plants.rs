@@ -1453,7 +1453,9 @@ pub fn spawn(
 
     // Boulders on the slopes and in the meadows
     let mut stone = ground_material(library, [Layer::Grass, Layer::Meadow, Layer::Dirt, super::land::rock_layer(track)], [0.34, 0.27, 0.3, 0.42], 0.0, 1.0);
-    stone.extension.settings.rock = super::land::rock_tint(track);
+    if super::land::rock_layer(track) == Layer::Rock {
+        stone.extension.settings.rock = super::land::rock_tint(track);
+    }
     if !mountain && super::land::rock_layer(track) == Layer::Rock {
         // Split boulders, with moss in their cracks: their own colours are kept
         stone.extension.settings.layers.w = Layer::Boulder as u32;
@@ -1543,7 +1545,7 @@ pub fn spawn(
                         // Snow breaks along planes: five uneven sides, a tilted top, edges worn by the wind
                         let wall = (0..5).map(|e| d.dot(Vec2::from_angle(turn + e as f32 * TAU / 5.0 + (e as f32 * 2.3 + turn).sin() * 0.35)) * (1.0 + 0.3 * (e as f32 * 1.7 + turn * 3.0).sin())).fold(0.0, f32::max);
                         let worn = 0.16 * fbm(x * 6.0 + at.y, z * 6.0, 70 + k as i32, 2);
-                        let dome = smoothstep(1.0, 0.62, wall + worn) * (1.0 + d.dot(*lean) * 0.55).max(0.15);
+                        let dome = smoothstep(1.05, 0.45, wall + worn) * (1.0 + d.dot(*lean) * 0.55).max(0.15);
                         h = h.max(bank * 0.05 + top * dome + h * 0.35 * dome);
                     }
                     h + 0.02 * fbm(x * 9.0, z * 9.0, 90, 2) - 0.05 * (1.0 - bank)
@@ -1554,7 +1556,7 @@ pub fn spawn(
                         (0..=across).map(|i| (0.5 - i as f32 / across as f32) * 1.5).map(|x| Vec3::new(x, high(x, z), z)).collect()
                     })
                     .collect();
-                let s = Shape::grid(&lines, false).smooth(0.9).tinted(Vec4::new(0.0, 0.0, 0.0, 1.0));
+                let s = Shape::grid(&lines, false).smooth(1.5).tinted(Vec4::new(0.0, 0.0, 0.0, 1.0));
                 meshes.add(s.mesh())
             })
             .collect();

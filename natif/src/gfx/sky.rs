@@ -296,7 +296,7 @@ pub fn follow_weather(
     if daylight.night <= 0.5 {
         // Snow sends back far more of it, and coloured by the sky
         let bounce = Vec3::new(1.0, 0.88, 0.70).lerp(Vec3::new(1.07, 1.13, 1.25), w.snow_cover);
-        let warm = colour * bounce * lux::RAW_SUNLIGHT * daylight.elevation.sin().max(0.05).powf(0.8) * (1.0 - overcast) * (1.0 - daylight.night) * 0.072 * look.fill;
+        let warm = colour * bounce * lux::RAW_SUNLIGHT * daylight.elevation.sin().max(0.05).powf(0.8) * (1.0 - overcast) * (1.0 - daylight.night) * 0.085 * look.fill;
         let veil = Vec3::new(0.80, 0.89, 1.0) * covered * lerp(5200.0, 7600.0, s.snow);
         // Bright mist lights the ground from every side, in gold
         let sum = (warm + veil) * Vec3::ONE.lerp(Vec3::new(1.95, 1.74, 1.46), mist * (1.0 - overcast));

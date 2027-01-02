@@ -18,7 +18,7 @@ const TILE: usize = 60;
 /// Colour of the rock: pale and warm on the island
 /// Colour of the stone, and how much of its own it keeps (w)
 pub fn rock_tint(track: &Track) -> Vec4 {
-    if track.land.is_some() || track.spec.number == 5 { Vec4::new(0.97, 0.99, 1.02, 1.0) } else { Vec4::new(1.06, 1.02, 0.96, 0.46) }
+    if track.land.is_some() || track.spec.number == 5 { Vec4::new(1.95, 1.78, 1.50, 0.50) } else { Vec4::new(1.06, 1.02, 0.96, 0.46) }
 }
 /// The rock of the country: limestone on the island, granite elsewhere
 pub fn rock_layer(track: &Track) -> Layer {
@@ -54,7 +54,7 @@ pub fn country_material(race: &Race, library: &Library) -> GroundMaterial {
     let earth = if super::season::country(race) == super::season::Country::Provence { Layer::Ochre } else { Layer::Dirt };
     let mut land = ground_material(library, [Layer::Grass, Layer::Meadow, earth, rock_layer(track)], [0.34, 0.27, 0.3, 0.15], 1.0, 1.0);
     land.extension.settings.rock = rock_tint(track);
-    if rock_layer(track) == Layer::Rock {
+    {
         // One stone for the slopes, the cliffs and the gorge: great grey walls with rusty beds
         land.extension.settings.layers.w = Layer::Gorge as u32;
         land.extension.settings.scale.w = 0.125;

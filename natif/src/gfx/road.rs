@@ -69,7 +69,7 @@ pub fn spawn(
         for at in built.lanterns {
             commands.spawn((
                 Level,
-                PointLight { color: Color::srgb(1.0, 0.76, 0.50), intensity: 5_600_000.0 * dim, range: 12.5, radius: 0.14, ..default() },
+                PointLight { color: Color::srgb(1.0, 0.67, 0.35), intensity: 6_300_000.0 * dim, range: 12.5, radius: 0.14, ..default() },
                 super::glints::Glint { light: Vec3::new(1.0, 0.46, 0.12) * lerp(880_000.0, 620.0, race.daylight.night), radius: 0.2, kart: None },
                 Transform::from_translation(at),
             ));
@@ -162,7 +162,7 @@ fn half(x: f32) -> u16 {
 
 /// Light that the walls of the tunnels send back to each other (cd/m2)
 fn bounce(race: &Race) -> Vec3 {
-    Vec3::new(1.0, 0.76, 0.50) * 42.0 * (1.0 - race.daylight.night * 0.9975)
+    Vec3::new(1.0, 0.76, 0.50) * 31.0 * (1.0 - race.daylight.night * 0.9975)
 }
 
 /// How hidden from the sky a point of the road is: 0 outside and at the portals, 1 deep in a tunnel

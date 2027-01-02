@@ -204,7 +204,7 @@ pub fn build(track: &Track, start: f32, long: f32, seed: u32) -> Tunnel {
             let plume = (-((d - arch + 0.85) / (0.35 + 0.16 * (high - SPRING).max(0.0))).powi(2)).exp() * smoothstep(SPRING + 1.3, SPRING + 2.4, high) * smoothstep(SPRING + 6.5, SPRING + 3.5, high);
             let near_day = (-d.min(long - d) / 5.0).exp();
             let corner = corner * pool.max(near_day);
-            let tint = Vec3::new(0.80, 0.80, 0.82).lerp(Vec3::new(0.46, 0.56, 0.30), green * 0.75) * (1.0 - 0.30 * soot) * (1.0 - 0.62 * plume) * (0.40 + 0.60 * corner);
+            let tint = Vec3::new(0.80, 0.80, 0.82).lerp(Vec3::new(0.46, 0.56, 0.30), green * 0.75) * (1.0 - 0.30 * soot) * (1.0 - 0.62 * plume) * (0.24 + 0.76 * corner);
             vault.vertex(f.pos + f.left * p.x + Vec3::Y * p.y, -(f.left * out.x + Vec3::Y * out.y), Vec2::new(d / long * bays as f32 * BAY, u), tint.extend(VAULT));
         }
     }
@@ -267,7 +267,12 @@ pub fn build(track: &Track, start: f32, long: f32, seed: u32) -> Tunnel {
     let set = |s: &mut Shape, f: &aikart_sim::track::Frame, centre: Vec2, out: Vec2, size: Vec3, push: f32, c: Vec4| {
         let normal = f.left * out.x + Vec3::Y * out.y;
         let rotation = Quat::from_mat3(&Mat3::from_cols(normal, f.heading.cross(normal), f.heading));
+        let first = s.vertices.len();
         s.block(size, Transform::from_translation(f.pos + f.left * centre.x + Vec3::Y * centre.y + f.heading * push).with_rotation(rotation), c);
+        // Only the stones of the portals (pushed out) lie under the sky: no snow settles on the others
+        if push == 0.0 {
+            s.vertices[first..].iter_mut().for_each(|v| v.uv.y -= 1020.0);
+        }
     };
     const JOINT: f32 = 0.022;
     for k in 0..=bays {

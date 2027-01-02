@@ -73,7 +73,7 @@ pub(super) fn broken(p: Vec3, seed: u32) -> (f32, f32) {
     // The beds stand one above the other: each wall leans out a little as it rises, then steps back and leaves a ledge
     let level = ((p.y + fbm(p.x / 13.0, p.z / 13.0, 9, 2) * 3.2) / 3.7).rem_euclid(1.0);
     let held = 0.42 + 0.58 * smoothstep(-0.22, 0.16, fbm(p.x / 19.0, p.z / 19.0 + p.y / 23.0, 10, 2));
-    let bed = (level * smoothstep(1.0, 0.88, level) * 2.15 - 0.70) * held;
+    let bed = (level * smoothstep(1.0, 0.86, level) * 2.9 - 0.98) * held;
     (big * 1.0 - wide * 0.9 + small * 0.66 - thin * 0.36 + worn + bed, (wide * 0.85).max(thin * 0.45))
 }
 
@@ -305,7 +305,7 @@ pub fn ledges(track: &Track, terrain: &Terrain, seed: u32) -> Vec<(Vec3, f32)> {
         while s < metres - 6.0 {
             let t = wrap(c.start + s / track.length);
             let f = track.frame(t);
-            for k in 0..8 {
+            for k in 0..12 {
                 let away = track.width() / 2.0 + SHOULDER_WIDTH + 0.5 + rng.f() * rng.f() * 6.5;
                 let p = f.pos + f.left * c.side * away + f.heading * rng.centered() * 2.0;
                 // Small cushions in the cracks, and now and then a real bush that spills over its ledge
@@ -315,7 +315,7 @@ pub fn ledges(track: &Track, terrain: &Terrain, seed: u32) -> Vec<(Vec3, f32)> {
                 let reach = 0.35;
                 let along = face(track, terrain, p.x + reach, p.z) - face(track, terrain, p.x - reach, p.z);
                 let across = face(track, terrain, p.x, p.z + reach) - face(track, terrain, p.x, p.z - reach);
-                if across.cross(along).normalize_or(Vec3::Y).y > 0.50 && !gorge.as_ref().is_some_and(|g| g.holds(foot.x, foot.z)) {
+                if across.cross(along).normalize_or(Vec3::Y).y > 0.70 && !gorge.as_ref().is_some_and(|g| g.holds(foot.x, foot.z)) {
                     out.push((foot, size));
                 }
             }

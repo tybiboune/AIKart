@@ -419,6 +419,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let pale = dot(albedo, vec3(0.3, 0.6, 0.1));
         albedo /= 1.0 + max(pale - 0.26, 0.0) * 2.2 * raw.w;
     }
+    // The same stone by the sea: bleached by the sun and the salt, its rust faded, its cracks still dark
+    if settings.layers.w == 22u && settings.rock.r > 1.2 {
+        let grey = dot(albedo, vec3(0.30, 0.59, 0.11));
+        var bleached = mix(vec3(grey), albedo, settings.rock.w) * settings.rock.rgb;
+        bleached /= 1.0 + max(dot(bleached, vec3(0.3, 0.6, 0.1)) - 0.30, 0.0) * 1.6;
+        albedo = mix(albedo, bleached, raw.w);
+    }
     // The bank of a lake: dark soaked mud at the edge of the water, then a ragged beach of silt where the grass gives up
     let above = p.y - WATER + (fine.x - 0.5) * 0.55 + (color.a - 0.5) * 0.30;
     let bank = smoothstep(1.05, 0.35, above) * settings.options.x * (1.0 - raw.w) * smoothstep(400.0, 200.0, distance);
@@ -468,7 +475,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         albedo = mix(albedo, straw, vegetation * settle * 0.85);
         let gusts = textureSample(noise_map, noise_sampler, p.xz / 13.0);
         let grit = textureSample(noise_map, noise_sampler, vec2(p.x + p.y * 0.4, p.z - p.y * 0.3) / 2.6);
-        let holds = smoothstep(mix(0.72, 0.50, settle), mix(0.95, 0.74, settle), n.y + (color.a - 0.5) * 0.22 + (gusts.x - 0.5) * 0.18 + raw.w * ((grit.x + grit.z * 0.5 - 0.75) * 1.0 + (fine.y - 0.5) * 0.5 + hewn.y * 0.55 - 0.02) + (1.0 - raw.w) * 0.24);
+        let holds = smoothstep(mix(0.72, 0.50, settle), mix(0.95, 0.74, settle), n.y + (color.a - 0.5) * 0.22 + (gusts.x - 0.5) * 0.18 + raw.w * ((grit.x + grit.z * 0.5 - 0.75) * 0.55 + (fine.y - 0.5) * 0.3 + hewn.y * 0.30 + 0.05 + min(n.y - 0.60, 0.0) * 1.2) + (1.0 - raw.w) * 0.24);
         snow = smoothstep(0.0, 0.25, settle * 1.7 - (1.0 - holds) * 1.7 - (color.a * 0.35 + fine.x * 0.25) * (1.3 - settle));
         let s = sample_layer(7u, p.xz * 0.36, dx.xz * 0.36, dy.xz * 0.36, pick);
         // Waves left by the wind
@@ -514,7 +521,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // (the golden floor of a field lies among its own stalks: they are not its walls. Nor is a cliff in its own shade:
     // the map tells what stands on the land, and its ledges are high above it)
     let shelter = mix(1.0, closed, step(0.25, settings.options.y) * smoothstep(0.35, 0.80, n.y) * (1.0 - smoothstep(60.0, 130.0, distance)) * (1.0 - step(0.25, settings.options.w) * step(settings.options.w, 0.75)));
-    albedo *= mix(0.40, 1.0, smoothstep(0.25, 1.0, shelter));
+    albedo *= mix(0.58, 1.0, smoothstep(0.25, 1.0, shelter));
     ao *= shelter;
     pbr_input.material.base_color = vec4(albedo, 1.0);
     pbr_input.material.perceptual_roughness = clamp(rough, 0.05, 1.0);

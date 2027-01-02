@@ -1134,6 +1134,26 @@ impl Leaves {
     fn branch(&mut self, cell: (usize, usize), bytes: &[u8], light: f32) {
         self.tinted(cell, bytes, Vec3::splat(light));
     }
+    /// Summer leaves drawn from the autumn ones: in those each leaf has a tone of its own, and that is what lets the
+    /// eye read them one by one. Red becomes the deep green of the shade, gold the fresh green of the sunlit tips.
+    fn greened(&mut self, cell: (usize, usize), deep: Vec3, fresh: Vec3) {
+        let half = self.size / FOLIAGE_CELLS;
+        for y in 0..half {
+            for x in 0..half {
+                let c = &mut self.color[(cell.1 * half + y) * self.size + cell.0 * half + x];
+                let light = c.truncate().max_element();
+                if light < 0.005 {
+                    continue;
+                }
+                let gold = smoothstep(0.34, 0.86, c.y / light);
+                // The wood of the twigs is grey next to any leaf
+                let wood = smoothstep(0.44, 0.60, c.z / light);
+                let green = deep.lerp(fresh, gold) * light * 1.12;
+                *c = green.lerp(c.truncate() * 0.8, wood).min(Vec3::ONE).extend(c.w);
+            }
+        }
+    }
+
     fn tinted(&mut self, cell: (usize, usize), bytes: &[u8], light: Vec3) {
         let picture = picture(bytes, "png");
         let half = self.size / FOLIAGE_CELLS;
@@ -1292,28 +1312,38 @@ fn foliage_atlas(kind: Leafage) -> (Image, Image) {
     } else {
         type Three = [&'static [u8]; 3];
         type Two = [&'static [u8]; 2];
-        let oaks: Three = [art!("bouquet-chene-1"), art!("bouquet-chene-2"), art!("bouquet-chene-3")];
-        let beeches: Three = [art!("bouquet-hetre-1"), art!("bouquet-hetre-2"), art!("bouquet-hetre-3")];
+        let golden_oaks: Three = [art!("bouquet-chene-automne-1"), art!("bouquet-chene-automne-2"), art!("bouquet-chene-automne-3")];
+        let golden_beeches: Three = [art!("bouquet-hetre-automne-1"), art!("bouquet-hetre-automne-2"), art!("bouquet-hetre-automne-3")];
         let twigs: Two = [art!("rameau-contour-1"), art!("rameau-contour-2")];
         let (oak, beech, birch, bush, twig): (Three, Three, Two, &[u8], Two) = match kind {
-            Leafage::South => (oaks, beeches, [art!("branche-bougainvillier"); 2], art!("branche-olivier"), [art!("branche-cypres"); 2]),
+            Leafage::South => (golden_oaks, golden_beeches, [art!("branche-bougainvillier"); 2], art!("branche-olivier"), [art!("branche-cypres"); 2]),
             Leafage::Autumn => (
-                [art!("bouquet-chene-automne-1"), art!("bouquet-chene-automne-2"), art!("bouquet-chene-automne-3")],
-                [art!("bouquet-hetre-automne-1"), art!("bouquet-hetre-automne-2"), art!("bouquet-hetre-automne-3")],
+                golden_oaks,
+                golden_beeches,
                 [art!("branche-bouleau-automne"); 2],
                 art!("branche-hetre-automne"),
                 [art!("rameau-contour-automne-1"), art!("rameau-contour-automne-2")],
             ),
             Leafage::Provence => ([art!("branche-platane"); 3], [art!("branche-olivier"); 3], [art!("branche-olivier"); 2], art!("branche-noisetier"), twigs),
-            _ => (oaks, beeches, [art!("bouquet-bouleau-1"), art!("bouquet-bouleau-2")], art!("branche-noisetier"), twigs),
+            _ => (golden_oaks, golden_beeches, [art!("bouquet-bouleau-1"), art!("bouquet-bouleau-2")], art!("branche-noisetier"), twigs),
         };
         let south = kind == Leafage::South;
         let at = |c: (u8, u8)| (c.0 as usize, c.1 as usize);
         for (k, c) in OAK.into_iter().enumerate() {
-            l.tinted(at(c), oak[k], if matches!(kind, Leafage::Provence | Leafage::Autumn) { Vec3::splat(0.92) } else { Vec3::new(1.20, 1.36, 1.36) });
+            if matches!(kind, Leafage::Provence | Leafage::Autumn) {
+                l.tinted(at(c), oak[k], Vec3::splat(0.92));
+            } else {
+                l.tinted(at(c), golden_oaks[k], Vec3::ONE);
+                l.greened(at(c), Vec3::new(0.27, 0.43, 0.17), Vec3::new(0.62, 0.74, 0.25));
+            }
         }
         for (k, c) in BEECH.into_iter().enumerate() {
-            l.tinted(at(c), beech[k], if matches!(kind, Leafage::Provence | Leafage::Autumn) { Vec3::splat(0.88) } else { Vec3::new(1.00, 0.98, 1.35) });
+            if matches!(kind, Leafage::Provence | Leafage::Autumn) {
+                l.tinted(at(c), beech[k], Vec3::splat(0.88));
+            } else {
+                l.tinted(at(c), golden_beeches[k], Vec3::ONE);
+                l.greened(at(c), Vec3::new(0.34, 0.50, 0.18), Vec3::new(0.72, 0.82, 0.28));
+            }
         }
         for (k, c) in BIRCH.into_iter().enumerate() {
             l.branch(at(c), birch[k], if south { 0.95 } else { 1.08 });

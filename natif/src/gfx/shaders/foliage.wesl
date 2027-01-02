@@ -260,10 +260,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var color = texel.rgb * settings.tint.rgb * (0.78 + own * 0.42);
     // Moss on the foot of the trunk, first in the furrows and on the side of the shade
     if settings.tint.w > 0.5 {
-        color *= mix(0.50, 1.14, smoothstep(0.25, 0.70, texel.a));
+        color *= mix(0.44, 1.14, smoothstep(0.25, 0.70, texel.a));
+        // An old trunk is not of one tone: damp runs, weathered sides, and the dark of the earth at its foot
+        let around = in.world_position.x * 0.9 - in.world_position.z * 1.1;
+        let aged = value2(vec2(around * 1.9, in.world_position.y * 0.42) + own * 17.0) * 0.6 + value2(vec2(around * 4.3, in.world_position.y * 0.95) + warm * 23.0) * 0.4;
+        color *= mix(vec3(0.58, 0.62, 0.60), vec3(1.16, 1.12, 1.06), smoothstep(0.28, 0.70, aged));
+        color *= 1.0 - 0.38 * smoothstep(0.45, 1.0, in.color.b);
         let spots = value2(vec2(in.world_position.x + in.world_position.z, in.world_position.y) * 1.7);
         let north = 0.5 - 0.5 * dot(normalize(in.world_normal.xz + vec2(0.0001)), normalize(climate.sun.xz + vec2(0.0001)));
-        let moss = smoothstep(0.35, 0.75, in.color.b * (0.65 + 0.45 * north) + spots * 0.35 + max(n.y, 0.0) * 0.35 - 0.08) * (1.0 - climate.ground.y * 0.92);
+        let moss = smoothstep(0.27, 0.66, in.color.b * (0.65 + 0.45 * north) + spots * 0.35 + max(n.y, 0.0) * 0.35 - 0.08) * (1.0 - climate.ground.y * 0.92);
         // It thins out upwards, and lets the bark show between its patches
         let torn = value2(vec2(in.world_position.x - in.world_position.z, in.world_position.y * 0.8) * 6.3);
         color = mix(color, mossy.rgb * vec3(1.22, 1.25, 1.1) * (0.8 + own * 0.3), moss * smoothstep(0.15, 0.55, torn + in.color.b * 0.5));

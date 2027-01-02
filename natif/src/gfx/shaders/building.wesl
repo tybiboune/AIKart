@@ -310,7 +310,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let quarry = textureSample(noise_map, noise_sampler, in.uv / 5.3);
         let tone = dot(texel.rgb, vec3(0.30, 0.59, 0.11));
         let body = mix(vec3(tone), texel.rgb, mix(0.34, 0.80, smoothstep(0.35, 0.65, stone.own.x)));
-        color = tint * 1.45 * body * mix(0.78, 1.20, stone.own.z) * (0.78 + quarry.y * 0.44);
+        color = tint * vec3(1.56, 1.40, 1.14) * body * mix(0.78, 1.20, stone.own.z) * (0.78 + quarry.y * 0.44);
         // Old mortar, deep between them: nearly black where no light goes
         let joint = smoothstep(0.045, 0.004, stone.edge);
         color = mix(color, tint * vec3(0.085, 0.072, 0.058), joint * 0.88);
@@ -331,7 +331,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         rough = mix(clamp(surface.b, 0.55, 0.95), 0.30 + 0.22 * (1.0 - grain * 0.5), seep);
         reflectance = mix(0.34, 0.62, seep) * mix(0.15, 1.0, seen_);
         // Between two lanterns the cold light of the mouths lingers
-        glow = color * ao * vec3(0.52, 0.74, 1.12) * mix(430.0, 1.0, night);
+        glow = color * ao * vec3(0.72, 0.76, 0.90) * mix(250.0, 1.0, night);
         // Its own shape first, then the marks of the tools
         tn = normalize(vec3(-swell * 1.15 + tangent_normal(surface).xy * 0.75, 1.0));
         porosity = 0.8;

@@ -252,7 +252,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // The ribs of the tread, each polished in its own way by the road
         let rib = mix(1.0, clamp(pow(tint.g / 0.066, 1.4), 0.12, 1.25), black);
         // Rolled snow stays caught in the grooves of the tread
-        let caught = black * step(place_.y, -5.0) * smoothstep(0.35, 0.8, climate.ground.y) * (0.86 * smoothstep(0.62, 0.30, tint.g / 0.066) + 0.02);
+        let caught = black * step(place_.y, -5.0) * smoothstep(0.35, 0.8, climate.ground.y) * (0.24 * smoothstep(0.62, 0.30, tint.g / 0.066) + 0.02);
         pbr_input.material.base_color = vec4(mix(pbr_input.material.base_color.rgb, vec3(0.74, 0.79, 0.86), caught), 1.0);
         pbr_input.material.metallic = 0.0;
         pbr_input.material.perceptual_roughness = 0.72;
