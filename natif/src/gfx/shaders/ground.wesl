@@ -218,13 +218,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // The blocks a wall of rock is broken into. Each shows another piece of the stone: its beds stop at the joints
     let stony = settings.layers.w == 3u || settings.layers.w == 17u || settings.layers.w == 12u || settings.layers.w == 19u || settings.layers.w == 22u;
     let broken = stony && raw.w > 0.3 && distance < 170.0;
+    // The picture of this stone already holds its blocks: they are neither moved nor cut again
+    let whole = settings.layers.w == 3u && settings.rock.r > 1.2;
     let stone_at = vec3(p.x * 0.94 + p.y * 0.16, p.y, p.z * 0.96 - p.y * 0.12) + (fine.xyz - 0.5) * 0.4;
     var large: Chip;
     var shift = vec2(0.0);
     if broken {
         large = chisel(stone_at / vec3(1.55, 1.95, 1.55));
         // On a gentle slope the blocks lie under the turf and the scree: their faces would be tiles on a roof
-        shift = (large.own.xy - 0.5) * 9.0 * step(n.y, 0.80);
+        shift = (large.own.xy - 0.5) * 9.0 * step(n.y, 0.80) * f32(!whole);
     }
 
     // Relief: the eye goes down between the stones of the layer that shows most
@@ -331,7 +333,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // Frost split the stone in blocks with flat faces: each one turns its own way in the light, and dark joints part them
     var hewn = vec3(0.0);
     if broken {
-        let much = smoothstep(0.30, 0.70, raw.w) * smoothstep(120.0, 45.0, distance) * smoothstep(0.84, 0.62, n.y);
+        let much = smoothstep(0.30, 0.70, raw.w) * smoothstep(120.0, 45.0, distance) * smoothstep(0.84, 0.62, n.y) * select(1.0, 0.45, whole);
         let near = smoothstep(46.0, 16.0, distance);
         // Wet, the faces would flash like tiles, each with its piece of sky
         hewn = (large.own - 0.5) * mix(1.15, 0.40, settings.climate.ground.x) * much;
@@ -361,7 +363,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Moss gathers in cushions
         let moss = smoothstep(0.52, 0.72, fine.y + (s.color.a - 0.5) * 0.3) * 0.65 * (1.0 - autumn * 0.8);
         let mixed = mix(s.color.rgb, far.color.rgb, k);
-        let leaves = mixed * mix(vec3(0.92, 0.94, 0.80), vec3(1.04, 0.96, 0.84), autumn);
+        // Beyond a few metres the leaves are a carpet of warm tones, not a million sparks
+        let carpet = textureSampleLevel(albedo_maps, albedo_sampler, uv * 0.13, dead, 5.5).rgb;
+        let leaves = mix(mixed, carpet, 0.58 * autumn * smoothstep(7.0, 32.0, distance)) * mix(vec3(0.92, 0.94, 0.80), vec3(1.04, 0.96, 0.84), autumn);
         let damp = mix(leaves, dot(leaves, vec3(0.3, 0.6, 0.1)) * vec3(0.62, 1.02, 0.20), moss);
         color = mix(color, vec4(damp, s.color.a), litter);
         surface = mix(surface, mix(s.surface, far.surface, k), litter);
@@ -395,7 +399,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         ao *= mix(1.0, 0.60 + 0.40 * tuft, rolling);
         hummock = vec2(high - there.x * 0.55 - there.w * 0.45, high - yonder.x * 0.55 - yonder.w * 0.45) * 1.3 * rolling;
     }
-    if (settings.layers.w == 3u || settings.layers.w == 17u) && raw.w > 0.02 {
+    if (settings.layers.w == 3u || settings.layers.w == 17u) && !whole && raw.w > 0.02 {
         // Rock is not one grey: warm beds, cold beds, dark streaks where the water runs, lichen
         let beds = textureSample(noise_map, noise_sampler, vec2((p.y + fine.x * 6.0) / 23.0, (p.x + p.z) / 190.0));
         let runs = textureSample(noise_map, noise_sampler, vec2((p.x - p.z) / 11.0, p.y / 120.0));
@@ -420,10 +424,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         albedo /= 1.0 + max(pale - 0.26, 0.0) * 2.2 * raw.w;
     }
     // The same stone by the sea: bleached by the sun and the salt, its rust faded, its cracks still dark
-    if settings.layers.w == 22u && settings.rock.r > 1.2 {
+    if whole {
         let grey = dot(albedo, vec3(0.30, 0.59, 0.11));
         var bleached = mix(vec3(grey), albedo, settings.rock.w) * settings.rock.rgb;
-        bleached /= 1.0 + max(dot(bleached, vec3(0.3, 0.6, 0.1)) - 0.30, 0.0) * 1.6;
+        // Full sun must leave it its grain: pale, never white
+        bleached *= 0.74;
+        bleached /= 1.0 + max(dot(bleached, vec3(0.3, 0.6, 0.1)) - 0.25, 0.0) * 1.9;
+        // Its cracks go deep, and each block has its own age
+        bleached *= mix(0.26, 1.10, smoothstep(0.18, 0.58, color.a)) * mix(0.84, 1.10, smoothstep(0.30, 0.70, broad.x));
         albedo = mix(albedo, bleached, raw.w);
     }
     // The bank of a lake: dark soaked mud at the edge of the water, then a ragged beach of silt where the grass gives up
@@ -475,7 +483,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         albedo = mix(albedo, straw, vegetation * settle * 0.85);
         let gusts = textureSample(noise_map, noise_sampler, p.xz / 13.0);
         let grit = textureSample(noise_map, noise_sampler, vec2(p.x + p.y * 0.4, p.z - p.y * 0.3) / 2.6);
-        let holds = smoothstep(mix(0.72, 0.50, settle), mix(0.95, 0.74, settle), n.y + (color.a - 0.5) * 0.22 + (gusts.x - 0.5) * 0.18 + raw.w * ((grit.x + grit.z * 0.5 - 0.75) * 0.55 + (fine.y - 0.5) * 0.3 + hewn.y * 0.30 + 0.05 + min(n.y - 0.60, 0.0) * 1.2) + (1.0 - raw.w) * 0.24);
+        let holds = smoothstep(mix(0.72, 0.50, settle), mix(0.95, 0.74, settle), n.y + (color.a - 0.5) * 0.22 + (gusts.x - 0.5) * 0.18 + raw.w * ((grit.x + grit.z * 0.5 - 0.75) * 0.55 + (fine.y - 0.5) * 0.3 + hewn.y * 0.18 - 0.13 + (grit.x - 0.5) * 0.55 + min(n.y - 0.66, 0.0) * 1.4) + (1.0 - raw.w) * 0.24);
         snow = smoothstep(0.0, 0.25, settle * 1.7 - (1.0 - holds) * 1.7 - (color.a * 0.35 + fine.x * 0.25) * (1.3 - settle));
         let s = sample_layer(7u, p.xz * 0.36, dx.xz * 0.36, dy.xz * 0.36, pick);
         // Waves left by the wind
@@ -521,8 +529,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // (the golden floor of a field lies among its own stalks: they are not its walls. Nor is a cliff in its own shade:
     // the map tells what stands on the land, and its ledges are high above it)
     let shelter = mix(1.0, closed, step(0.25, settings.options.y) * smoothstep(0.35, 0.80, n.y) * (1.0 - smoothstep(60.0, 130.0, distance)) * (1.0 - step(0.25, settings.options.w) * step(settings.options.w, 0.75)));
-    albedo *= mix(0.58, 1.0, smoothstep(0.25, 1.0, shelter));
-    ao *= shelter;
+    // On open turf the shade of a hill still takes the light of half the sky
+    let turf = vegetation * smoothstep(6.0, 20.0, distance);
+    albedo *= mix(mix(0.58, 0.86, turf), 1.0, smoothstep(0.25, 1.0, shelter));
+    ao *= mix(shelter, 1.0, 0.55 * turf);
     pbr_input.material.base_color = vec4(albedo, 1.0);
     pbr_input.material.perceptual_roughness = clamp(rough, 0.05, 1.0);
     pbr_input.material.metallic = 0.0;
@@ -532,7 +542,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let deep = in.color.g * step(1.0, settings.options.w);
     // The sunlit rock and walls around light this place too; between them the sky is narrow
     let around = surroundings(bounce_map, contact_sampler, p, n, settings.climate.season.z);
-    pbr_input.diffuse_occlusion = vec3(ao * (1.0 - deep) * mix(0.42, 1.0, around.sky));
+    pbr_input.diffuse_occlusion = vec3(ao * (1.0 - deep) * mix(mix(0.42, 0.74, turf), 1.0, around.sky));
     pbr_input.specular_occlusion = 1.0 - deep;
     // The packed surface has no room for the line above: without this the sky would shine in the tunnel
     pbr_input.material.reflectance *= 1.0 - deep;

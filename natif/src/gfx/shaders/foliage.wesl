@@ -265,7 +265,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let around = in.world_position.x * 0.9 - in.world_position.z * 1.1;
         let aged = value2(vec2(around * 1.9, in.world_position.y * 0.42) + own * 17.0) * 0.6 + value2(vec2(around * 4.3, in.world_position.y * 0.95) + warm * 23.0) * 0.4;
         color *= mix(vec3(0.58, 0.62, 0.60), vec3(1.16, 1.12, 1.06), smoothstep(0.28, 0.70, aged));
-        color *= 1.0 - 0.38 * smoothstep(0.45, 1.0, in.color.b);
+        color *= 1.0 - 0.46 * smoothstep(0.35, 1.0, in.color.b);
+        // Old bark is brown and deep, even in the sun; that of a birch stays white
+        color *= mix(vec3(0.62, 0.585, 0.565), vec3(1.0), smoothstep(0.34, 0.56, dot(texel.rgb, vec3(0.3, 0.6, 0.1))));
         let spots = value2(vec2(in.world_position.x + in.world_position.z, in.world_position.y) * 1.7);
         let north = 0.5 - 0.5 * dot(normalize(in.world_normal.xz + vec2(0.0001)), normalize(climate.sun.xz + vec2(0.0001)));
         let moss = smoothstep(0.27, 0.66, in.color.b * (0.65 + 0.45 * north) + spots * 0.35 + max(n.y, 0.0) * 0.35 - 0.08) * (1.0 - climate.ground.y * 0.92);
@@ -310,6 +312,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Young leaves are fresh green, not lime: what leans to yellow is brought back
         let lime = smoothstep(0.50, 0.76, color.r / max(color.g, 0.01)) * step(color.r, color.g * 1.02) * (1.0 - climate.season.x) * (1.0 - climate.wind.w);
         color *= mix(vec3(1.0), vec3(0.74, 0.90, 0.98), lime * (0.75 + 0.25 * (1.0 - climate.sun.w)));
+        // and the light that crosses them is golden, never the green of a lamp
+        let neon = smoothstep(0.20, 0.46, color.g) * smoothstep(0.50, 0.18, color.b / max(color.g, 0.01)) * smoothstep(0.80, 0.55, color.r / max(color.g, 0.01)) * (1.0 - climate.season.x) * (1.0 - climate.wind.w);
+        color *= mix(vec3(1.0), vec3(0.82, 0.60, 0.95), neon);
         // The yellow of the birches is old gold, never lemon
         let lemon = smoothstep(0.80, 1.02, color.g / max(color.r, 0.01)) * climate.season.x;
         color *= mix(vec3(1.0), vec3(1.10, 0.82, 0.62), lemon * mix(1.0, 0.6, climate.sun.w));
@@ -324,6 +329,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         color = mix(vec3(dot(texel.rgb, vec3(0.25, 0.65, 0.10))), texel.rgb, 0.84) * settings.tint.rgb * mix(0.42, 0.84, in.color.g) * (0.85 + own * 0.25);
         // Stems and blades are greener than the petals they carry, or from afar the whole plant is a pale ball
         color *= mix(vec3(1.0), vec3(0.50, 0.62, 0.42), smoothstep(-0.02, 0.07, texel.g - texel.r) * smoothstep(0.02, 0.12, texel.g - texel.b));
+        // Orange petals are warm, they do not glow in the shade of a wood
+        color *= mix(vec3(1.0), vec3(0.62, 0.66, 0.80), smoothstep(0.16, 0.42, texel.r - texel.g) * (1.0 - climate.season.x));
         // White petals keep their shape in the sun
         color *= 1.0 - 0.40 * smoothstep(0.38, 0.70, min(color.r, color.g));
         // Under a closed sky nothing lights them but the clouds

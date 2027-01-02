@@ -219,7 +219,7 @@ pub fn caps(track: &Track, terrain: &aikart_sim::terrain::Terrain) -> Vec<Shape>
                 }
                 // The same ledge goes on at the next place, if it is near enough
                 let mut path = vec![lips[k][i]];
-                for m in k + 1..count.min(k + 15) {
+                for m in k + 1..count.min(k + 11) {
                     let last = path[path.len() - 1];
                     let next = (0..lips[m].len()).filter(|&n| free[m][n]).min_by(|&a, &b| lips[m][a].distance(last).total_cmp(&lips[m][b].distance(last)));
                     match next {
@@ -256,12 +256,12 @@ pub fn caps(track: &Track, terrain: &aikart_sim::terrain::Terrain) -> Vec<Shape>
 fn cap(out: &mut Shape, path: &[Vec3], front: Vec3, rng: &mut Rng) {
     // The lip of the rock is broken, the snow that lies on it is not: its line runs smooth from block to block
     let mut even = path.to_vec();
-    for _ in 0..3 {
+    for _ in 0..6 {
         even = (0..even.len()).map(|i| if i == 0 || i + 1 == even.len() { even[i] } else { even[i] * 0.5 + (even[i - 1] + even[i + 1]) * 0.25 }).collect();
     }
     let line = super::grove::flowing(&even, 5);
     let (n, seed) = (line.len() - 1, rng.below(900) as i32);
-    let (thick, back) = (rng.range(0.32, 0.58), rng.range(1.2, 2.1));
+    let (thick, back) = (rng.range(0.36, 0.62), rng.range(0.7, 1.3));
     let mut foot = vec![];
     let mut rows: Vec<Vec<Vec3>> = (0..=n)
         .map(|j| {

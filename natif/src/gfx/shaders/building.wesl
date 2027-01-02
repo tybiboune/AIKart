@@ -467,7 +467,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let s = textureSampleGrad(albedo_maps, albedo_sampler, q * 0.36, 7u, gx, gy);
         let r = textureSampleGrad(surface_maps, albedo_sampler, q * 0.36, 7u, gx, gy);
         // The light that wanders inside comes out blue at the bottom of the hollows
-        color = s.rgb * mix(vec3(0.90, 0.945, 1.0), vec3(1.0), smoothstep(-0.2, 0.6, n.y));
+        color = s.rgb * mix(vec3(0.58, 0.69, 0.88), vec3(0.95, 0.96, 0.97), smoothstep(-0.25, 0.90, n.y));
         rough = r.b;
         ao = r.a;
         reflectance = 0.35;

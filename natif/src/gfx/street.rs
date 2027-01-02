@@ -920,7 +920,7 @@ pub fn borders(track: &Track, edges: &[Edge], near: bool) -> Vec<(Vec3, Shape)> 
 #[allow(clippy::too_many_arguments)]
 fn bed(s: &mut Shape, rng: &mut Rng, a: f32, b: f32, metres: f32, place: &impl Fn(f32, f32, f32) -> Vec3, frame_at: &impl Fn(f32, f32, f32) -> Transform, planted: usize, side: f32, near: bool) {
     let stone = hex(0xffffff, STONE) * Vec4::new(1.45, 1.3, 1.05, 1.0);
-    let cap = hex(0xffffff, STONE) * Vec4::new(1.6, 1.46, 1.2, 1.0);
+    let cap = hex(0xffffff, STONE) * Vec4::new(1.22, 1.12, 0.94, 1.0);
     let earth = hex(0x3a2a1c, MATT);
     let high = 0.72;
     let steps = ((b - a) / 1.1).ceil() as usize;
@@ -941,13 +941,23 @@ fn bed(s: &mut Shape, rng: &mut Rng, a: f32, b: f32, metres: f32, place: &impl F
         // Flat stones on top, each a little different
         let long = (v - u) * 0.985;
         let t = frame_at((u + v) / 2.0, 0.16, high + 0.035 + rng.centered() * 0.012);
-        s.block(Vec3::new(long, 0.1, 0.42 + rng.centered() * 0.03), t * yaw(rng.centered() * 0.02), cap * Vec4::splat(rng.range(0.9, 1.08)).with_w(1.0));
+        s.block(Vec3::new(long, 0.1, 0.42 + rng.centered() * 0.03), t * yaw(rng.centered() * 0.02), cap * Vec4::splat(rng.range(0.72, 1.08)).with_w(1.0));
     }
     for (end, there) in [(a, a < 0.05), (b, b > metres - 0.05)] {
         if there {
             let inward = if end == a { 0.2 } else { -0.2 };
             let t = frame_at(end + inward, 0.2, 0.0);
-            s.block(Vec3::new(0.5, 1.7, 0.5), t * at(0.0, 0.3, 0.0), stone);
+            // Courses of cut stone, none quite like the one under it, over a dark core that shows in the joints
+            s.block(Vec3::new(0.44, 1.66, 0.44), t * at(0.0, 0.3, 0.0), stone * Vec4::new(0.34, 0.33, 0.32, 1.0));
+            let mut foot = -0.5;
+            while foot < 1.10 {
+                let tall = rng.range(0.24, 0.36).min(1.15 - foot).max(0.06);
+                let tone = rng.range(0.62, 0.90) * (0.72 + 0.28 * smoothstep(-0.1, 0.5, foot));
+                let turned = yaw(rng.centered() * 0.03 + if rng.chance(0.5) { PI } else { 0.0 });
+                let size = Vec3::new(0.49 + rng.centered() * 0.025, tall - 0.014, 0.49 + rng.centered() * 0.025);
+                s.block(size, t * at(rng.centered() * 0.012, foot + tall / 2.0, rng.centered() * 0.012) * turned, stone * Vec4::new(tone, tone * (0.98 + rng.centered() * 0.04), tone * (0.96 + rng.centered() * 0.06), 1.0));
+                foot += tall;
+            }
             s.block(Vec3::new(0.62, 0.11, 0.62), t * at(0.0, 1.2, 0.0), cap);
             s.block(Vec3::new(0.36, 1.9, back), t * at(0.0, 0.0, -back / 2.0 + 0.2), stone);
         }

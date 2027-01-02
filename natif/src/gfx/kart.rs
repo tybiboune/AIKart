@@ -22,6 +22,8 @@ pub enum Finish {
     Glass,
     Headlamp,
     Brake,
+    /// The heart of a rear lamp
+    Ember,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Bone {
@@ -218,6 +220,8 @@ impl Model {
                 put(self, Finish::Matt, pad.moved(at), grey(0.115));
             }
         }
+        // The suit of the one the camera follows is black: in the colour of the body he melted into the wing
+        let yoked = if suit == SUIT { grey(0.040) } else { accent };
         // Torso: from the hips to the shoulders, chest slightly forward
         let torso = Shape::loft(
             &[(-0.02, 0.17, -0.12, 0.13, 2.4), (0.12, 0.19, -0.13, 0.14, 2.5), (0.3, 0.215, -0.13, 0.16, 2.6), (0.44, 0.235, -0.12, 0.14, 2.5), (0.52, 0.17, -0.09, 0.1, 2.2), (0.57, 0.08, -0.07, 0.07, 2.0)],
@@ -232,7 +236,7 @@ impl Model {
             // The yoke between the shoulders has the colour of the vehicle, over a white line
             if p.normal.y < 0.2 || p.pos.z < -0.2 {
                 let (yoke, line) = (smoothstep(0.415, 0.425, p.pos.y), smoothstep(0.395, 0.403, p.pos.y) * smoothstep(0.425, 0.417, p.pos.y));
-                p.color = p.color.lerp(accent, yoke).lerp(WHITE, line * 0.9);
+                p.color = p.color.lerp(yoked, yoke).lerp(WHITE, line * 0.9);
             }
         }
         self.lay(Finish::Matt, Bone::Body, torso.moved(place));
@@ -259,7 +263,7 @@ impl Model {
         put(self, Finish::Matt, Shape::lathe_y(&[(-0.02, 0.150), (0.03, 0.142), (0.065, 0.124), (0.085, 0.100), (0.09, 0.07)], 24).smooth(0.8).moved(Transform::from_xyz(0.0, 0.53, -0.245)), grey(0.06));
         for s in [-1.0, 1.0] {
             // The strap of the shoulder, and the piping along the yoke
-            put(self, Finish::Matt, pipe(&[v(s * 0.085, 0.545, -0.275), v(s * 0.15, 0.575, -0.262), v(s * 0.225, 0.560, -0.250)], 0.015), accent);
+            put(self, Finish::Matt, pipe(&[v(s * 0.085, 0.545, -0.275), v(s * 0.15, 0.575, -0.262), v(s * 0.225, 0.560, -0.250)], 0.015), if suit == SUIT { grey(0.30) } else { accent });
         }
         // Arms to the steering wheel
         let hub = (self.steering.0 - at) / size;
@@ -270,7 +274,7 @@ impl Model {
             // A shoulder, an elbow and a forearm, rather than one tube; the cloth creases on both sides of the elbow
             let limb = |f: f32| lerp(0.106, 0.050, f.powf(0.9)) + 0.006 * (-((f - 0.74) * 6.0).powi(2)).exp() - 0.005 * (-((f - 0.56) * 9.0).powi(2)).exp();
             let fold = |f: f32| 1.0 + 0.06 * (f * 52.0).sin() * (-((f - 0.60) * 5.5).powi(2)).exp() + 0.035 * (f * 70.0).sin() * (-((f - 0.92) * 9.0).powi(2)).exp();
-            self.lay(Finish::Matt, Bone::Body, striped(Shape::tube(&curve(&arm, 18), |f| limb(f) * fold(f), 44), v(s * 0.80, 0.60, 0.0), suit, accent).moved(place));
+            self.lay(Finish::Matt, Bone::Body, striped(Shape::tube(&curve(&arm, 18), |f| limb(f) * fold(f), 44), v(s * 0.80, 0.60, 0.0), suit, if suit == SUIT { grey(0.22) } else { accent }).moved(place));
             // Glove: cuff, back of the hand, fingers and thumb closed on the rim
             let along = Quat::from_rotation_x(-self.steering.1) * Vec3::Z;
             let over = along.cross(Vec3::X).normalize();
@@ -372,6 +376,9 @@ impl Model {
                 self.body(finish, block((size.0 * 0.90, size.1 * 0.07, 0.01), 0.003).moved(Transform::from_translation(front - Vec3::Y * size.1 * 0.42)), Vec4::ONE);
             } else {
                 self.body(finish, block(size, 0.02).moved(Transform::from_translation(p)), Vec4::ONE);
+                // A red glass, and behind it a line of light that burns paler
+                let front = p - Vec3::Z * (size.2 * 0.5 + 0.001);
+                self.body(Finish::Ember, block((size.0 * 0.80, size.1 * 0.46, 0.006), 0.003).moved(Transform::from_translation(front)), Vec4::ONE);
             }
             if finish == Finish::Headlamp {
                 self.lamps.push(p);
@@ -484,7 +491,7 @@ fn outward(s: f32) -> Quat {
 
 fn kart(color: Vec4) -> Model {
     use Finish::*;
-    let mut m = Model::new(v(0.0, 1.44, -0.42), (v(0.0, 0.98, 0.2), 1.0));
+    let mut m = Model::new(v(0.0, 1.53, -0.44), (v(0.0, 1.02, 0.2), 1.0));
     // Chassis: floor, side rails, bumpers
     m.body(Matt, block((1.18, 0.05, 2.6), 0.02).at(0.0, 0.17, 0.0), CARBON);
     m.pair(Metal, pipe(&[v(0.52, 0.22, -1.3), v(0.5, 0.22, -0.4), v(0.42, 0.22, 0.6), v(0.3, 0.22, 1.35)], 0.035), grey(0.25));
@@ -652,7 +659,7 @@ fn kart(color: Vec4) -> Model {
     m.pair(Metal, pipe(&[v(0.34, 0.42, -1.2), v(0.34, 0.85, -1.3), v(0.34, 1.2, -1.26), v(0.34, 1.16, -1.36)], 0.034), grey(0.8));
     m.lamp(Headlamp, (0.17, 0.075, 0.04), v(0.24, 0.4, 1.36));
     m.lamp(Brake, (0.2, 0.06, 0.03), v(0.5, 0.42, -1.5));
-    m.driver(v(0.0, 0.62, -0.34), 1.12, SUIT, color);
+    m.driver(v(0.0, 0.69, -0.36), 1.16, SUIT, color);
     // A hoop of polished steel behind the head, and its padding
     m.put(Metal, Bone::Body, pipe(&[v(-0.34, 0.62, -0.80), v(-0.33, 1.02, -0.80), v(-0.25, 1.30, -0.79), v(-0.10, 1.425, -0.78), v(0.10, 1.425, -0.78), v(0.25, 1.30, -0.79), v(0.33, 1.02, -0.80), v(0.34, 0.62, -0.80)], 0.024), grey(0.9));
     m.put(Matt, Bone::Body, block((0.30, 0.17, 0.07), 0.03).at(0.0, 1.27, -0.755), grey(0.035));
@@ -965,8 +972,9 @@ impl FromWorld for Finishes {
         );
         map.insert(
             Finish::Headlamp,
-            materials.add(StandardMaterial { base_color: Color::srgb(0.9, 0.92, 0.95), perceptual_roughness: 0.12, emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(4200.0, 4000.0, 3600.0), ..base }),
+            materials.add(StandardMaterial { base_color: Color::srgb(0.9, 0.92, 0.95), perceptual_roughness: 0.12, emissive_exposure_weight: 1.0, opaque_render_method: OpaqueRendererMethod::Forward, emissive: LinearRgba::rgb(4200.0, 4000.0, 3600.0), ..base.clone() }),
         );
+        map.insert(Finish::Ember, materials.add(StandardMaterial { base_color: Color::srgb(0.5, 0.05, 0.01), perceptual_roughness: 0.3, emissive: LinearRgba::rgb(7.0, 1.55, 0.34), ..base }));
         Self(map)
     }
 }
@@ -1270,9 +1278,9 @@ pub fn pose(
         // In a tunnel the same lamp would burn white
         let eased = if race.world.track.in_tunnel(karts[lamp.0].body.t) { 0.7 } else { 1.0 };
         if let Some(m) = materials.get_mut(&material.0) {
-            let glow = eased * if on { 5.2 } else { 2.6 } * if daylight.night > 0.5 { 0.3 } else { 1.0 };
+            let glow = eased * if on { 3.4 } else { 1.25 } * if daylight.night > 0.5 { 0.3 } else { 1.0 };
             // Red at its rim, and a heart that burns paler by day
-            let heart = if daylight.night > 0.5 { 0.006 } else { 0.075 };
+            let heart = if daylight.night > 0.5 { 0.004 } else { 0.008 };
             let wanted = LinearRgba::rgb(glow, glow * heart, glow * heart * 0.6);
             if m.emissive != wanted {
                 m.into_inner().emissive = wanted;

@@ -85,7 +85,7 @@ fn studio(n: vec3<f32>, eye: vec3<f32>, slide: f32) -> vec2<f32> {
     let side = normalize(cross(vec3(0.0, 1.0, 0.0), eye));
     let q = vec2(dot(n, side), dot(n, cross(eye, side)));
     // A light grey body, the glow of the sky towards the top, a dark line low down, and the road that lights it from below
-    let above = (0.13 + 0.62 * smoothstep(0.06, 0.80, q.y)) * (1.0 - 0.80 * exp(-pow((q.y + 0.62) / 0.13, 2.0))) + 0.26 * smoothstep(-0.70, -0.92, q.y);
+    let above = mix(0.10 + 0.30 * smoothstep(-0.02, -0.55, q.y), 0.26 + 0.62 * smoothstep(0.16, 0.86, q.y), smoothstep(0.02, 0.14, q.y)) * (1.0 - 0.72 * exp(-pow((q.y + 0.72) / 0.11, 2.0))) + 0.26 * smoothstep(-0.80, -0.96, q.y);
     let gap = (1.0 - 0.74 * exp(-pow((q.x - 0.44 - slide * 0.2) / 0.13, 2.0))) * (1.0 - 0.70 * exp(-pow((q.x + 0.78) / 0.12, 2.0)));
     let level = smoothstep(-0.85, -0.2, q.y);
     let strips = exp(-pow((q.x + 0.42 - slide * 0.3) / 0.11, 2.0)) + 0.55 * exp(-pow((q.x - 0.72 - slide * 0.2) / 0.065, 2.0)) + 0.75 * exp(-pow((q.y - 0.64) / 0.075, 2.0));
@@ -248,7 +248,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Rubber and dull parts: grey rather than black, with a broad sheen and the light of the place in their hollows
         // In full sun a tyre stays nearly black, and never turns brown
         let black = smoothstep(0.13, 0.05, max(tint.r, max(tint.g, tint.b)));
-        pbr_input.material.base_color = vec4(tint * mix(vec3(1.0), vec3(0.50, 0.52, 0.55), black * (1.0 - 0.10 * night)), 1.0);
+        pbr_input.material.base_color = vec4(tint * mix(vec3(1.0), vec3(0.36, 0.37, 0.39), black * (1.0 - 0.10 * night)), 1.0);
         // The ribs of the tread, each polished in its own way by the road
         let rib = mix(1.0, clamp(pow(tint.g / 0.066, 1.4), 0.12, 1.25), black);
         // Rolled snow stays caught in the grooves of the tread

@@ -81,7 +81,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let V = normalize(view.world_position - p);
     let path = depth * (1.0 + 1.0 / max(V.y, 0.25));
     let sea = settings.land.z;
-    let through = exp(-path * mix(vec3(1.9, 0.72, 0.60), vec3(0.52, 0.105, 0.075), sea));
+    let through = exp(-path * mix(vec3(1.9, 0.72, 0.60), vec3(0.60, 0.165, 0.110), sea));
     var sand = mix(vec3(0.17, 0.145, 0.09), vec3(0.46, 0.42, 0.30), sea);
     if sea > 0.0 && depth < 14.0 {
         // Meadows of weed and stones on the pale floor, seen bent through the waves, and the net of light on them
@@ -94,7 +94,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         sand *= 0.88 + net * 0.75 * (1.0 - climate.wind.z) * (1.0 - smoothstep(25.0, 90.0, distance));
     }
     // Turquoise over the shelf, then the blue of the open sea
-    let open_sea = mix(vec3(0.010, 0.175, 0.200), vec3(0.003, 0.050, 0.150), smoothstep(3.0, 34.0, depth));
+    let open_sea = mix(vec3(0.008, 0.150, 0.190), vec3(0.002, 0.036, 0.135), max(smoothstep(2.0, 18.0, depth), 0.92 * smoothstep(70.0, 260.0, distance)));
     let deep = mix(vec3(0.006, 0.046, 0.078), open_sea, sea);
     var color = mix(deep, sand, through);
 

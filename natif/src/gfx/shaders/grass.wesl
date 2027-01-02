@@ -192,7 +192,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.world_normal = n;
     pbr_input.N = n;
     // At the foot of a wall or of a trunk the blades are dark too, less so at their tips
-    let shelter = mix(textureSampleLevel(contact_map, contact_sampler, in.world_position.xz * settings.climate.season.z + 0.5, 0.0).x, 1.0, 0.35 * saturate(in.color.a));
+    let shelter = mix(textureSampleLevel(contact_map, contact_sampler, in.world_position.xz * settings.climate.season.z + 0.5, 0.0).x, 1.0, max(0.35 * saturate(in.color.a), 0.45 * smoothstep(6.0, 20.0, distance(view.world_position, in.world_position.xyz))));
     pbr_input.material.base_color = vec4(in.color.rgb * (1.0 - wet * 0.3) * mix(0.45, 1.0, smoothstep(0.25, 1.0, shelter)), 1.0);
     pbr_input.material.perceptual_roughness = mix(0.62, 0.36, wet);
     pbr_input.material.reflectance = vec3(0.2);
