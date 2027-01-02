@@ -229,7 +229,8 @@ fn embankments(track: &Track, terrain: &Terrain, canopy: &Canopy) -> Vec<Mesh> {
                 let mut p = track.road_point(t, lateral) - Vec3::Y * (0.02 + drop);
                 let rough = fbm(p.x / 3.0, p.z / 3.0, terrain.seed + 90, 3);
                 if c > 0.0 {
-                    p.y += rough * 0.22 * smoothstep(0.0, 0.3, c);
+                    // Lumps and hollows, or the slope is a smooth trough
+                    p.y += rough * (0.22 + 0.55 * smoothstep(0.25, 0.6, c)) * smoothstep(0.0, 0.3, c);
                 }
                 // Half a metre of gravel, then the turf comes back with a ragged edge
                 let ragged = fbm(p.x / 1.7, p.z / 1.7, terrain.seed + 92, 2);

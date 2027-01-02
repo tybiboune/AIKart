@@ -172,6 +172,33 @@ pub fn caps(track: &Track, terrain: &aikart_sim::terrain::Terrain) -> Vec<Shape>
             }
             vec![found]
         });
+        // The wind has banked the snow against the foot of the wall
+        let drift: Vec<Vec<Vec3>> = (0..=count)
+            .map(|k| {
+                let t = wrap(c.start + k as f32 * STEP / track.length);
+                let f = track.frame(t);
+                let (rock, _) = track.cliff(t);
+                let foot = f.pos + f.left * c.side * (track.width() / 2.0 + SHOULDER_WIDTH);
+                let high = rock * (1.9 + 1.7 * lump(foot, 5.5, 41) + 0.5 * lump(foot, 1.7, 42)).max(0.35);
+                (0..9)
+                    .map(|i| {
+                        let u = i as f32 / 8.0;
+                        let p = foot + f.left * c.side * (u * 3.2 - 0.25);
+                        // Hollow at its foot, steep near the rock
+                        p + Vec3::Y * (high * u.powf(1.6) + 0.14 * lump(p, 0.8, 43) * (u * 4.0).min(1.0) - 0.16 * (1.0 - u * 6.0).max(0.0) - 0.06)
+                    })
+                    .collect()
+            })
+            .collect();
+        for first in (0..count).step_by(60) {
+            let mut rows = drift[first..(first + 61).min(drift.len())].to_vec();
+            if (rows[0][4] - rows[0][3]).cross(rows[1][3] - rows[0][3]).y < 0.0 {
+                rows.iter_mut().for_each(|r| r.reverse());
+            }
+            let mut s = Shape::default();
+            skin(&mut s, &rows, WHITE);
+            out.push(s);
+        }
         let mut free: Vec<Vec<bool>> = lips.iter().map(|l| vec![true; l.len()]).collect();
         let mut s = Shape::default();
         for k in 0..count {
@@ -186,7 +213,7 @@ pub fn caps(track: &Track, terrain: &aikart_sim::terrain::Terrain) -> Vec<Shape>
                     let next = (0..lips[m].len()).filter(|&n| free[m][n]).min_by(|&a, &b| lips[m][a].distance(last).total_cmp(&lips[m][b].distance(last)));
                     match next {
                         // A cap follows its ledge, it does not climb from one to the next
-                        Some(n) if lips[m][n].distance(last) < STEP * 1.7 && (lips[m][n].y - last.y).abs() < 0.34 => {
+                        Some(n) if lips[m][n].distance(last) < STEP * 1.7 && (lips[m][n].y - last.y).abs() < 0.48 => {
                             free[m][n] = false;
                             path.push(lips[m][n]);
                         }
@@ -194,7 +221,7 @@ pub fn caps(track: &Track, terrain: &aikart_sim::terrain::Terrain) -> Vec<Shape>
                     }
                 }
                 // A single point of rock holds no snow: alone it would look glued to the wall
-                if path.len() < 5 {
+                if path.len() < 3 {
                     continue;
                 }
                 let f = track.frame(wrap(c.start + k as f32 * STEP / track.length));

@@ -466,7 +466,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         albedo = mix(albedo, straw, vegetation * settle * 0.85);
         let gusts = textureSample(noise_map, noise_sampler, p.xz / 13.0);
         let grit = textureSample(noise_map, noise_sampler, vec2(p.x + p.y * 0.4, p.z - p.y * 0.3) / 2.6);
-        let holds = smoothstep(mix(0.72, 0.50, settle), mix(0.95, 0.74, settle), n.y + (color.a - 0.5) * 0.22 + (gusts.x - 0.5) * 0.18 + raw.w * ((grit.x + grit.z * 0.5 - 0.75) * 1.1 + (fine.y - 0.5) * 0.4 - 0.34));
+        let holds = smoothstep(mix(0.72, 0.50, settle), mix(0.95, 0.74, settle), n.y + (color.a - 0.5) * 0.22 + (gusts.x - 0.5) * 0.18 + raw.w * ((grit.x + grit.z * 0.5 - 0.75) * 1.2 + (fine.y - 0.5) * 0.5 - 0.62) + (1.0 - raw.w) * 0.24);
         snow = smoothstep(0.0, 0.25, settle * 1.7 - (1.0 - holds) * 1.7 - (color.a * 0.35 + fine.x * 0.25) * (1.3 - settle));
         let s = sample_layer(7u, p.xz * 0.36, dx.xz * 0.36, dy.xz * 0.36, pick);
         // Waves left by the wind

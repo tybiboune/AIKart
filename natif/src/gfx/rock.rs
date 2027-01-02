@@ -68,7 +68,9 @@ pub(super) fn broken(p: Vec3, seed: u32) -> (f32, f32) {
     // Great upright slabs with flat faces, parted by deep clefts; the smaller blocks only chip them
     let (big, wide) = blocks(q / Vec3::new(5.4, 8.2, 5.4) + warp, seed);
     let (small, thin) = blocks(q / Vec3::new(2.1, 2.3, 2.1) + warp * 1.6, seed ^ 0x3c);
-    (big * 1.75 - wide * 1.15 + small * 0.46 - thin * 0.30, (wide * 0.85).max(thin * 0.45))
+    // No face is quite flat: a broken edge here, a hollow there
+    let worn = fbm(p.x / 1.5 + p.y * 0.3, p.z / 1.5 - p.y * 0.4, 8, 3) * 0.55;
+    (big * 1.75 - wide * 1.15 + small * 0.46 - thin * 0.30 + worn, (wide * 0.85).max(thin * 0.45))
 }
 
 /// Pieces of cliff: their mesh, in world coordinates
@@ -91,7 +93,8 @@ pub fn cliffs(track: &Track, terrain: &Terrain) -> Vec<Shape> {
         // Away from the roads that are cut into the rock, only what stands beside the road
         let (x, z) = (ix as f32 * GROUND_CELL - side, iz as f32 * GROUND_CELL - side);
         let reach = if d > 30.0 && track.land.as_ref().is_some_and(|l| l.sea_wall(x, z) > 0.2) { BAY } else if d > REACH { return 0.0 } else if d > 30.0 && track.cliff(track.closest(x, z).0).0 <= 0.0 { 40.0 } else { REACH };
-        smoothstep(0.3, 0.7, terrain.splat[i].w) * smoothstep(0.14, 0.3, steep) * smoothstep(reach, reach - 12.0, d)
+        // Too steep for any earth to stay, whatever the land is painted with
+        smoothstep(0.3, 0.7, terrain.splat[i].w).max(smoothstep(0.20, 0.34, steep)) * smoothstep(0.14, 0.3, steep) * smoothstep(reach, reach - 12.0, d)
     };
     let count = terrain.segments / PIECE;
     let seed = terrain.seed as u32;
@@ -121,7 +124,8 @@ pub fn cliffs(track: &Track, terrain: &Terrain) -> Vec<Shape> {
                 }
                 let n = terrain.normal(x, z);
                 let (relief, dark) = broken(p, seed);
-                let mut out = relief * smoothstep(0.0, 0.5, w) - 0.28 * (1.0 - smoothstep(0.02, 0.3, w));
+                // Always in front of the smooth land, that would show between the blocks as a flat slab
+                let mut out = ((relief + 0.45) * standing(n) * smoothstep(0.0, 0.5, w)).max(0.14 * smoothstep(0.2, 0.45, w)) - 0.28 * (1.0 - smoothstep(0.02, 0.3, w));
                 // Never over the road
                 let room = track.closest(x, z).1 - near;
                 out = out.min(room.max(0.0) / n.with_y(0.0).length().max(0.2));
@@ -272,10 +276,15 @@ pub fn barriers(track: &Track) -> Vec<Shape> {
     out
 }
 
+/// Only the steep rock breaks into blocks: where it runs out into the verge, a block would be a flat slab lying there
+fn standing(n: Vec3) -> f32 {
+    smoothstep(0.12, 0.44, 1.0 - n.y)
+}
+
 /// A point of the broken face of a cliff, above a place of the land
 pub(super) fn face(track: &Track, terrain: &Terrain, x: f32, z: f32) -> Vec3 {
     let (p, n) = (Vec3::new(x, terrain.height(x, z), z), terrain.normal(x, z));
-    let relief = broken(p, terrain.seed as u32).0 * smoothstep(0.14, 0.3, 1.0 - n.y);
+    let relief = ((broken(p, terrain.seed as u32).0 + 0.45) * standing(n)).max(0.14) * smoothstep(0.14, 0.3, 1.0 - n.y);
     let room = track.closest(x, z).1 - (track.width() / 2.0 + SHOULDER_WIDTH + 0.45);
     p + n * relief.min(room.max(0.0) / n.with_y(0.0).length().max(0.2))
 }

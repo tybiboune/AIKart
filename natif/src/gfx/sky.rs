@@ -321,7 +321,9 @@ pub fn follow_weather(
     let veiled = overcast.max(smoothstep(0.0, 0.85, mist) * 0.97) * lerp(1.0, 0.46, daylight.night);
     // Heavy snow clouds: slate decks with cold gaps, as in a storm
     let gale = s.snow * smoothstep(0.02, 0.30, s.storm) * (1.0 - daylight.night);
-    let sky = clear.lerp(grey, veiled) * Vec3::ONE.lerp(Vec3::new(1.02, 1.12, 1.24), gale);
+    let sky = clear.lerp(grey, veiled) * Vec3::ONE.lerp(Vec3::new(1.02, 1.12, 1.24), gale)
+        // A quiet snowfall comes from a pearl grey sky, that the white ground lights from below
+        * lerp(1.0, 1.9, s.snow * (1.0 - gale) * (1.0 - daylight.night));
     // Under a covered sky no ray of light shows in the air: a plain haze is enough, and costs nothing
     // Snow in the air is pale and cold, and in the wind it closes the view
     let cold = Vec3::new(1.02, 1.13, 1.27) * lerp(1.0, 2.6, daylight.night);

@@ -182,6 +182,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if kind == GRAVEL { layer = 5u; scale = 0.4; }
     if kind == ASPHALT { layer = 4u; scale = 0.3; }
     var uv = in.uv * scale;
+    // Pressed straw: long thin stalks that lie almost level, a little bent
+    if kind == STRAW { uv = vec2(in.uv.x * 0.30 + in.uv.y * 0.05, in.uv.y * 3.1 + sin(in.uv.x * 5.3 + floor(in.uv.y * 9.0) * 1.7) * 0.06); }
     // Thickness of the relief, in metres
     var thick = 0.0;
     if kind == STONE { thick = 0.11; }
@@ -190,7 +192,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if kind == GRAVEL { thick = 0.05; }
     if kind == DRESSED { thick = 0.03; }
     if kind == WOOD { thick = 0.025; }
-    if kind == STRAW { thick = 0.05; }
+    if kind == STRAW { thick = 0.012; }
     let far = length(view.world_position - p);
     thick *= smoothstep(42.0, 24.0, far);
     var lit = 1.0;
@@ -273,6 +275,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var porosity = 0.3;
     if kind == PLASTER || kind == STONE || kind == PAVING || kind == DRESSED || kind == VAULT || kind == TILES || kind == WOOD || kind == GRAVEL || kind == ASPHALT || kind == CLOTH || kind == STRAW {
         color = tint * texel.rgb;
+        if kind == STRAW { color = tint * mix(vec3(0.20, 0.13, 0.05), vec3(0.74, 0.58, 0.29), smoothstep(0.04, 0.42, dot(texel.rgb, vec3(0.3, 0.6, 0.1)))); }
         rough = surface.b;
         ao = surface.a;
         tn = tangent_normal(surface);

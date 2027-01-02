@@ -48,7 +48,7 @@ fn vertex(in: Drop) -> Out {
     let along = normalize(relative);
     let across = normalize(cross(along, to / distance));
     // Flakes of every size, a few big ones made of many
-    let grown = 0.012 + 0.008 * gale + 0.022 * pow(fract(in.random.y * 13.7 + in.random.z * 5.3), 3.0);
+    let grown = 0.009 + 0.004 * gale + 0.014 * pow(fract(in.random.y * 13.7 + in.random.z * 5.3), 3.0);
     let thin = max(mix(0.0030, grown, snow), distance * mix(0.00062, 0.0011, snow));
     let half = max(length(streak) * 0.5, thin);
     let world = centre + along * in.position.y * half + across * in.position.x * thin;
@@ -57,6 +57,8 @@ fn vertex(in: Drop) -> Out {
     let rank = fract(in.random.w * 7.31 + in.random.x * 3.1);
     let shown = step(rank, settings.fall.x);
     out.alpha = shown * smoothstep(mix(1.0, 0.5, snow), mix(3.6, 1.6, snow), distance) * smoothstep(side * 0.5, side * 0.32, distance) * mix(0.42, 1.0, snow);
+    // Close to the eye a flake is out of focus: a pale veil, never a white oval
+    out.alpha *= mix(1.0, mix(0.22, 1.0, smoothstep(2.0, 7.5, distance)), snow);
     if shown < 0.5 { out.position = vec4(0.0, 0.0, -1.0, 1.0); }
     return out;
 }

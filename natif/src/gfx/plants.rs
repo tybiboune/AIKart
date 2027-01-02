@@ -1545,13 +1545,16 @@ pub fn spawn(
                     let u = wrap(t + k / track.length);
                     track.in_tunnel(u) || track.on_bridge(u) || track.on_street(u)
                 });
-                if bare || rng.chance(0.14) {
+                // Against a wall of rock the wind has made a drift of its own
+                let (rock, wall) = track.cliff(t);
+                if bare || rng.chance(0.14) || (rock > 0.0 && wall == side) {
                     continue;
                 }
                 let f = track.frame(t);
                 let p = f.pos + f.left * side * (half + SHOULDER_WIDTH * 0.62 + rng.range(0.0, 0.5));
                 let way = f.left.cross(Vec3::Y).normalize_or(Vec3::Z);
-                let lie = Quat::from_rotation_arc(Vec3::Y, terrain.normal(p.x, p.z)) * Quat::from_rotation_y(way.x.atan2(way.z) + if rng.chance(0.5) { PI } else { 0.0 });
+                let up = terrain.normal(p.x, p.z);
+                let lie = Quat::from_rotation_arc(Vec3::Y, if up.y > 0.93 { up } else { Vec3::Y }) * Quat::from_rotation_y(way.x.atan2(way.z) + if rng.chance(0.5) { PI } else { 0.0 });
                 commands.spawn((
                     Level,
                     Mesh3d(rows[rng.below(rows.len())].clone()),

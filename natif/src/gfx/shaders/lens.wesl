@@ -55,7 +55,7 @@ fn crisp(uv: vec2<f32>) -> vec3<f32> {
     let high = max(c, max(max(a, b), max(d, e)));
     // Round the lamps and the sparks the difference is no detail: nothing to sharpen
     let range = (high - low) / (high + low + 0.0001);
-    let strength = 0.30 * (1.0 - smoothstep(vec3(0.35), vec3(0.85), range));
+    let strength = 0.19 * (1.0 - smoothstep(vec3(0.35), vec3(0.85), range));
     return clamp(c + (c - (a + b + d + e) * 0.25) * strength * 2.0, low * 0.92, high * 1.08);
 }
 /// Speed: the ground close to the wheels and the edges of the view run towards the eye. The race itself stays sharp
